@@ -280,9 +280,22 @@ fn extract(box: Box) -> Point scoped box
 ```
 
 Terminal conditionals and exhaustive matches check every successful path;
-a payload binding of a proven match scrutinee retains its origin. Calls,
-fresh vectors or records, unrelated parameters, grouped expressions and
-other unproven expressions cannot establish provenance. Terminal vector
+a payload binding of a proven match scrutinee retains its origin. A call
+to a declared scoped function can also establish provenance, but only when
+the argument corresponding to that function's origin parameter is proven:
+
+```insi
+fn choose(other: Point, owned: Point) -> Point scoped owned
+    owned
+fn keep(point: Point) -> Point scoped point
+    choose(Point(0), point)
+```
+
+The compiler checks the called function's exact argument and result types,
+and verifies its scoped origin on every terminal path. Nested calls,
+including checked recursion, propagate only the selected argument's origin.
+Calls to unscoped functions, fresh vectors or records, unrelated parameters,
+grouped expressions and other unproven expressions cannot establish provenance. Terminal vector
 loops and `try` propagation remain rejected. A failure may still abort.
 An enum-name/local-name collision in dot syntax is conservatively rejected
 as an origin path because enum construction takes precedence.

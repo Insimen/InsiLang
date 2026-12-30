@@ -292,6 +292,7 @@ fn variable(pos)
     let index = find_local(pos, get(7))
     let known = require(index, 6)
     let load = load_value(index)
+    let proof = put(111,get(87+index))
     get(47 + index)
 
 fn symbol_bucket(pos, code)
@@ -456,7 +457,7 @@ fn struct_fields(slot,count,types)
 
 fn struct_construct(kind,depth)
     let slot = 6317 + (kind - 36) * 19
-    let signature = arguments(depth,1,0)
+    let signature = arguments(depth,1,0,0,0)
     let close = expect(41)
     let checked = require(signature == get(slot + 2),8)
     let emitted = array_value(get(slot + 1))
@@ -507,7 +508,7 @@ fn declare(pos, signature, kind)
     let slot = function_slot(pos, signature, kind)
     let fresh = require(get(slot + 2) == 0, 5)
     let address = put(slot + 2, function_start(slot, signature))
-    let result_type = put(slot + 2560, kind)
+    let result_type = put(slot + 2560, kind+64*get(87))
     let active = put(9, kind)
     let recorded = record_entry(code, signature, kind, address)
     slot
@@ -557,7 +558,8 @@ fn pending(slot, signature)
     let address = get(slot + 2)
     if address
         let patched = patch_call_at(site, address)
-        get(slot + 2560)
+        let typed = get(slot + 2560)
+        typed-64*(typed/64)
     else
         let index = get(4)
         let room = require(index < 48000,20)
@@ -617,6 +619,7 @@ fn precedence(op)
 
 fn expression(level, depth)
     let bounded = require(depth < 48, 9)
+    let clear = put(111,0)
     let left = postfix(atom(peek(0), depth))
     more(level, depth, 0, left)
 
@@ -624,7 +627,7 @@ fn more(level, depth, count, kind)
     let op = operator(peek(0), peek(1))
     let rank = precedence(op)
     if rank < level
-        kind
+        kind+0*put(111,get(111)*reference_kind(kind))
     else
         if kind == 0
             infix(level, depth, count, op, rank, kind)
@@ -640,6 +643,7 @@ fn infix(level, depth, count, op, rank, kind)
     let left = infix_phase(op, rank, 0)
     let operand = require(expression(rank + 1, depth + 1) == kind, 16)
     let result = infix_phase(op, rank, left)
+    let clear = put(111,0)
     more(level, depth, count + 1, kind - (kind >= 4) * (kind - 3))
 
 fn infix_phase(op, rank, site)
@@ -659,13 +663,13 @@ fn atom(c, depth)
         text_literal(get(1) + 1)
     else
         if c == 40
-            group(advance(1), depth)
+            unproven(group(advance(1), depth))
         else
             if c == 45
                 integer(get(1) + 1, 1)
             else
                 if c == 91
-                    array(advance(1), depth)
+                    unproven(array(advance(1), depth))
                 else
                     if digit(c)
                         numeric_atom(get(1))
@@ -733,7 +737,7 @@ fn name_atom(pos, depth)
                     let member = name(advance(1))
                     let value = enum_lookup(slot + 2,1,member,get(slot + 1))
                     let valid = require(value >= 0,6)
-                    enum_construct(kind,value,depth)
+                    unproven(enum_construct(kind,value,depth))
                 else
                     variable(symbol)
             else
@@ -742,11 +746,11 @@ fn name_atom(pos, depth)
 fn call(pos, depth, start)
     let code = keyword(pos)
     if (code == 1819242338) + (code == 7630441)
-        cast(code,depth)
+        unproven(cast(code,depth))
     else
         let kind = struct_kind(pos)
         if kind
-            struct_construct(kind,depth)
+            unproven(struct_construct(kind,depth))
         else
             slot_call(pos,depth,start,code)
 
@@ -776,7 +780,7 @@ fn slot_call(pos,depth,start,code)
             if store
                 let value = require(expression(1,depth + 1) == 0,8)
                 let end = expect(41)
-                scalar(fixed_slot(index,1))
+                unproven(scalar(fixed_slot(index,1)))
             else
                 scalar(fixed_slot(index,0))
     else
@@ -794,8 +798,22 @@ fn slot_number(pos,left,value,mark)
         else
             -1
 
+fn call_origin(pos)
+    if get(87)
+        let slot = find_function(pos,get(symbol_bucket(pos,0)))
+        if slot
+            get(slot+2560)/64
+        else
+            0
+    else
+        0
+
+fn unproven(kind)
+    kind+0*put(111,0)
+
 fn generic_call(pos,depth,code)
-    let signature = arguments(depth, 1, 0)
+    let origin = call_origin(pos)
+    let signature = arguments(depth,1,0,origin,0)
     let end = expect(41)
     let builtin = view_op(code)
     if builtin
@@ -803,15 +821,16 @@ fn generic_call(pos,depth,code)
     else
         normal_call(pos, signature, code)
 
-fn arguments(depth, index, types)
-    let bounded = require(index < 9, 8)
-    let value = expression(1, depth + 1)
+fn arguments(depth,index,types,origin,proof)
+    let bounded = require(index < 9,8)
+    let value = expression(1,depth+1)
+    let selected = proof+(index==origin)*get(111)
     let saved = push_value(value)
-    let packed = types * 64 + value
-    if peek(0) == 44
-        arguments(depth, index + 1, packed + 0 * advance(1))
+    let packed = types*64+value
+    if peek(0)==44
+        arguments(depth,index+1,packed+0*advance(1),origin,selected)
     else
-        index * 281474976710656 + packed
+        index*281474976710656+packed+0*put(111,selected)
 
 fn parameters(index, types)
     let bounded = require(index < 9, 8)
@@ -862,25 +881,6 @@ fn scope_borrow(kind,pos)
     let root = require(reference_kind(get(47+origin)),16)
     1+0*put(87,origin)+0*put(87+origin,1)
 
-fn path_tail(pos,depth)
-    let next = skip(pos+1)
-    if (char(pos)==46)*letter(char(next))*(depth<48)
-        path_tail(skip(name_end(next,next+48)),depth+1)
-    else
-        (char(pos)==10)+(char(pos)==13)+(pos==get(0))
-
-fn proven(pos)
-    if get(87)*letter(char(pos))
-        let local = find_local(pos,get(7))
-        if local
-            let end = skip(name_end(pos,pos+48))
-            let ambiguous = (char(end)==46)*(enum_kind(pos)!=0)
-            get(87+local)*(ambiguous==0)*path_tail(end,0)
-        else
-            0
-    else
-        0
-
 fn scope_begin(scoped)
     let active = put(71,scoped)
     if scoped
@@ -915,8 +915,9 @@ fn body(width)
                         body_result(pos)
 
 fn body_result(pos)
-    let origin = require((get(87)==0)+proven(pos),16)
-    result(expression(1,0))
+    let kind = expression(1,0)
+    let origin = require((get(87)==0)+get(111),16)
+    result(kind)
 
 fn binding(width, start)
     let room = require((get(7) - get(6)) < 15, 12)
@@ -927,10 +928,9 @@ fn binding(width, start)
         let mark = identifier(get(1))
         try_binding(width,pos,initialized(expression(1,0)))
     else
-        let proof = proven(get(1))
         let value = initializer(width)
         let local = bind(pos, value)
-        let source = put(87+local,proof*reference_kind(value))
+        let source = put(87+local,get(111))
         let saved = bind_value(local)
         body(width)
 
@@ -982,8 +982,8 @@ fn branch(width, mark)
     branch_end(marker)
 
 fn match_body(width,mark)
-    let proof = proven(get(1))
     let kind = expression(1,0)
+    let proof = get(111)
     let typed = require((kind >= 4) * (kind < 36),16)
     let locals = get(7)
     let room = require(locals - get(6) < 15,12)
@@ -1258,7 +1258,7 @@ fn elements(depth, count)
 
 fn initializer(width)
     if keyword(get(1)) == 7499622
-        initialized(loop(width, identifier(get(1))))
+        initialized(unproven(loop(width, identifier(get(1)))))
     else
         initialized(expression(1, 0))
 
