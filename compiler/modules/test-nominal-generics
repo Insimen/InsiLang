@@ -108,7 +108,7 @@ fn unwrap(v: Option[Point])
             p.x
         case none
             0
-fn check_functions(n) -> bool
+fn check_functions(n) -> bool scoped
     let f = identity[Point](Point(65))
     let h = repeat[Point](4,f)
     let m = from_result[Point,Points](forward_result[Point,Points](Result[Point,Points].ok(h)),h)

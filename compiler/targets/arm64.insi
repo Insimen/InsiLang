@@ -96,6 +96,12 @@ fn function_end(slot)
 
 // A post-indexed LDP restores FP/LR and drops the parameters together.
 // Every argument and the saved FP/LR pair occupy one 16-byte slot each.
+fn arena_mark(index)
+    arm(0xF81F0FF7)
+
+fn arena_restore(index)
+    arm(0xF85F03B7)
+
 fn return_value(kind)
     arm_three(0x910003BF,0xA8C17BFD + get(80) * 65536,0xD65F03C0)
 
@@ -382,7 +388,8 @@ fn arm_initial(fold)
         let size = arm(0xEB010000)
         let nonempty = trap_if(0)
         let fits = arm_vector_limit(get(8))
-        arm_allocate(0)
+        let allocated = arm_allocate(0)
+        arm(0xF900001F)
 
 fn arm_vector_limit(extended)
     if extended

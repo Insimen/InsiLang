@@ -851,10 +851,27 @@ fn declaration(pos)
     let count = put(6, signature / 281474976710656)
     let close = expect(41)
     let kind = return_type(peek(0))
+    let scoped = scope_kind(kind)
     let line = end_line(get(1))
     let slot = declare(start, signature, kind)
+    let region = scope_begin(scoped)
     let code = body(4)
     function_end(slot)
+
+fn scope_kind(kind)
+    if keyword(get(1)) == 110386840822643
+        let word = identifier(get(1))
+        require((kind==0)+(kind==3)+(kind>=4)*(kind<36)*(payload_flag(kind)==0),16) * require(get(8)==0,16)
+    else
+        0
+
+fn scope_begin(scoped)
+    let active = put(71,scoped)
+    if scoped
+        let local = hide_slot(get(7))
+        arena_mark(local)
+    else
+        0
 
 fn body(width)
     let bounded = require(width < 100, 9)
@@ -1030,7 +1047,14 @@ fn match_rest(width,kind,local,left,seen,mark)
 fn result(value)
     let checked = require(value == get(9), 16)
     let end = end_line(get(1))
+    let restored = scope_end(get(71))
     return_value(value)
+
+fn scope_end(scoped)
+    if scoped
+        arena_restore(get(6)+1)
+    else
+        0
 
 fn failure(mark)
     let quote = require(peek(0) == 34, 14)

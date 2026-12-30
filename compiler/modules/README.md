@@ -278,6 +278,12 @@ used in a function body or terminal branch. The contextual `try` form
 requires a space and a non-parenthesized expression; existing `try(...)`
 calls and local variables named `try` are unchanged.
 
+A function header may also use the portable `scoped` lifetime suffix
+when its concrete result is an integer, boolean, or plain enum. The
+[scoped temporary arena contract](../native.md#scoped-temporary-arena)
+applies after module lowering; nominal pointer-bearing result types remain
+ineligible.
+
 ## Namespaced scalar-field structs
 
 Use `struct` for a private type or `export struct` for an imported type

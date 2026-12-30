@@ -190,7 +190,6 @@ fn wasm_run(n)
     let write = three(16, 4, 26)
     function_end(n)
 
-// drain(count, fd, base) returns zero once all bytes have been transferred.
 fn wasm_drain(n)
     let header = wasm_begin(3)
     let limit = wasm_max(0, 1048576)
@@ -317,8 +316,6 @@ fn wasm_alloc(n)
     let result = three(0, 32, 1)
     function_end(n)
 
-// For addition, test the sign bit of (a XOR r) AND (b XOR r).
-// Subtraction uses (b XOR a) in the second term instead.
 fn wasm_sum(sub)
     let head = wasm_begin(1)
     let args = four(32, 0, 32, 1)
@@ -330,8 +327,6 @@ fn wasm_sum(sub)
     let result = wasm_arg(2)
     function_end(sub)
 
-// Check MIN / -1 before invoking signed division, even for the product
-// round-trip test. Either operand can be the signed minimum.
 fn wasm_div_guard(i)
     let a = wasm_arg(i)
     let min = constant(-9223372036854775808)
@@ -555,6 +550,14 @@ fn branch_else(marker)
 
 fn branch_end(marker)
     two(11, 0)
+
+fn arena_mark(index)
+    let cursor = two(35,1)
+    bind_value(index)
+
+fn arena_restore(index)
+    let cursor = load_value(index)
+    two(36,1)
 
 fn return_value(n)
     byte(15)
@@ -824,8 +827,6 @@ fn wasm_byte_span(n)
     let range = wasm_ops([32,4,32,3,125,33,4])
     wasm_scan_tail(n)
 
-// For hi < 128, a set high bit in x, x - low or high - x signals
-// failure. Inter-byte borrows can occur only in a failing group.
 fn wasm_ascii_group(n)
     let lower = wasm_broadcast(3, 5, 72340172838076673)
     let upper = wasm_broadcast(4, 6, 72340172838076673)
@@ -837,8 +838,6 @@ fn wasm_ascii_group(n)
     let failed = wasm_ops([131,80,69,13,1])
     wasm_step(1, 8)
 
-// For arbitrary ranges, split into even and odd u16 lanes. Each
-// subtraction that borrows sets bit 8 in its lane.
 fn wasm_byte_group(n)
     let lower = wasm_broadcast(3, 5, 281479271743489)
     let upper = wasm_broadcast(4, 6, 281479271743489)
@@ -908,8 +907,6 @@ fn wasm_same_tail(n)
     let result = constant(1)
     function_end(n)
 
-// The output region is disjoint from input and literals. Validate both
-// bounds before the first store, even when the view is empty.
 fn wasm_copy(n)
     let head = wasm_begin(3)
     let valid = wasm_max(0, 1048576)
