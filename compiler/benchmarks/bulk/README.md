@@ -45,7 +45,7 @@ already used `dot8` and showed a small slowdown in this sample.
 | 4,096 parses of a 48-byte GET | 662.093 ms | 127.358 ms | 5.20× |
 | 4,096 parses of a 1,853-byte GET | 9,998.848 ms | 883.758 ms | 11.31× |
 
-The WASI request module grew from 6,650 to 7,478 bytes. Both use 33 pages
+The WASI request module grew from 6,650 to 7,478 bytes. Both historical builds used 33 pages
 of linear memory. Engine overhead is additional. The compiler itself
 grew from 20,309 to 27,387 bytes. Helpers are shared and generated on
 demand, so unused operations add no helper bodies to compiled applications.
