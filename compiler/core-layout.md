@@ -3,9 +3,9 @@
 InsiLang native compiler. One process compiles one source buffer.
 Slots 0..9 hold input size, cursor, code size, symbol end, relocation end,
 entry address, parameter count, bound names, extension count and result type.
-Names/kinds 16..38 and 48..70; scoped flag 71, borrowed origin 87; proven caller-owned locals 88..110.
+Names/kinds 16..38 and 48..70; scoped flag 71, borrowed origin 87; proven caller-owned locals 88..110; current expression provenance 111.
 Target kernel slots 72..86; functions start at 128.
-Function records 128..1663, buckets 1664..1919, kinds/links at slot+2560/+2561.
+Function records 128..1663, buckets 1664..1919, result-kind plus 64 times the scoped origin parameter index at slot+2560, links at slot+2561.
 Extension records 1920..2047; kinds and links end at 4222.
 Enum count 4299, 32 records of 32 words at 4300..5323.
 Payload flags 5324..5355, member kinds plus one 5356..6315.
@@ -25,4 +25,19 @@ immutable value. Each case is an ordinary terminal function body.
 Reject forged views before target dispatch.
 The loop stack holds index, exclusive limit and accumulator or vector address.
 
-Provenance is compiler-only metadata. The parser accepts a local identifier followed by zero or more immutable field/payload projections; the full expression must end on the same line. A local whose name is also an enum cannot establish provenance through dot syntax because enum construction takes precedence. Each binding, including hidden slots, clears its provenance before reuse; only the named header parameter, proven immutable aliases, and proven match payloads establish it. Scalar results remain governed by the existing exact type checks.
+Provenance is compiler-only metadata. Expression entry clears slot 111;
+a local load establishes the local's proof, immutable projection preserves
+it, and non-reference result kinds clear it. Infix operations, grouping,
+constructors, arrays, vector loops and casts cannot establish a proof.
+Function metadata encodes the declared origin parameter index (zero means
+no contract). The argument parser captures the proof of precisely that
+argument immediately after its expression, carries it in its own recursive
+local, and restores the selected proof after evaluating all arguments.
+Nested calls cannot replace the selected outer proof. Type signatures and
+target dispatch remain unchanged. The declared result kind occupies the
+low six bits, and typed forward calls remain rejected. A recursive call may
+use its own declared contract; every terminal path is checked before any
+compiler output is published. A local whose name is also an enum cannot
+establish provenance through enum construction. Each binding, including
+hidden slots, clears its provenance before reuse. This is a conservative
+immutable origin rule, not a general ownership or effects system.

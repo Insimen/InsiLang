@@ -1,0 +1,62 @@
+struct Point
+    x: int
+enum Choice
+    left(Point)
+    right(Point)
+struct Box
+    value: Choice
+    point: Point
+fn pick(first: Point, second: Point) -> Point scoped second
+    let scratch = [1,2,3]
+    second
+fn last(a,b,c,d,e,f,g,p: Point) -> Point scoped p
+    let t = [a,b,c,d,e,f,g]
+    p
+fn choose(b: Box) -> Choice scoped b
+    b.value
+fn unwrap(b: Box) -> Point scoped b
+    match choose(b)
+        case left(p)
+            last(1,2,3,4,5,6,7,p)
+        case right(p)
+            pick(Point(0),p)
+fn recur(p: Point,n) -> Point scoped p
+    let scratch = for i in 0..256
+        n+i
+    if n
+        recur(p,n-1)
+    else
+        p
+fn chain(b: Box, n) -> Point scoped b
+    let p = unwrap(b)
+    let q = pick(Point(n),p)
+    let r = recur(q,2)
+    pick(p,r)
+fn get_box(b: Box) -> Box scoped b
+    b
+fn project(b: Box) -> Point scoped b
+    get_box(b).point
+fn view_pick(a: [int], b: [int]) -> [int] scoped b
+    b
+fn view_chain(v: [int]) -> [int] scoped v
+    view_pick([1,2,3],v)
+fn byte_keep(b: [byte]) -> [byte] scoped b
+    b
+fn byte_chain(b: [byte]) -> [byte] scoped b
+    byte_keep(b)
+fn check(b: Box,n)
+    let p=chain(b,n)
+    p.x
+fn main(n)
+    let p=Point(65)
+    let b=Box(Choice.left(p),Point(66))
+    let c=Box(Choice.right(Point(67)),p)
+    let v=view_chain([68])
+    let text=byte_chain("E")
+    let sum = for i in 0..3000 with total=0
+        total+check(b,i)
+    if bool(sum==195000) && bool(chain(c,1).x==67) && bool(project(b).x==66) && bool(at(v,0)==68) && bool(at(text,0)==69)
+        let sent=send(0,p.x)
+        1
+    else
+        fail "call provenance"

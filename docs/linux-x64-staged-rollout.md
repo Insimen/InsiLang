@@ -2,14 +2,14 @@
 
 This is an offline operator tool for the
 [portable install candidate](production-candidate.md), contract
-`linux-x86_64-portable-v14`. It changes a dedicated, user-local selection
+`linux-x86_64-portable-v15`. It changes a dedicated, user-local selection
 record. It does not install over an existing prefix, switch system links,
 restart a process or deploy an application.
 
 ## Select a tested candidate
 
 Keep the original installation and build the candidate in a **different**
-versioned prefix. The v14 selector accepts only the v14 compiler digest. Keep earlier installers and their selection state separate; switch by explicit prefix if crossing contracts. From an already trusted checkout, use the same installer
+versioned prefix. The v15 selector accepts only the v15 compiler digest. Keep earlier installers and their selection state separate; switch by explicit prefix if crossing contracts. From an already trusted checkout, use the same installer
 for each pin and verify its output. Record and retain the known-good
 SHA-256 of each prefix's `SHA256SUMS` at that point; use the expected
 digest from your trusted verification record, not a digest taken later
