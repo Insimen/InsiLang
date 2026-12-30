@@ -84,11 +84,14 @@ fn cli_read(n)
     let overflow = cli_branch(8,get(2))
     cli_fix(eof - 4,0)
 
-// Use FD 3 only when present. A leading 't' enables shared training.
+// Use FD 3 only when present. A complete single-letter 't' or 'r'
+// command enables shared training; longer commands such as restore do not.
 // Reserve 8 GiB of additional virtual address space for the activation
 // arena. Anonymous pages are populated only when touched.
 fn cli_file(n)
-    let mode = cli_code([0x394002A9,0xF101D13F,0x9A9F17FA,0xF101C93F,0x9A9F17E9,0xAA09035A,0xF900267A])
+    let mode = cli_code([0x394002A9,0xF101D13F,0x9A9F17FA,0xF101C93F,0x9A9F17E9,0xAA09035A])
+    // The request mapping has a zeroed guard byte; require space or LF.
+    let delimiter = cli_code([0x394006AA,0x7100815F,0x9A9F17EB,0x7100295F,0x9A9F17EA,0xAA0B014A,0x8A0A035A,0xF900267A])
     let args = cli_code([0xD2800060,0xD2800001,0xD2800042])
     let size = cli_sys(62,199)
     let positive = cli_code([0xF100001F,0x9A9FA016,0xD36CFEC9,0xF100013F])

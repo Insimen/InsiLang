@@ -115,8 +115,8 @@ populated on demand. Model pages count toward the working set. An
 address-space limit can prevent startup even for a small input.
 
 The [command host](arm-cli.insi) maps whole 16 KiB file regions and
-keeps the final partial region in anonymous memory. Training commands
-`t` and `r` use shared file pages and write the final fragment back
+keeps the final partial region in anonymous memory. Single-letter training commands
+`t` and `r` followed by a space or LF use shared file pages and write the final fragment back
 before publishing stdout. Keep a backup. A failed or interrupted write
 can damage a checkpoint. FD 3 must be a seekable regular file for
 existing models. Leave FD 3 closed for initialization. Use a new file
@@ -155,7 +155,11 @@ endian byte offsets from the start of the workspace.
 | 1,048,576 | Start of the one MiB result or diagnostic buffer |
 
 The tensor region starts with the exact checkpoint bytes followed by
-zeroed writable scratch. Use the [workspace formulas](../../stdlib/llm/README.md#computation-and-memory)
+zeroed writable scratch. `arena` uses scratch starting at the next
+four-byte boundary after any input file, without including that file in
+its active lanes. `pread` keeps the original file base; `mapf` instead
+includes the file in its active lanes. The declared capacity and required
+byte count include the alignment padding and file prefix for `arena`. Use the [workspace formulas](../../stdlib/llm/README.md#computation-and-memory)
 and include [GPU workspace](../../stdlib/llm/gpu-training.md#temporary-memory)
 when using a GPU model. The host also reports required bytes at offset 64. Bound the request,
 arena, output file and workspace with disjoint allocations. Keep them
