@@ -1,0 +1,15 @@
+module app
+use lib
+fn main(n)
+    let a = lib.unwrap[int](lib.wrap[int](lib.repeat[int](3,65)),0)
+    let b = lib.unwrap[bool](lib.Option[bool].none,true)
+    let r = lib.Result[bool,int].ok(true)
+    let v = lib.recover[bool,int](r,false)
+    let x = lib.reverse[bool,int](65,true)
+    let y = lib.first[int,bool](65,true)
+    let z = lib.public_identity[int](65)
+    if b && v && bool(x == a) && bool(y == a) && bool(z == a)
+        let sent = send(0,a)
+        1
+    else
+        fail "generic"

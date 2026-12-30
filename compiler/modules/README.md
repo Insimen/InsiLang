@@ -142,20 +142,64 @@ compiler/modules/build -o generic examples/modules/generics/{types,app}.insi
 ./generic
 ```
 
-It prints `A`. The same source builds for WASI. Scalar generic functions,
-arbitrary type arguments, nested generic payloads/fields, inference and
-generic constraints are not supported by this contract. The existing
-integer-result module remains available and unchanged.
+It prints `A`. The same source builds for WASI. Arbitrary type arguments,
+nested generic payloads/fields, inference and generic constraints are not
+supported by this contract. The existing integer-result module remains
+available and unchanged. Use `option.is_some[T]` and
+`option.value_or[T]` to inspect or recover an option and
+`typed_result.is_ok[T,E]` and `typed_result.value_or[T,E]` for a result,
+with concrete scalar type arguments at each call.
 
 Generic declaration names are limited to 37 bytes. Template expansion is
 bounded to 28 concrete nominal declarations in total, and the regular
 16-enum, 12-struct and 64 KiB source/output limits still apply. The internal
 prefix `__IG` is reserved; directly spelling a generated name in source
-fails before namespace lowering. A generic name cannot replace a variable,
-pattern binder, module directive or function declaration. Generic type
+fails before namespace lowering. A concrete specialized name cannot be declared directly or replace a
+variable, pattern binder or module directive. Generic type
 arguments can appear at constructor/member references and type positions.
 For source-mapping purposes the pass preserves literal and comment bytes
 and records the original line for each emitted specialization.
+
+## Scalar generic functions
+
+Use explicit `[T]` or `[T,E]` on a function declaration and concrete
+`[int]`, `[bool]` or two scalar arguments at call sites.
+
+```insi
+export fn identity[T](value: T) -> T
+    value
+
+export fn choose[T](pick: bool, a: T, b: T) -> T
+    if pick
+        identity[T](a)
+    else
+        identity[T](b)
+```
+
+A generic function may call another generic function with concrete type
+arguments or its own type parameters, and may construct or annotate a
+generic nominal type in the same manner. Declare typed callees and types
+before use, following ordinary compiler rules. Imported calls require a
+direct import and an exported declaration. Type parameter names are reserved
+inside the function template and may be used only in type annotations or
+explicit type argument lists; they cannot bind ordinary values. The
+specializer checks all two or four instances eagerly, so the body must be
+valid for each allowed scalar combination. For example, arithmetic that
+requires an integer cannot be applied to an unconstrained `T`.
+
+All generated instances are checked as concrete functions by the existing
+native compiler, with no runtime type dispatch or conversions. The existing
+256-function and 64 KiB source limits apply to the specialized program.
+The [example](../../examples/modules/generic_functions) includes recursive
+functions, cross-instantiation calls and generic recovery through a match:
+
+```bash
+compiler/modules/build -o generic-fn examples/modules/generic_functions/{lib,app}.insi
+./generic-fn
+```
+
+It prints `A`. No inference, general type constraints, arbitrary type
+arguments or higher-order generic parameters are implemented here.
 
 ## Namespaced scalar-field structs
 

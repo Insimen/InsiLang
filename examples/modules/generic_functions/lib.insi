@@ -1,0 +1,42 @@
+module lib
+export enum Option[T]
+    some(T)
+    none
+export fn identity[T](value: T) -> T
+    value
+export fn unwrap[T](x: Option[T], fallback: T) -> T
+    match x
+        case some(value)
+            identity[T](value)
+        case none
+            fallback
+
+export enum Result[T,E]
+    ok(T)
+    err(E)
+export fn first[T,E](value: T, unused: E) -> T
+    value
+export fn reverse[T,E](value: E, unused: T) -> E
+    first[E,T](value,unused)
+export fn choose[T](pick: bool, a: T, b: T) -> T
+    if pick
+        a
+    else
+        b
+export fn recover[T,E](r: Result[T,E], fallback: T) -> T
+    match r
+        case ok(value)
+            choose[T](true,value,fallback)
+        case err(code)
+            fallback
+fn hidden[T](x: T) -> T
+    x
+export fn public_identity[T](x: T) -> T
+    hidden[T](x)
+export fn wrap[T](v: T) -> Option[T]
+    Option[T].some(v)
+export fn repeat[T](n, v: T) -> T
+    if n
+        repeat[T](n - 1,v)
+    else
+        v
