@@ -29,7 +29,7 @@ chmod 700 seed
 cat "$root/stdlib/native/io.insi" "$root/compiler/modules/modules.insi" > resolver.insi
 ./seed < resolver.insi > resolve
 chmod 700 resolve
-cat "$root/compiler/core.insi" "$root/compiler/targets/wasm.insi" | ./seed > cross
+"$root/compiler/build-source" insic.wasm ./seed | ./seed > cross
 chmod 700 cross
 ./cross < resolver.insi > resolve.wasm
 cat status.insi result.insi app.insi | ./resolve > flat.insi

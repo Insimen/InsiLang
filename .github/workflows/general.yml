@@ -119,8 +119,7 @@ jobs:
           mkdir built
           build_target() {
             local file="$1"
-            shift
-            cat compiler/core.insi "$@" > unit.insi
+            compiler/build-source "$file" ./compiler-host > unit.insi
             ./compiler-host < unit.insi > cross
             chmod 700 cross
             ./cross < unit.insi > "built/$file"
@@ -128,13 +127,13 @@ jobs:
             ./cross < small.insi > sales.bin
             test -s general.bin && test -s sales.bin
           }
-          build_target insic-linux-x64 compiler/targets/{x64,elf-x64,linux-x64}.insi
-          build_target insic.exe compiler/targets/{x64,windows}.insi
-          build_target insic-arm64 compiler/targets/{arm64,elf-arm64,linux-android}.insi
-          build_target libinsi.so compiler/targets/{arm64,android-lib}.insi
-          build_target insic-ios.o compiler/targets/{arm64,apple,ios}.insi
-          build_target insic-macos.o compiler/targets/{arm64,apple,macos}.insi
-          build_target insic.wasm compiler/targets/wasm.insi
+          build_target insic-linux-x64
+          build_target insic.exe
+          build_target insic-arm64
+          build_target libinsi.so
+          build_target insic-ios.o
+          build_target insic-macos.o
+          build_target insic.wasm
           (cd built && sha256sum --check ../compiler/seeds/SHA256SUMS)
       - name: Verify benchmark results before comparing timings
         run: |

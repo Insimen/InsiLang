@@ -49,42 +49,55 @@ umask 077
 work=$(mktemp -d "$PWD/.targets.XXXXXXXX")
 tr a-f A-F < compiler/seeds/insic.wasm.hex | basenc --base16 --decode > "$work/insic.wasm"
 grep '  insic.wasm$' compiler/seeds/SHA256SUMS | (cd "$work" && sha256sum --check)
-cat compiler/core.insi compiler/targets/wasm.insi > "$work/wasm.insi"
+# Assemble on a trusted native host using the pinned native compiler.
+tr a-f A-F < compiler/seeds/insic-linux-x64.hex | basenc --base16 --decode > "$work/insic-linux-x64"
+grep '  insic-linux-x64$' compiler/seeds/SHA256SUMS | (cd "$work" && sha256sum --check)
+chmod 700 "$work/insic-linux-x64"
+compiler/build-source insic.wasm "$work/insic-linux-x64" > "$work/wasm.insi"
 wasmedge "$work/insic.wasm" < "$work/wasm.insi" > "$work/rebuilt.wasm"
 cmp "$work/insic.wasm" "$work/rebuilt.wasm"
 ```
 
 See the linked platform guides for the corresponding native commands.
-Hex encoding keeps the repository copies non-executable. The only seed
-needed for a local rebuild is the one for the selected host. A digest
+Hex encoding keeps the repository copies non-executable. The native rebuild needs only the seed for its host; a WASI-only host can
+rebuild from the verified module and the packed source prepared on a native
+host. A digest
 checks integrity against this checkout. Reproduction alone cannot prove
 the seed's origin.
 
 ## Build all formats from the earlier Linux compiler
 
-Start with the [verified single-file Linux x86-64 compiler](../README.md#reproduce-the-compiler).
-Stay in that shell at the repository root. The first commands build
-the modular Linux compiler, which understands the hexadecimal constants
-used by the ARM64 generator. The earlier compiler accepts the new frontend
-and x64 backend because they use its original decimal syntax. Run the
-intermediate compiler once to apply the new x64 instruction selection
-and scalar loop limits to its own code. Then compare consecutive builds.
+Start with the current verified Linux x86-64 seed. The host assembles each
+compiler source from a fixed target recipe, using the InsiLang lexical packers.
+The original [single-file bootstrap](../README.md#reproduce-the-compiler) remains
+available for its historical compiler.
 
 ```sh
-cat compiler/core.insi compiler/targets/x64.insi compiler/targets/elf-x64.insi compiler/targets/linux-x64.insi > "$work/linux.insi"
+set -euo pipefail
+umask 077
+work=$(mktemp -d "$PWD/.targets.XXXXXXXX")
+tr a-f A-F < compiler/seeds/insic-linux-x64.hex | basenc --base16 --decode > "$work/insic"
+grep '  insic-linux-x64$' compiler/seeds/SHA256SUMS | sed 's/insic-linux-x64$/insic/' | (cd "$work" && sha256sum --check)
+chmod 700 "$work/insic"
+compiler/build-source insic-linux-x64 "$work/insic" > "$work/linux.insi"
 "$work/insic" < "$work/linux.insi" > "$work/intermediate"
 chmod 700 "$work/intermediate"
 "$work/intermediate" < "$work/linux.insi" > "$work/insic-linux-x64"
 chmod 700 "$work/insic-linux-x64"
 "$work/insic-linux-x64" < "$work/linux.insi" > "$work/again"
 cmp "$work/insic-linux-x64" "$work/again"
-cat compiler/core.insi compiler/targets/x64.insi compiler/targets/windows.insi > "$work/windows.insi"
-cat compiler/core.insi compiler/targets/wasm.insi > "$work/wasm.insi"
-cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/elf-arm64.insi compiler/targets/linux-android.insi > "$work/arm64.insi"
-cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/android-lib.insi > "$work/android.insi"
-cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/apple.insi compiler/targets/macos.insi > "$work/macos.insi"
-cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/apple.insi compiler/targets/ios.insi > "$work/ios.insi"
+compiler/build-source insic.exe "$work/insic" > "$work/windows.insi"
+compiler/build-source insic.wasm "$work/insic" > "$work/wasm.insi"
+compiler/build-source insic-arm64 "$work/insic" > "$work/arm64.insi"
+compiler/build-source libinsi.so "$work/insic" > "$work/android.insi"
+compiler/build-source insic-macos.o "$work/insic" > "$work/macos.insi"
+compiler/build-source insic-ios.o "$work/insic" > "$work/ios.insi"
 ```
+
+The packer bounds each source file and assembled unit to 65,536 bytes.
+For v17, the WASI compiler unit is 55,045 bytes, down from 65,465
+bytes. Raw application inputs keep their original limits. Packing changes
+neither the seed checksums nor the runtime memory layout.
 
 Compile each source unit once to get a Linux program which writes the
 chosen target format. Then feed each program its own source to get the

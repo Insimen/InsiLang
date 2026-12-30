@@ -10,11 +10,11 @@ dependency.
 
 If you already have a trusted Windows build, skip to the next section.
 For the first build, use the verified Linux x86-64
-[InsiLang compiler](../README.md#reproduce-the-compiler) in the same
+[InsiLang compiler](README.md#build-all-formats-from-the-earlier-linux-compiler) in the same
 terminal, from the repository root. Keep the files in this order.
 
 ```sh
-cat compiler/core.insi compiler/targets/x64.insi compiler/targets/windows.insi > "$work/windows.insi"
+compiler/build-source insic.exe "$work/insic" > "$work/windows.insi"
 "$work/insic" < "$work/windows.insi" > "$work/to-windows"
 chmod 700 "$work/to-windows"
 "$work/to-windows" < "$work/windows.insi" > "$work/insic.exe"
@@ -38,10 +38,15 @@ certutil -hashfile insic.exe SHA256
 Place `insic.exe` in a fresh checkout. Use Windows Command Prompt
 (`cmd.exe`) at the repository root for binary-safe redirection. Older
 PowerShell versions may re-encode binary output. Stop on any failure.
-Use new output names because redirection truncates existing files.
+Use new output names because redirection truncates existing files. Assemble
+the source in Git Bash with the verified native Windows seed before switching
+to Command Prompt for the compile commands.
+
+```sh
+compiler/build-source insic.exe ./insic.exe > windows.insi
+```
 
 ```text
-copy /b compiler\core.insi+compiler\targets\x64.insi+compiler\targets\windows.insi windows.insi
 insic.exe < windows.insi > stage1.exe
 fc /b insic.exe stage1.exe
 stage1.exe < windows.insi > stage2.exe
@@ -68,10 +73,14 @@ limits. Every compiler stage runs as a Windows executable.
 
 ## Cross back to Linux
 
-To produce the Linux compiler on Windows, continue in the same Command Prompt.
+To produce the Linux compiler on Windows, assemble its source in Git Bash,
+then return to the same Command Prompt.
+
+```sh
+compiler/build-source insic-linux-x64 ./stage2.exe > linux.insi
+```
 
 ```text
-copy /b compiler\core.insi+compiler\targets\x64.insi+compiler\targets\elf-x64.insi+compiler\targets\linux-x64.insi linux.insi
 stage2.exe < linux.insi > to-linux.exe
 to-linux.exe < linux.insi > from-windows
 certutil -hashfile from-windows SHA256

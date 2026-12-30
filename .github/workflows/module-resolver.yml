@@ -1,10 +1,10 @@
 name: Bounded module resolution
 on:
   pull_request:
-    paths: ['compiler/modules/**', 'examples/modules/**', 'compiler/seeds/**', 'compiler/core.insi', 'compiler/targets/wasm.insi', 'stdlib/native/io.insi', '.github/workflows/module-resolver.yml']
+    paths: ['compiler/modules/**', 'examples/modules/**', 'compiler/seeds/**', 'compiler/build-source', 'compiler/server/build-source', 'compiler/tools/**', 'compiler/core.insi', 'compiler/targets/wasm.insi', 'stdlib/native/io.insi', '.github/workflows/module-resolver.yml']
   push:
     branches: [main]
-    paths: ['compiler/modules/**', 'examples/modules/**', 'compiler/seeds/**', 'compiler/core.insi', 'compiler/targets/wasm.insi', 'stdlib/native/io.insi', '.github/workflows/module-resolver.yml']
+    paths: ['compiler/modules/**', 'examples/modules/**', 'compiler/seeds/**', 'compiler/build-source', 'compiler/server/build-source', 'compiler/tools/**', 'compiler/core.insi', 'compiler/targets/wasm.insi', 'stdlib/native/io.insi', '.github/workflows/module-resolver.yml']
   workflow_dispatch:
 permissions:
   contents: read

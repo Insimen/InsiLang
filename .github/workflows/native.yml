@@ -34,8 +34,8 @@ jobs:
           xxd -r -p compiler/seeds/insic-arm64.hex > insic-arm64
           xxd -r -p compiler/seeds/libinsi.so.hex > libinsi.so
           grep -E '  (insic-arm64|libinsi\.so)$' compiler/seeds/SHA256SUMS | sha256sum --check
-          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/elf-arm64.insi compiler/targets/linux-android.insi > arm64.insi
           chmod 700 insic-arm64
+          compiler/build-source insic-arm64 ./insic-arm64 > arm64.insi
           ./insic-arm64 < arm64.insi > stage1
           cmp insic-arm64 stage1
           chmod 700 stage1
@@ -43,7 +43,7 @@ jobs:
           cmp stage1 stage2
       - name: Rebuild the shared library twice through the Linux dynamic loader
         run: |
-          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/android-lib.insi > android.insi
+          compiler/build-source libinsi.so ./stage1 > android.insi
           cat stdlib/native/binary.insi stdlib/native/io.insi compiler/targets/elf-arm64.insi compiler/device/android-check.insi | ./stage1 > build-client
           chmod 700 build-client
           ./build-client < /dev/null > android-check
@@ -365,7 +365,7 @@ jobs:
           xxd -r -p compiler/seeds/insic-linux-x64.hex > insic-linux-x64
           grep -F '  insic-linux-x64' compiler/seeds/SHA256SUMS | sha256sum --check
           chmod 700 insic-linux-x64
-          cat compiler/core.insi compiler/targets/x64.insi compiler/targets/elf-x64.insi compiler/targets/linux-x64.insi > linux.insi
+          compiler/build-source insic-linux-x64 ./insic-linux-x64 > linux.insi
           ./insic-linux-x64 < linux.insi > stage1
           cmp insic-linux-x64 stage1
           chmod 700 stage1
@@ -582,7 +582,7 @@ jobs:
           test "$RUNNER_ARCH" = X64
           certutil.exe -decodehex compiler/seeds/insic.exe.hex insic.exe 12
           grep -F '  insic.exe' compiler/seeds/SHA256SUMS | sha256sum --check
-          cat compiler/core.insi compiler/targets/x64.insi compiler/targets/windows.insi > windows.insi
+          compiler/build-source insic.exe ./insic.exe > windows.insi
           cat stdlib/*.insi stdlib/native/*.insi compiler/tests/library.insi > library.insi
           cat stdlib/native/*.insi compiler/tests/wire.insi > wire.insi
           cat stdlib/native/io.insi compiler/tests/db-input.insi > general-input.insi
@@ -753,12 +753,12 @@ jobs:
           sw_vers
           xxd -r -p compiler/seeds/insic-macos.o.hex > insic-macos.o
           grep -F '  insic-macos.o' compiler/seeds/SHA256SUMS | shasum -a 256 -c -
-          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/apple.insi compiler/targets/macos.insi > macos.insi
       - name: Rebuild twice on macOS and compare complete Mach-O objects
         run: |
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           version=$(xcrun --sdk macosx --show-sdk-version)
           xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start insic-macos.o -lSystem -o insic
+          compiler/build-source insic-macos.o ./insic > macos.insi
           ./insic < macos.insi > stage1.o
           cmp insic-macos.o stage1.o
           xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start stage1.o -lSystem -o stage1
@@ -815,7 +815,7 @@ jobs:
           grep -E '  (insic-ios\.o|insic-arm64|libinsi\.so)$' compiler/seeds/SHA256SUMS | shasum -a 256 -c -
       - name: Link the physical iOS test with the iPhoneOS SDK
         run: |
-          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/apple.insi compiler/targets/ios.insi > ios.insi
+          compiler/build-source insic-ios.o ./stage1 > ios.insi
           ./build-check < ios.insi > runner.o
           ./build-check < insic-ios.o > reference.o
           sdk=$(xcrun --sdk iphoneos --show-sdk-path)
@@ -841,14 +841,14 @@ jobs:
         run: |
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           version=$(xcrun --sdk macosx --show-sdk-version)
-          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/elf-arm64.insi compiler/targets/linux-android.insi | ./build-check > cli.o
+          compiler/build-source insic-arm64 ./stage1 | ./build-check > cli.o
           ./build-probe < cli.o > cli-test.o
           ./build-check < insic-arm64 | ./build-probe > cli-reference.o
           ./build-probe < insic-arm64 > cli-compiler.o
           xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _insi_selftest cli-test.o cli-compiler.o cli-reference.o -lSystem -o check-cli
           ./check-cli 2> cli-verdict
           grep -Fx 'InsiLang PASS' cli-verdict
-          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/android-lib.insi | ./build-check > shared.o
+          compiler/build-source libinsi.so ./stage1 | ./build-check > shared.o
           ./build-probe < shared.o > shared-test.o
           ./build-check < libinsi.so | ./build-probe > shared-reference.o
           ./build-probe < libinsi.so > shared-compiler.o
@@ -994,8 +994,8 @@ jobs:
           cp core-server-native host shared-host decoder-native llama-native check-metal decoder-metal llama-metal distributed-metal factors-metal gradient-metal functions-metal loss-metal kit/bin/llm/macos/
           cp decoder-metal-ios.o llama-metal-ios.o distributed-metal-ios.o factors-metal-ios.o kit/bin/llm/ios/
           cp -R mobile kit/bin/llm/
-          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/elf-arm64.insi compiler/targets/linux-android.insi > kit/source/arm64.insi
-          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/android-lib.insi > kit/source/android.insi
+          compiler/build-source insic-arm64 ./stage1 > kit/source/arm64.insi
+          compiler/build-source libinsi.so ./stage1 > kit/source/android.insi
           git rev-parse HEAD > kit/REVISION
           cd kit
           find bin source compiler/device/ios/InsiObjects -type f -exec shasum -a 256 {} + > SHA256SUMS

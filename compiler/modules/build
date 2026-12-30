@@ -108,8 +108,11 @@ if [[ -n $package ]]; then
     set -- "${resolved[@]}"
 fi
 if [[ $target == wasi ]]; then
-    cp -- "$root/compiler/core.insi" "$work/core.insi"
-    cp -- "$root/compiler/targets/wasm.insi" "$work/wasm.insi"
+    for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/core.insi compiler/targets/wasm.insi; do
+        mkdir -p "$work/snapshot/$(dirname "$file")"
+        cp -- "$root/$file" "$work/snapshot/$file"
+    done
+    chmod 700 "$work/snapshot/compiler/"{build-source,server/build-source}
 fi
 if (( record )); then
     {
@@ -120,7 +123,10 @@ if (( record )); then
             "$(digest "$work/modules.insi")" "$(digest "$work/io.insi")"
         printf 'generic %s\n' "$(digest "$work/generic.insi")"
         if [[ $target == wasi ]]; then
-            printf 'core %s\nwasm %s\n' "$(digest "$work/core.insi")" "$(digest "$work/wasm.insi")"
+            printf 'core %s\nwasm %s\n' "$(digest "$work/snapshot/compiler/core.insi")" "$(digest "$work/snapshot/compiler/targets/wasm.insi")"
+            for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi; do
+                printf 'recipe %s %s\n' "$file" "$(digest "$work/snapshot/$file")"
+            done
         fi
     } > "$work/new.lock"
 fi
@@ -233,7 +239,8 @@ if "$work/resolve" < "$work/expanded" > "$work/flat" 2> "$work/diagnostic"; then
     exit "$rc"
 fi
 if [[ $target == wasi ]]; then
-    cat "$work/core.insi" "$work/wasm.insi" | "$ic" > "$work/to-wasi"
+    "$work/snapshot/compiler/build-source" insic.wasm "$ic" > "$work/wasi.insi"
+    "$ic" < "$work/wasi.insi" > "$work/to-wasi"
     chmod 700 "$work/to-wasi"
     ic="$work/to-wasi"
 fi

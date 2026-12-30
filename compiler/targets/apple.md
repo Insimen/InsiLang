@@ -14,10 +14,8 @@ session with `$work/insic-linux-x64` available on Linux x86-64.
 
 ```sh
 set -euo pipefail
-cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/apple.insi \
-    compiler/targets/macos.insi > "$work/macos.insi"
-cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/apple.insi \
-    compiler/targets/ios.insi > "$work/ios.insi"
+compiler/build-source insic-macos.o "$work/insic-linux-x64" > "$work/macos.insi"
+compiler/build-source insic-ios.o "$work/insic-linux-x64" > "$work/ios.insi"
 "$work/insic-linux-x64" < "$work/macos.insi" > "$work/insic-macos"
 "$work/insic-linux-x64" < "$work/ios.insi" > "$work/insic-ios"
 chmod 700 "$work/insic-macos" "$work/insic-ios"
@@ -118,10 +116,10 @@ the platform linker may add signatures or other metadata.
 set -eu
 xxd -r -p compiler/seeds/insic-macos.o.hex > insic-macos.o
 grep '  insic-macos.o$' compiler/seeds/SHA256SUMS | shasum -a 256 -c -
-cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/apple.insi compiler/targets/macos.insi > macos.insi
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 version=$(xcrun --sdk macosx --show-sdk-version)
 xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start insic-macos.o -lSystem -o insic-mac
+compiler/build-source insic-macos.o ./insic-mac > macos.insi
 ./insic-mac < macos.insi > mac-stage1.o
 cmp insic-macos.o mac-stage1.o
 xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start mac-stage1.o -lSystem -o mac-stage1

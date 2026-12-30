@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Host glue; lexical compaction and identifier shortening are InsiLang.
+set -euo pipefail
+if [[ $# != 2 ]]; then
+    printf '%s\n' 'usage: build-source TARGET VERIFIED_HOST_COMPILER' >&2
+    exit 2
+fi
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+exec "$here/server/build-source" --portable "$@"

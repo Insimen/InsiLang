@@ -65,6 +65,17 @@ reject 'lock does not match' --package "$package" --locked inu.lock -o none
 cp "$root/compiler/modules/modules.insi" other/compiler/modules/modules.insi
 printf '// changed specialization recipe\n' >> other/compiler/modules/generic.insi
 reject 'lock does not match' --package "$package" --locked inu.lock -o none
+cp "$root/compiler/modules/generic.insi" other/compiler/modules/generic.insi
+mkdir -p other/compiler/{server,tools,targets}
+cp "$root/compiler/build-source" "$root/compiler/core.insi" other/compiler/
+cp "$root/compiler/server/build-source" other/compiler/server/
+cp "$root/compiler/tools/"{compact,shorten}.insi other/compiler/tools/
+cp "$root/compiler/targets/wasm.insi" other/compiler/targets/
+for recipe in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi; do
+    printf '\n// changed packer recipe\n' >> "other/$recipe"
+    reject 'lock does not match' --package project/wasi.package --locked wasi.lock -o none
+    cp "$root/$recipe" "other/$recipe"
+done
 build=$original
 
 # Exact native/module diagnostics still point to the current source file.

@@ -67,11 +67,13 @@ chmod 700 "$area/fake-host/uname"
 reject 'only Linux x86-64' env PATH="$area/fake-host:$PATH" bash "$s" --commit "$commit" --prefix "$area/refused"
 [[ ! -e $area/refused ]]
 printf '%s\n' 'mismatched worktree file' > "$a/compiler/core.insi"
+printf "%s\n" "invalid worktree packer" > "$a/compiler/build-source"
+printf "%s\n" "invalid worktree packer implementation" > "$a/compiler/server/build-source"
 run_install "$a" "$area/dirty core"
 diff --recursive --brief -- "$area/dirty core" "$area/install b"
 printf '\n# modified locally\n' >> "$s"
 reject 'installer differs from the pinned checkout' run_install "$a" "$area/refused"
-git -C "$a" restore -- "$installer" compiler/core.insi
+git -C "$a" restore -- "$installer" compiler/core.insi compiler/build-source compiler/server/build-source
 printf '%s\n' 'not a compiler checksum' > "$a/compiler/seeds/SHA256SUMS"
 git -C "$a" -c user.name='InsiLang QA' -c user.email=qa@example.invalid -c commit.gpgsign=false commit -qam 'QA: intentionally invalid candidate manifest'
 wrong=$(git -C "$a" rev-parse HEAD)

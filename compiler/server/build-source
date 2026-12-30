@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Assemble a bounded server compiler source unit using the InsiLang packer.
+# Assemble bounded compiler source units using the InsiLang packer.
 # No network, installation, or generated executable is left in the checkout.
 set -euo pipefail
 export LC_ALL=C
 umask 077
 die() { printf 'server source: %s\n' "$*" >&2; exit 2; }
 limit=65536
+portable=0
+if [[ ${1:-} == --portable ]]; then
+    portable=1
+    shift
+fi
 if [[ ${1:-} == --wide ]]; then
+    (( portable == 0 )) || die "wide input is reserved for the server bootstrap"
     limit=1048576
     shift
 fi
@@ -16,34 +22,50 @@ ic=$2
 [[ -f $ic && -x $ic ]] || die 'host compiler is not an executable file'
 case $ic in */*) ;; *) ic=./$ic;; esac
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+if (( portable )); then
+case $target in
+    insic-linux-x64) units=(compiler/core.insi compiler/targets/{x64,elf-x64,linux-x64}.insi);;
+    insic-arm64) units=(compiler/core.insi compiler/targets/{arm64,elf-arm64,linux-android}.insi);;
+    insic.wasm) units=(compiler/core.insi compiler/targets/wasm.insi);;
+    insic.exe) units=(compiler/core.insi compiler/targets/{x64,windows}.insi);;
+    libinsi.so) units=(compiler/core.insi compiler/targets/{arm64,android-lib}.insi);;
+    insic-macos.o) units=(compiler/core.insi compiler/targets/{arm64,apple,macos}.insi);;
+    insic-ios.o) units=(compiler/core.insi compiler/targets/{arm64,apple,ios}.insi);;
+    *) die "unsupported portable target";;
+esac
+else
 case $target in
     linux-x64) units=(compiler/core.insi compiler/targets/{x64,elf-x64}.insi compiler/server/{numeric,random,runtime,workers}.insi);;
     arm64) units=(compiler/core.insi compiler/targets/arm64.insi compiler/server/arm-{numeric,runtime}.insi);;
     windows-x64) units=(compiler/core.insi compiler/targets/x64.insi compiler/server/{numeric,random,windows}.insi);;
     *) die 'unsupported server target';;
 esac
-for unit in "${units[@]}"; do
-    [[ -f $root/$unit && -r $root/$unit ]] || die "missing source: $unit"
-    size=$(wc -c < "$root/$unit")
-    (( size > 0 && size <= 65536 )) || die "source exceeds portable input limit or is empty: $unit"
-done
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Bound a private snapshot, not a size check followed by an unbounded reread.
+for unit in "${units[@]}" compiler/tools/{compact,shorten}.insi; do
+    [[ -f $root/$unit && -r $root/$unit ]] || die "missing source: $unit"
+    mkdir -p "$work/$(dirname "$unit")"
+    head -c 65537 "$root/$unit" > "$work/$unit"
+    size=$(wc -c < "$work/$unit")
+    (( size > 0 && size <= 65536 )) || die "source exceeds portable input limit or is empty: $unit"
+done
 suffix=
 case $(uname -s) in MINGW*|MSYS*|CYGWIN*) suffix=.exe;; esac
 build_tool() {
     local name=$1
     case $(uname -s) in
         Darwin)
-            "$ic" < "$root/compiler/tools/$name.insi" > "$work/$name.o" || die "could not compile source packer: $name"
+            "$ic" < "$work/compiler/tools/$name.insi" > "$work/$name.o" || die "could not compile source packer: $name"
             sdk=$(xcrun --sdk macosx --show-sdk-path)
             version=$(xcrun --sdk macosx --show-sdk-version)
             xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start "$work/$name.o" -lSystem -o "$work/$name" || die "could not link source packer: $name"
             ;;
         MINGW*|MSYS*|CYGWIN*|Linux)
-            "$ic" < "$root/compiler/tools/$name.insi" > "$work/$name$suffix" || die "could not compile source packer: $name"
+            "$ic" < "$work/compiler/tools/$name.insi" > "$work/$name$suffix" || die "could not compile source packer: $name"
             ;;
         *) die 'unsupported host';;
     esac
@@ -55,7 +77,7 @@ build_tool shorten
 : > "$work/source.insi"
 total=0
 for unit in "${units[@]}"; do
-    "$work/compact$suffix" < "$root/$unit" > "$work/packed" || die "packing failed: $unit"
+    "$work/compact$suffix" < "$work/$unit" > "$work/packed" || die "packing failed: $unit"
     (( $(wc -c < "$work/packed") <= 65536 )) || die "packed source exceeds portable input limit"
     "$work/shorten$suffix" < "$work/packed" > "$work/part" || die "identifier packing failed: $unit"
     size=$(wc -c < "$work/part")
