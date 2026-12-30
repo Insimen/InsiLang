@@ -10,7 +10,8 @@ fn vector(n) -> [int]
     for i in 0..256
         n+i
 fn inner(n) -> int scoped
-    let a = vector(n)
+    let a = for i in 0..256
+        n+i
     at(a,255)
 fn nested(n) -> int scoped
     let first = vector(n)

@@ -201,3 +201,31 @@ For arbitrary ranges, split into even and odd u16 lanes. Each subtraction that b
 **`fn wasm_copy(n)`**
 
 The output region is disjoint from input and literals. Validate both bounds before the first store, even when the view is empty.
+
+**`fn wasm_patch(site, value)`**
+
+Reserve three unsigned LEB128 bytes for each patch within the 1 MiB file.
+
+**`fn wasm_guard(n)`**
+
+Consume an i32 condition. Abort with status 2 when it is true.
+
+**`fn push_value(kind)`**
+
+WebAssembly arguments already occupy the operand stack in source order.
+
+**`fn slice_call(op)`**
+
+Pop the three evaluated arguments into compiler-owned temporary locals.
+
+**`fn logic_start(op)`**
+
+A typed if yields the boolean RHS or the known value of the LHS.
+
+**`fn wasm_scan_head(locals)`**
+
+Check unsigned start <= end <= len(data) before unpacking the view.
+
+**`fn wasm_byte_span(n)`**
+
+A failed group falls back to the byte loop to find the exact index.

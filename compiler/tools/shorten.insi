@@ -28,7 +28,14 @@ fn alias_id(t: [byte])
     let part11 = 80 * same8(t,"member",0) + 81 * same8(t,"binding",0) + 82 * same8(t,"next_declaration",0) + 83 * same8(t,"find_local",0) + 84 * same8(t,"output_type",0) + 85 * same8(t,"parameter_count",0) + 86 * same8(t,"allocate_vector",0) + 87 * same8(t,"win_transfer",0)
     let part12 = 88 * same8(t,"displacement",0) + 89 * same8(t,"rand_next",0) + 90 * same8(t,"pe_branch",0) + 91 * same8(t,"packed_variant",0) + 92 * same8(t,"num_range",0) + 93 * same8(t,"num_loop_start",0) + 94 * same8(t,"num_axpy_store",0) + 95 * same8(t,"locals",0)
     let part13 = 96 * same8(t,"extension",0) + 97 * same8(t,"message_end",0) + 98 * same8(t,"marker",0) + 99 * same8(t,"initialized",0)
-    part0 + part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8 + part9 + part10 + part11 + part12 + part13
+    part0 + part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8 + part9 + part10 + part11 + part12 + part13 + alias_extra(t)
+
+fn alias_extra(t: [byte])
+    let part0 = 100 * same8(t,"array_value",0) + 101 * same8(t,"struct_fields",0) + 102 * same8(t,"pe_name",0) + 103 * same8(t,"function_slot",0) + 104 * same8(t,"win_enter",0) + 105 * same8(t,"view_call",0) + 106 * same8(t,"same_name",0) + 107 * same8(t,"primitive",0)
+    let part1 = 108 * same8(t,"hide_slot",0) + 109 * same8(t,"hex_value",0) + 110 * same8(t,"take_keyword",0) + 111 * same8(t,"struct_construct",0) + 112 * same8(t,"reject_value",0) + 113 * same8(t,"readonly",0) + 114 * same8(t,"num_loop_end",0) + 115 * same8(t,"generic_call",0)
+    let part2 = 116 * same8(t,"external_or_user",0) + 117 * same8(t,"bind_accumulator",0) + 118 * same8(t,"pe_u16",0) + 119 * same8(t,"definition_kind",0) + 120 * same8(t,"win_ptr",0) + 121 * same8(t,"struct_kind",0) + 122 * same8(t,"slot_number",0) + 123 * same8(t,"record_lane",0)
+    let part3 = 124 * same8(t,"rand_values",0) + 125 * same8(t,"match_cases",0) + 126 * same8(t,"infix_phase",0) + 127 * same8(t,"hex_literal",0) + 128 * same8(t,"enum_values",0) + 129 * same8(t,"byte_kernel",0) + 130 * same8(t,"scope_borrow",0) + 131 * same8(t,"body_result",0)
+    part0 + part1 + part2 + part3
 
 fn carry(next,out)
     next * 1048576 + out
@@ -36,9 +43,15 @@ fn carry(next,out)
 fn emit_alias(id,out)
     let a = send(out,81)
     let b = send(out+1,90)
-    let c = send(out+2,48+id/10)
+    let c = send(out+2,alias_head(id))
     let d = send(out+3,48+id%10)
     out+4
+
+fn alias_head(id)
+    if id<100
+        48+id/10
+    else
+        65+(id-100)/10
 
 fn replace_word(data: [byte], i, out)
     let end = token_end(data,i,64)
@@ -50,7 +63,7 @@ fn replace_word(data: [byte], i, out)
         if id == 0
             carry(end,copy8(out,token))
         else
-            if id > 99
+            if id > 359
                 fail "bootstrap alias overflow"
             else
                 carry(end,emit_alias(id,out))
