@@ -132,8 +132,11 @@ Run `node compiler/tests/test-wasm-memory.cjs PATH_TO_VERIFIED_WASM_COMPILER`
 to verify initial and high-water pages, full-capacity sparse output, scratch and
 arena boundaries, and output withholding.
 
-The backend reserves a small custom section before code to allow function
-types to be filled in declaration order. Three-byte padded unsigned LEB128
+The backend counts column-zero function declarations before emitting code.
+The function table reserves entries for all declared functions and at most
+five optional byte kernels, in addition to the fixed runtime. A custom section
+with at most five padding bytes accommodates unused kernel entries. This
+removes the old fixed-size executable prefix. Three-byte padded unsigned LEB128
 fields hold section lengths, function sizes and patched calls. All scalar
 values and view handles use i64. Module globals hold the input size, arena
 cursor and call budget. The frontend's [language limits](../native.md)

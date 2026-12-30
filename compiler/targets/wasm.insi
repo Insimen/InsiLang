@@ -1,5 +1,6 @@
 // wasm32-wasip1. Slots 10 and 11 hold literal count and pool size.
 // 12..15 hold the function type table, main call, function index and body.
+// 112..113 hold the code section offset and reserved type count.
 // Reference numbers 0..2 are imports, 3..21 runtime and 22+ user functions
 // interleaved with their optional byte kernels.
 
@@ -103,9 +104,11 @@ fn wasm_preamble(count)
     let exported = wasm_exports(count)
     let pad = wasm_section(0)
     let name = wasm_string("InsiLang")
-    let room = require(pad <= 1024, 7)
-    let length = wasm_patch(pad - 3, 1024 - pad)
-    wasm_patch(1028, count)
+    let room = require((get(2) <= get(112)) * (count <= get(113)), 7)
+    let length = wasm_patch(pad - 3, get(112) - pad)
+    let clear = for i in get(2)..get(112) with last = length
+        byte(0)
+    wasm_patch(get(112) + 4, count)
 
 fn wasm_table(n)
     let begin = wasm_section(3)
@@ -115,7 +118,37 @@ fn wasm_table(n)
     let lengths_and_access = four(3, 3, 4, 4)
     let alloc_add_sub_mul = four(3, 4, 4, 4)
     let div_and_dot = three(4, 4, 3)
-    let pos = put(2, 1024)
+    wasm_table_end(n)
+
+// A valid function declaration starts at column zero after LF (or at byte 0).
+// Count before emission, so the code does not need a fixed-size prefix.
+fn wasm_first_column(i)
+    if i == 0
+        1
+    else
+        char(i - 1) == 10
+
+fn wasm_count_function(i, count)
+    if char(i) == 102
+        if wasm_first_column(i)
+            count + (keyword(i) == 28262)
+        else
+            count
+    else
+        count
+
+fn wasm_table_end(n)
+    let declared = for i in 0..n with count = 0
+        wasm_count_function(i, count)
+    // 19 runtime bodies and at most five lazily emitted byte kernels.
+    let bounded = declared - (declared - 512) * (declared > 512)
+    let reserve = put(113, bounded + 24)
+    let pos = put(2, get(12) + reserve)
+    // The fixed export layout determines the exact safe header end.
+    let exports = wasm_exports(n)
+    let pad = wasm_section(0)
+    let name = wasm_string("InsiLang")
+    let start = put(112, get(2))
     let code = wasm_section(10)
     emit(0, 3)
 
@@ -426,10 +459,14 @@ fn bind_value(index)
     let used = wasm_use(index)
     two(33, index - 1)
 
+fn wasm_type(ordinal, kind)
+    let safe = require((ordinal >= 3) * (ordinal - 3 < get(113)), 7)
+    send(get(12) + ordinal - 3, kind)
+
 fn function_start(slot, signature)
     let arity = signature / 281474976710656
     let ordinal = get(14)
-    let type_id = send(get(12) + ordinal - 3, arity + 2)
+    let type_id = wasm_type(ordinal, arity + 2)
     let next = put(14, ordinal + 1)
     let params = put(80, arity)
     let body = wasm_begin(0)
@@ -638,7 +675,7 @@ fn wasm_pool_data(first, end)
 
 fn finish(size, entry)
     let calls = wasm_patch(get(13), entry)
-    let length = wasm_close(1028)
+    let length = wasm_close(get(112) + 4)
     let types = wasm_preamble(get(14) - 3)
     let cursor = put(2, size)
     let data = wasm_section(11)
@@ -753,7 +790,7 @@ fn byte_kernel(op)
     else
         let ordinal = put(76 + op, get(14))
         let type_id = 6 * (op == 5) + 7 * (op == 7) + (13 - op) * (op >= 8)
-        let signature = send(get(12) + ordinal - 3, type_id)
+        let signature = wasm_type(ordinal, type_id)
         let next = put(14, ordinal + 1)
         let pending = put(82, get(82) * 16 + op)
         wasm_kernel_call(ordinal)

@@ -95,8 +95,8 @@ compiler/build-source insic-ios.o "$work/insic" > "$work/ios.insi"
 ```
 
 The packer bounds each source file and assembled unit to 65,536 bytes.
-The current WASI compiler unit is 56,172 packed bytes; its raw source
-is 66,807 bytes and cannot be passed directly to the portable compiler.
+The current WASI compiler unit is 56,998 packed bytes; its raw source
+is 68,064 bytes and cannot be passed directly to the portable compiler.
 Raw application inputs keep their original limits. Packing preserves the
 code generator behavior; the WASI backend now grows memory on demand.
 
