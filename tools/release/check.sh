@@ -119,7 +119,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-call-provenance.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-local-move.sh" "$runner" "$work/bundle/$target"
         if command -v node >/dev/null 2>&1; then
-            node "$root/compiler/tests/test-wasm-memory.cjs" "$work/bundle/$target"
+            node "$root/compiler/tests/test-wasm-memory.cjs" "$work/bundle/$target" "$work/seed"
         else
             printf '%s\n' 'SKIP exported WASM memory high-water checks (Node.js unavailable)'
         fi
