@@ -5,7 +5,8 @@
 // Function records 128..1663, buckets 1664..1919, kinds/links at slot+2560/+2561.
 // Extension records 1920..2047, enum count 2048 and records 2049..2560.
 // Kinds and links end at 4222; struct count 4299, 12 records of 19 words at 4300..4527.
-// Call fixups use 4600..47999.
+// Payload flags 4528..4543, member kinds plus one 4544..5023.
+// Call fixups use 5100..47999.
 fn low(value)
     let remainder = value - ((value / 256) * 256)
     if remainder < 0
@@ -373,11 +374,53 @@ fn enum_values(slot,count)
         let member = name(get(1))
         let free = require(enum_lookup(slot + 2,1,member,count) < 0,5)
         let stored = put(slot + 2 + count,member)
+        let payload = payload_decl(slot,count)
         let line = end_line(get(1))
         enum_values(slot,count + 1)
     else
         let checked = require((skip(pos) == pos) * (count > 0),3)
         put(slot + 1,count)
+
+fn payload_flag(kind)
+    if (kind >= 4) * (kind < 20)
+        get(4524 + kind)
+    else
+        0
+
+fn member_kind(kind,member)
+    get(4544 + (kind - 4) * 30 + member) - 1
+
+fn payload_decl(slot,member)
+    if peek(0) == 40
+        let id = (slot - 2049) / 32
+        let kind = output_type(advance(1))
+        let valid = require((kind == 0) + (kind == 3) + (kind >= 4) * (kind < 20) * (kind != id + 4) * (payload_flag(kind) == 0),16)
+        let close = expect(41)
+        let flag = put(4528 + id,1)
+        put(4544 + id * 30 + member,kind + 1)
+    else
+        0
+
+fn enum_construct(kind,member,depth)
+    let tag = constant(member)
+    if payload_flag(kind)
+        let saved = push_value(0)
+        let expected = member_kind(kind,member)
+        if expected >= 0
+            let open = expect(40)
+            let checked = require(expression(1,depth + 1) == expected,16)
+            let close = expect(41)
+            packed_variant(kind)
+        else
+            let empty = constant(0)
+            packed_variant(kind)
+    else
+        kind
+
+fn packed_variant(kind)
+    let saved = push_value(0)
+    let record = array_value(2)
+    kind
 
 // Struct kinds 20..31 remain distinct from every enum and other scalar kind.
 fn struct_kind(pos)
@@ -409,7 +452,7 @@ fn struct_fields(slot,count,types)
         let field = name(get(1))
         let free = require(enum_lookup(slot + 3,2,field,count) < 0,5)
         let kind = output_type(expect(58))
-        let valid = require((kind == 0) + (kind >= 3) * (kind < 20),16)
+        let valid = require((kind == 0) + (kind >= 3) * (kind < 20) * (payload_flag(kind) == 0),16)
         let named = put(slot + 3 + count * 2,field)
         let typed = put(slot + 4 + count * 2,kind)
         let line = end_line(get(1))
@@ -427,18 +470,36 @@ fn struct_construct(kind,depth)
     let emitted = array_value(get(slot + 1))
     kind
 
+fn record_lane(index)
+    let base = push_value(2)
+    let lane = constant(index)
+    let saved = push_value(0)
+    view_call(3,2)
+
+fn struct_field(kind,field)
+    let slot = 4300 + (kind - 20) * 19
+    let index = enum_lookup(slot + 3,2,field,get(slot + 1))
+    let found = require(index >= 0,6)
+    let value = record_lane(index)
+    get(slot + 4 + index * 2)
+
+fn enum_payload(kind,field)
+    let checked = require(payload_flag(kind),16)
+    let slot = 2049 + (kind - 4) * 32
+    let index = enum_lookup(slot + 2,1,field,get(slot + 1))
+    let found = require(index >= 0,6)
+    let typed = member_kind(kind,index)
+    let present = require(typed >= 0,16)
+    let value = payload_read(index)
+    typed
+
 fn postfix(kind)
     if (peek(0) == 46) * (peek(1) != 46)
-        let checked = require(kind >= 20,16)
         let field = name(advance(1))
-        let slot = 4300 + (kind - 20) * 19
-        let index = enum_lookup(slot + 3,2,field,get(slot + 1))
-        let found = require(index >= 0,6)
-        let base = push_value(kind)
-        let lane = constant(index)
-        let saved = push_value(0)
-        let value = view_call(3,2)
-        postfix(get(slot + 4 + index * 2))
+        if kind >= 20
+            postfix(struct_field(kind,field))
+        else
+            postfix(enum_payload(kind,field))
     else
         kind
 
@@ -564,7 +625,7 @@ fn precedence(op)
             else
                 3 - (op == 38) - 2 * (op == 124)
 
-// Kinds: int=0, bytes=1, int view=2, bool=3.
+// Kinds: int=0, bytes=1, int view=2, bool=3, enums 4..19, structs 20..31.
 fn expression(level, depth)
     let bounded = require(depth < 48, 9)
     let left = postfix(atom(peek(0), depth))
@@ -576,10 +637,13 @@ fn more(level, depth, count, kind)
     if rank < level
         kind
     else
-        if (kind == 0) + (kind >= 3) * (kind < 20) * ((op == 61) + (op == 33)) + (kind == 3) * (rank < 3)
+        if kind == 0
             infix(level, depth, count, op, rank, kind)
         else
-            reject(16)
+            if (kind >= 3) * (kind < 20) * ((op == 61) + (op == 33)) * (payload_flag(kind) == 0) + (kind == 3) * (rank < 3)
+                infix(level, depth, count, op, rank, kind)
+            else
+                reject(16)
 
 fn infix(level, depth, count, op, rank, kind)
     let bounded = require(count < 128, 9)
@@ -680,8 +744,7 @@ fn name_atom(pos, depth)
                     let member = name(advance(1))
                     let value = enum_lookup(slot + 2,1,member,get(slot + 1))
                     let valid = require(value >= 0,6)
-                    let emitted = constant(value)
-                    kind
+                    enum_construct(kind,value,depth)
                 else
                     variable(symbol)
             else
@@ -708,7 +771,10 @@ fn cast(code,depth)
         let compare = binary(33)
         3
     else
-        3 * (code == 1819242338)
+        if payload_flag(kind)
+            scalar(record_lane(0))
+        else
+            3 * (code == 1819242338)
 
 fn slot_call(pos,depth,start,code)
     if ((code == 7628135) + (code == 7632240)) * digit(char(start))
@@ -882,14 +948,14 @@ fn next_declaration(pos)
 
 fn finalize(entry)
     let found = require(entry, 15)
-    let linked = resolve(4600, get(4))
+    let linked = resolve(5100, get(4))
     finish(get(2), entry)
 
 fn main(n)
     let length = put(0, n)
     let output = put(2, origin(n))
     let names = put(3, 128)
-    let patches = put(4, 4600)
+    let patches = put(4, 5100)
     // Two bounded passes preserve the original bootstrap fold limit.
     let first = for i in 0..256 with cursor = new_line(0)
         next_declaration(cursor)

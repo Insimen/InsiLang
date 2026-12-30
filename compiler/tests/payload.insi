@@ -1,0 +1,40 @@
+enum Mode
+    off
+    on
+
+enum Result
+    ok(int)
+    err(int)
+    pending
+
+enum Flag
+    value(bool)
+    none
+
+enum Choice
+    value(Mode)
+    none
+
+fn divide_safe(n,d) -> Result
+    if d == 0
+        Result.err(7)
+    else
+        Result.ok(n/d)
+
+fn unpack(r: Result)
+    if int(r) == 0
+        r.ok
+    else
+        r.err
+
+fn main(n)
+    let a = divide_safe(130,2)
+    let b = divide_safe(1,0)
+    let c = Result.pending
+    let f = Flag.value(true)
+    let mode = Choice.value(Mode.on)
+    if bool(unpack(a) == 65) && bool(unpack(b) == 7) && bool(int(c) == 2) && f.value && mode.value == Mode.on
+        let sent = send(0,divide_safe(130,2).ok)
+        1
+    else
+        fail "payload"

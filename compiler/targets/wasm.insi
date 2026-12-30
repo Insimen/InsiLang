@@ -458,6 +458,22 @@ fn view_call(op, kind)
         else
             two(16, 6 + 2 * op + kind)
 
+fn wasm_payload_lane(offset)
+    let base = wasm_arg(23)
+    let address = byte(167)
+    three(41,3,offset)
+
+fn payload_read(tag)
+    let used = wasm_use(25)
+    let saved = two(33,23)
+    let size = wasm_payload_lane(0)
+    let two_lanes = constant(2)
+    let checked = wasm_guard(byte(82))
+    let actual = wasm_payload_lane(8)
+    let expected = constant(tag)
+    let matched = wasm_guard(byte(82))
+    wasm_payload_lane(16)
+
 fn wasm_compare(op)
     if op == 61
         81
