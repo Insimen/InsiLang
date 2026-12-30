@@ -2,7 +2,7 @@
 // 0 input length, 1 module count, 2 function count, 3 active module, 4 app id,
 // 5 main seen, 6 emission cursor, 7 definitions started, 8 pass (0 index / 1 emit).
 // 9 enum count, 10 declaration kind (0 fn, 1 enum, 2 struct), 11 public signature flag.
-// 12 struct count, 13 current type export flag. Enum records 1100+3*i, structs 1160+3*i.
+// 12 struct count, 13 current type export flag. Enum records 1100+3*i, structs 1200+3*i.
 // Module names at 32+id, imports at 64+16*(id-1)+(dep-1), functions at 320+3*i.
 fn stop(code, pos)
     let a = write_int(copy8(0, "MOD "), code)
@@ -88,7 +88,7 @@ fn enum_slot(m, key)
 
 fn struct_slot(m, key)
     for i in 0..get(12) with found = 0
-        lookup_type(i, m, key, found, 1160)
+        lookup_type(i, m, key, found, 1200)
 
 fn nominal_slot(m, key)
     enum_slot(m, key) + struct_slot(m, key)
@@ -208,11 +208,11 @@ fn declare_type(key, exposed, kind)
     else
         let count_slot = 9 + 3 * (kind == 2)
         let count = get(count_slot)
-        let cap = 16 - 4 * (kind == 2)
+        let cap = 32 - 4 * (kind == 2)
         if nominal_slot(m, key) != 0 || function_slot(m, key) != 0 || count >= cap
             stop(22, p)
         else
-            let loc = 1100 + 60 * (kind == 2) + 3 * count
+            let loc = 1100 + 100 * (kind == 2) + 3 * count
             let owner = put(loc, m)
             let nm = put(loc + 1, key)
             let pub = put(loc + 2, exposed)

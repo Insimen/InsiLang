@@ -1,8 +1,8 @@
 // Bounded compile-time specialization of scalar enum and struct templates.
 // Build driver supplies mode(n): 0 emits source, 1 emits original line offsets.
 // 0=input length, 1=logical output, 2=map output, 3=mode,
-// 4=generated nominal count, 5=type declaration context, 6=original row,
-// 7=function template context, 8=generated function count.
+// 4=generated enum count, 5=type declaration context, 6=original row,
+// 7=function template context, 8=generated function count, 9=generated struct count.
 fn gen_error(code,pos)
     let a = write_int(copy8(0,"GEN "),code)
     let b = write_int(write_byte(a,32),pos)
@@ -397,11 +397,14 @@ fn gen_admit(add,p)
         else
             put(8,total)
     else
-        let total = get(4)+add
-        if total>28
+        let is_struct = gen_at(p,get(0),"struct ") || gen_at(p,get(0),"export struct ")
+        let slot = 4+5*int(is_struct)
+        let limit = 32-4*int(is_struct)
+        let total = get(slot)+add
+        if total>limit
             gen_error(20,p)
         else
-            put(4,total)
+            put(slot,total)
 
 fn gen_expand(p,key,j,e,arity)
     let body = e+(e<get(0))

@@ -83,16 +83,50 @@ badapp 'module app\nenum Wrong[T]\n    v(T)\nenum Wrong[T]\n    v(T)\nfn main(n)
 badapp 'module app\nuse types\nfn main(n)\n    types.Pair[bool,int](65,true).right\n' 'compiler error E8'
 badapp 'module app\nenum Hidden[T]\n    v(T)\nexport fn leak(n) -> Hidden[int]\n    Hidden[int].v(n)\nfn main(n)\n    n\n' 'bad.insi:4: module error 34'
 # Concrete instances consume the existing nominal kind limits.
-{ printf 'module app\n'; for ((i=0;i<8;i++)); do printf 'enum E%d[T]\n    x(T)\n' "$i"; done; printf 'fn main(n)\n    let sent = send(0,E7[int].x(65).x)\n    1\n'; } > enum-max.insi
+{ printf 'module app\n'; for ((i=0;i<16;i++)); do printf 'enum E%d[T]\n    x(T)\n' "$i"; done; printf 'fn main(n)\n    let sent = send(0,E15[int].x(65).x)\n    1\n'; } > enum-max.insi
 "$build" -o enum-max enum-max.insi
 ./enum-max </dev/null | cmp - <(printf A)
-{ printf 'module app\n'; for ((i=0;i<9;i++)); do printf 'enum E%d[T]\n    x(T)\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > enum-over.insi
-reject 'module error 22' enum-over.insi
-{ printf 'module app\n'; for ((i=0;i<6;i++)); do printf 'struct S%d[T]\n    x: T\n' "$i"; done; printf 'fn main(n)\n    let sent = send(0,S5[int](65).x)\n    1\n'; } > struct-max.insi
+{ printf 'module app\n'; for ((i=0;i<17;i++)); do printf 'enum E%d[T]\n    x(T)\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > enum-over.insi
+reject 'generic error 20' enum-over.insi
+{ printf 'module app\n'; for ((i=0;i<14;i++)); do printf 'struct S%d[T]\n    x: T\n' "$i"; done; printf 'fn main(n)\n    let sent = send(0,S13[int](65).x)\n    1\n'; } > struct-max.insi
 "$build" -o struct-max struct-max.insi
 ./struct-max </dev/null | cmp - <(printf A)
-{ printf 'module app\n'; for ((i=0;i<7;i++)); do printf 'struct S%d[T]\n    x: T\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > struct-over.insi
-reject 'module error 22' struct-over.insi
+{ printf 'module app\n'; for ((i=0;i<15;i++)); do printf 'struct S%d[T]\n    x: T\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > struct-over.insi
+reject 'generic error 20' struct-over.insi
+# All 60 nominal kinds in distinct modules, including highest kind values.
+{ printf 'module limits\n'; for ((i=0;i<16;i++)); do printf 'export enum E%d[T]\n    x(T)\n' "$i"; done; for ((i=0;i<14;i++)); do printf 'export struct S%d[T]\n    x: T\n' "$i"; done; } > limits.insi
+cat > all-kinds.insi <<'INSI'
+module app
+use limits
+fn accept(v: limits.S13[bool], e: limits.E15[bool])
+    if v.x && e.x
+        65
+    else
+        0
+fn main(n)
+    let a = accept(limits.S13[bool](true),limits.E15[bool].x(true))
+    let sent = send(0,a)
+    1
+INSI
+"$build" -o all-kinds limits.insi all-kinds.insi
+./all-kinds </dev/null | cmp - <(printf A)
+"$build" --target wasi -o all-kinds.wasm limits.insi all-kinds.insi
+wasi_run all-kinds.wasm </dev/null | cmp - <(printf A)
+"$build" -o all-kinds-again limits.insi all-kinds.insi
+cmp all-kinds all-kinds-again
+for mode in 0 1; do
+    cat limits.insi all-kinds.insi | ./gen"$mode" > all-out"$mode"
+    cat limits.insi all-kinds.insi | wasi_run gen"$mode".wasm | cmp - all-out"$mode"
+done
+test "$(wc -c < all-out1)" -eq "$((4 * $(wc -l < all-out0)))"
+# A plain declaration beyond the already full generated quota fails in resolver.
+sed '/^use limits/a enum Extra\n    x' all-kinds.insi > mixed-over.insi
+reject 'module error 22' limits.insi mixed-over.insi
+sed '/^use limits/a struct Extra\n    x: int' all-kinds.insi > mixed-struct-over.insi
+reject 'module error 22' limits.insi mixed-struct-over.insi
+# At bit-width boundary, a different specialized struct remains incompatible.
+sed 's/accept(limits.S13\[bool\]/accept(limits.S12[bool]/' all-kinds.insi > wrong-kind.insi
+reject 'compiler error E8' limits.insi wrong-kind.insi
 cat > library.insi <<'INSI'
 module app
 use option
@@ -121,6 +155,4 @@ wasi_run library.wasm </dev/null | cmp - <(printf A)
 # Expansion is bounded independently of source input.
 { printf 'module app\nenum TooBig[T]\n    v(T) //'; printf '%040000d\n' 0; printf 'fn main(n)\n    n\n'; } > oversized.insi
 reject 'generic error 40' oversized.insi
-{ printf 'module app\n'; for ((i=0;i<15;i++)); do printf 'enum E%d[T]\n    x(T)\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > excessive.insi
-reject 'generic error 20' excessive.insi
 printf '%s\n' 'PASS: scalar generic enum/struct specialization, native/WASI identity, typed isolation, mapped diagnostics and bounded expansion.'

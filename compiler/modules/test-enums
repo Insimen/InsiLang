@@ -71,10 +71,10 @@ printf '%b' 'module bridge\nuse light\nexport fn value(n) -> light.State\n    li
 printf '%b' 'module app\nuse bridge\nfn main(n)\n    int(light.State.on)\n' > transitive.insi
 reject 'module error 30' light.insi bridge.insi transitive.insi
 # Limits are aggregate across modules, not per file.
-{ printf 'module app\n'; for ((i=0;i<16;i++)); do printf 'enum E%d\n    x\n' "$i"; done; printf 'fn main(n)\n    let a = send(0,int(E15.x))\n    1\n'; } > maximum.insi
+{ printf 'module app\n'; for ((i=0;i<32;i++)); do printf 'enum E%d\n    x\n' "$i"; done; printf 'fn main(n)\n    let a = send(0,int(E31.x))\n    1\n'; } > maximum.insi
 "$build" -o max_enum maximum.insi
 ./max_enum < /dev/null | cmp - <(printf '\000')
-{ printf 'module app\n'; for ((i=0;i<17;i++)); do printf 'enum E%d\n    x\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > excessive.insi
+{ printf 'module app\n'; for ((i=0;i<33;i++)); do printf 'enum E%d\n    x\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > excessive.insi
 reject 'module error 22' excessive.insi
 printf '%s\n' 'PASS: enum modules, deterministic native/WASI builds, visibility, isolation, limits, mapped diagnostics.'
 
