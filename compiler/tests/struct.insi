@@ -1,0 +1,31 @@
+enum State
+    off
+    on
+
+struct Point
+    x: int
+    y: int
+    active: bool
+    state: State
+
+fn make(x, y) -> Point
+    if x >= 0
+        Point(x, y, true, State.on)
+    else
+        Point(0, 0, false, State.off)
+
+fn combine(p: Point) -> int
+    if p.active && p.state == State.on
+        p.x + p.y
+    else
+        0
+
+fn main(n)
+    let p = make(30,35)
+    let q = make(12,23)
+    let r = p
+    if bool(combine(r) == 65) && bool(q.y == 23) && bool(make(1,2).x == 1) && (p).state == State.on && make(-1,2).active == false
+        let a = send(0,combine(p))
+        1
+    else
+        fail "struct fields"

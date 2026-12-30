@@ -217,7 +217,7 @@ The resolver indexes declarations and direct-import edges before transforming
 function signatures and bodies. Function and enum symbols lower to `M01_name`, `M02_name`, etc.,
 in the declared module order. `main` is retained. No resolver code or namespace
 tables are linked into the generated app; the namespace feature is not a runtime
-permission/security sandbox. On pinned Linux x64, the resolver is 15,252 bytes; its WASI form is 10,876 bytes. These are file
+permission/security sandbox. On pinned Linux x64, the resolver is 15,306 bytes; its WASI form is 10,907 bytes. These are file
 sizes, not peak RAM or speed claims. Both targets emitted byte-identical
 flat source for the enum example in testing.
 

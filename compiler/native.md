@@ -117,6 +117,47 @@ private and exported enums, qualified imported types and members. Declare enums
 before functions that use them, and use direct imports. Payload variants and
 pattern matching are not part of this initial enum contract.
 
+### Nominal scalar-field structs (flat source)
+
+```insi
+enum State
+    idle
+    active
+
+struct Point
+    x: int
+    y: int
+    state: State
+
+fn make(x, y) -> Point
+    Point(x, y, State.active)
+
+fn main(n)
+    let point = make(30, 35)
+    point.x + point.y
+```
+
+A struct declaration defines one immutable, nominal type. A constructor has
+the same name and requires exactly its declared fields, in order and with
+the declared types. Inferred local types, parameters and results preserve
+the nominal type. Use `point.x` or `make(1, 2).x` for checked field access.
+Different structs do not interchange even if they have the same field
+layout. Field names must be unique within each declaration; distinct
+structs and enums share one type/declaration namespace.
+
+The flat compiler accepts up to 12 structs, each with 1–8 fields. A field
+must be an `int`, `bool`, or already declared enum; nested structs, views,
+methods, mutation, implicit or inverse casts, generic parameters and
+struct equality are not supported. A struct value is represented by a
+checked immutable record in the existing invocation allocation arena.
+Typed field reads use the checked array-access path; the value cannot
+be passed to untyped integer, byte-view or array operations, nor cast to
+an integer or boolean. Copying a typed local preserves its record
+reference without exposing mutable access. Allocation exhaustion fails
+before buffered stdout is published. This is a bounded record model, not
+a general ownership or lifetime system. Struct declarations currently
+use flat source; the optional module resolver has not yet added structs.
+
 Portable scalar folds accept `0 <= lo <= hi <= 65536`. A fold can
 visit a full input buffer using only three local slots.
 
@@ -227,13 +268,15 @@ scratch slots are separate from the address space of a compiled program.
 | 2048 | Enum count |
 | 2049–2560 | Sixteen 32-word enum records (type, member count, member source offsets) |
 | 2688–4222 | Result kinds and bucket links at symbol offset plus 2,560 and 2,561 |
-| 4300–47999 | Packed unresolved call fixups |
+| 4299 | Struct count |
+| 4300–4527 | Twelve 19-word struct records: name, field count, signature, field name/kind pairs |
+| 4600–47999 | Packed unresolved call fixups |
 | 48000–65535 | Reserved for WASI literal spans |
 
 The modular frontend uses slot 8 for its extension count. Slots 1664–1919
 hold symbol buckets, 2688–4222 hold result kinds and bucket links, and
 1920–2047 hold up to 64 primitive names and packed arity/address records.
-It packs each unresolved call into a single slot starting at 4300 and rejects overflow before it could overlap the WASI literal pool.
+It packs each unresolved call into a single slot starting at 4600 and rejects overflow before it could overlap the WASI literal pool.
 
 The low 40 bits of a modular signature encode up to eight five-bit argument kinds.
 The high bits encode arity. Kind 0 means integer, 1 means byte view,
