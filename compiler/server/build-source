@@ -28,7 +28,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 case $(uname -s) in
     Darwin)
-        "$ic" < "$root/compiler/tools/pack.insi" > "$work/pack.o" || die 'could not compile source packer'
+        "$ic" < "$root/compiler/tools/compact.insi" > "$work/pack.o" || die 'could not compile source packer'
         sdk=$(xcrun --sdk macosx --show-sdk-path)
         version=$(xcrun --sdk macosx --show-sdk-version)
         xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start "$work/pack.o" -lSystem -o "$work/pack" || die 'could not link source packer'
@@ -36,11 +36,11 @@ case $(uname -s) in
         ;;
     MINGW*|MSYS*|CYGWIN*)
         pack=$work/pack.exe
-        "$ic" < "$root/compiler/tools/pack.insi" > "$pack" || die 'could not compile source packer'
+        "$ic" < "$root/compiler/tools/compact.insi" > "$pack" || die 'could not compile source packer'
         ;;
     Linux)
         pack=$work/pack
-        "$ic" < "$root/compiler/tools/pack.insi" > "$pack" || die 'could not compile source packer'
+        "$ic" < "$root/compiler/tools/compact.insi" > "$pack" || die 'could not compile source packer'
         ;;
     *) die 'unsupported host';;
 esac

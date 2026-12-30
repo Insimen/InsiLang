@@ -1,0 +1,78 @@
+// Compact the server bootstrap source while preserving lexical boundaries.
+// Keep the original packer for callers that need all nonblank line bytes.
+fn word(c)
+    c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+
+// Do not compact across dots, minus, slash, quote, or adjacent punctuation.
+// In particular, never create a range, negative literal, comment or operator.
+fn safe_punct(c)
+    c == 40 || c == 41 || c == 44 || c == 58 || c == 61 || c == 43 || c == 42 || c == 37 || c == 60 || c == 62 || c == 91 || c == 93
+
+fn carry(next, out)
+    next * 1048576 + out
+
+fn compact_space(data: [byte], i, end, out)
+    let j = span8(data, i, end, 32, 32)
+    if j == end
+        carry(j, copy8(out, slice(data, i, j - i)))
+    else
+        let left = at(data, i - 1)
+        let right = at(data, j)
+        if word(left) && safe_punct(right) || safe_punct(left) && word(right)
+            carry(j, out)
+        else
+            carry(j, copy8(out, slice(data, i, j - i)))
+
+fn compact_token(data: [byte], i, end, out)
+    let c = at(data, i)
+    if c == 32
+        compact_space(data, i, end, out)
+    else
+        if c == 34
+            let q = find8(data, i + 1, end, 34)
+            let j = q + (q < end)
+            carry(j, copy8(out, slice(data, i, j - i)))
+        else
+            if c == 47 && i + 1 < end && at(data, i + 1) == 47
+                carry(end, copy8(out, slice(data, i, end - i)))
+            else
+                let saved = send(out, c)
+                carry(i + 1, out + 1)
+
+fn compact_step(data: [byte], i, end, state)
+    if state / 1048576 == i
+        compact_token(data, i, end, state % 1048576)
+    else
+        state
+
+fn compact_text(data: [byte], start, end, out)
+    let state = for i in start..end with cursor = carry(start, out)
+        compact_step(data, i, end, cursor)
+    state % 1048576
+
+fn compact_line(data: [byte], start, n, out)
+    let lf = find8(data, start, n, 10)
+    let next = lf + (lf < n)
+    let text = span8(data, start, lf, 32, 32)
+    if text == lf || text + 1 == lf && at(data, text) == 13
+        carry(next, out)
+    else
+        if text + 1 < lf && at(data, text) == 47 && at(data, text + 1) == 47
+            carry(next, out)
+        else
+            let indent = copy8(out, slice(data, start, text - start))
+            let end = compact_text(data, text, lf, indent)
+            let newline = send(end, 10)
+            carry(next, end + 1)
+
+fn compact_next(data: [byte], i, state)
+    if state / 1048576 == i
+        compact_line(data, i, len(data), state % 1048576)
+    else
+        state
+
+fn main(n)
+    let data = bytes(0,n)
+    let state = for i in 0..n with cursor = 0
+        compact_next(data,i,cursor)
+    state % 1048576

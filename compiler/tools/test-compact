@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Test portable lexical packing with a verified compiler command.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+[[ $# == 1 && -x $1 && -f $1 ]] || { printf '%s\n' 'usage: test-compact VERIFIED_COMPILER' >&2; exit 2; }
+ic=$1
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+"$ic" < "$root/compiler/tools/compact.insi" > "$work/compact"
+chmod 700 "$work/compact"
+cat > "$work/source" <<'INSI'
+// omit this comment
+
+fn add(a : int, b : int) -> int // keep a = b
+    a + b
+fn main(n)
+    let text = "a = b // c"
+    let written = copy8(0, text)
+    let code = send(written, add(65, 1))
+    written + 1
+INSI
+cat > "$work/expected" <<'INSI'
+fn add(a:int,b:int) ->int // keep a = b
+    a+b
+fn main(n)
+    let text= "a = b // c"
+    let written=copy8(0,text)
+    let code=send(written,add(65,1))
+    written+1
+INSI
+"$work/compact" < "$work/source" > "$work/packed"
+cmp "$work/packed" "$work/expected"
+"$work/compact" < "$work/packed" | cmp - "$work/packed"
+"$ic" < "$work/source" > "$work/raw-app"
+"$ic" < "$work/packed" > "$work/packed-app"
+cmp "$work/raw-app" "$work/packed-app"
+chmod 700 "$work/packed-app"
+"$work/packed-app" < /dev/null | cmp - <(printf 'a = b // cB')
+sed 's/$/\r/' "$work/source" > "$work/crlf"
+"$work/compact" < "$work/crlf" > "$work/packed-crlf"
+sed 's/$/\r/' "$work/expected" | cmp - "$work/packed-crlf"
+# Incomplete final lines receive a newline; ambiguous punctuation stays apart.
+printf 'fn main(n)\n    1 - - 2' | "$work/compact" | cmp - <(printf 'fn main(n)\n    1 - - 2\n')
+printf 'fn main(n)\n    1 / / 2\n' | "$work/compact" | cmp - <(printf 'fn main(n)\n    1 / / 2\n')
+printf 'fn main(n)\n    n = = 1\n' | "$work/compact" | cmp - <(printf 'fn main(n)\n    n= =1\n')
+printf 'fn main(n)\n    n . x\n' | "$work/compact" | cmp - <(printf 'fn main(n)\n    n . x\n')
+printf 'fn main(n)\n    "x = y' | "$work/compact" | cmp - <(printf 'fn main(n)\n    "x = y\n')
+for bad in '1 / / 2' 'n = = 1' 'n . x' '"x = y'; do
+    printf 'fn main(n)\n    %s\n' "$bad" > "$work/bad"
+    "$work/compact" < "$work/bad" > "$work/bad-packed"
+    for f in "$work/bad" "$work/bad-packed"; do
+        rc=0
+        "$ic" < "$f" > "$work/rejected" 2> "$work/error" || rc=$?
+        test "$rc" -eq 2
+        test ! -s "$work/rejected"
+    done
+done
+printf '%s\n' 'PASS: lexical compaction preserves valid binaries, literal/comment bytes, indentation, CRLF and ambiguous invalid tokens.'
