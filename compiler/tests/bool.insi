@@ -1,0 +1,46 @@
+// Scalar comparisons retain integer compatibility. Boolean operations remain typed.
+fn assert_bool(actual: bool, expected: bool) -> int
+    if actual == expected
+        1
+    else
+        fail "Boolean check failed."
+
+fn inverse(value: bool) -> bool
+    value == false
+
+fn choose(value: bool, yes: bool, no: bool) -> bool
+    if value
+        yes
+    else
+        no
+
+fn typed(value: int) -> bool
+    bool(value)
+
+fn identity(value: bool) -> bool
+    value
+
+fn ok(n)
+    let first = send(0, 79)
+    let second = send(1, 75)
+    let lf = send(2, 10)
+    3
+
+fn main(n)
+    let a = assert_bool(true, bool(1))
+    let b = assert_bool(false, bool(0))
+    let c = assert_bool(typed(-7), true)
+    let d = assert_bool(inverse(true), false)
+    let e = assert_bool(inverse(false), true)
+    let f = assert_bool(choose(true, true, false), true)
+    let g = assert_bool(choose(false, true, false), false)
+    let h = assert_bool(false && bool(1 / 0), false)
+    let i = assert_bool(true || bool(1 / 0), true)
+    let j = assert_bool(identity(false || true && true), true)
+    let k = assert_bool(true != false, true)
+    let l = assert_bool(bool(3 < 4), true)
+    let m = int(identity(true)) + int(identity(false)) + int(7)
+    if a + b + c + d + e + f + g + h + i + j + k + l + m == 20
+        ok(n)
+    else
+        fail "Boolean conversion failed."

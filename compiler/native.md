@@ -49,6 +49,34 @@ always 0 or 1. A nonzero remainder has the sign of the dividend.
 Division and remainder by zero fail. Hex literals accept `0x` or `0X`
 and up to 16 digits representing a nonnegative signed 64-bit integer.
 
+### Boolean values (modular compiler)
+
+The distinct `bool` type contains only `true` and `false`. Use it in
+parameters and function results, and explicitly convert between integers
+and booleans. `bool(value)` is false for integer zero and true for any
+nonzero integer; `int(value)` converts a boolean to 0 or 1. Both casts also
+accept their own type unchanged.
+
+```insi
+fn enabled(count: int) -> bool
+    bool(count > 0)
+
+fn both(a: bool, b: bool) -> bool
+    a && b
+
+fn main(n)
+    int(both(enabled(n), true))
+```
+
+Boolean equality, inequality and short-circuit `&&` and `||` require two
+boolean operands and return a boolean. Arithmetic, ordering, integer arrays,
+and scalar primitives do not accept booleans without conversion.
+Integer-only comparisons and logical operators retain their original integer
+results for compatibility. A conditional accepts either kind. Declare
+boolean-returning functions before their first use; only integer-returning
+functions can be forward-referenced. The entry function still takes and
+returns an integer. No new representation is exposed across host ABIs.
+
 Portable scalar folds accept `0 <= lo <= hi <= 65536`. A fold can
 visit a full input buffer using only three local slots.
 
@@ -75,9 +103,9 @@ checked accessors before compilation. See the
   a scalar and returning a scalar. The parameter name can vary. Each
   function takes 1–8 parameters. Scalars are signed 64-bit integers.
   Use `data: [byte]` or `values: [int]` for an immutable view. A result
-  defaults to a scalar. Use `-> [int]`, `-> [byte]` or `-> text` for
-  views. Text is a byte view. Declare a view-returning function before
-  its first use. Scalar calls allow forward references and mutual recursion.
+  defaults to a signed integer. The modular compiler accepts explicit `: int` and `-> int`, and `: bool` or `-> bool`. Use `-> [int]`, `-> [byte]` or `-> text` for
+  views. Text is a byte view. Declare any view- or boolean-returning function before
+  its first use. Integer-returning calls allow forward references and mutual recursion.
 - Bind a value with `let`. A block ends with an expression, a loop,
   `fail "message"`, or `if` and a mandatory `else` with nested blocks.
   Both arms are checked. Only the selected arm runs. Zero means false.
@@ -164,7 +192,7 @@ It packs each unresolved call into a single slot starting at 2048.
 
 The low 16 bits of a signature encode up to eight two-bit argument kinds.
 The high bits encode arity. Kind 0 means scalar, 1 means byte view and
-2 means integer view. A forward call creates a scalar symbol and records
+2 means integer view, and 3 means boolean. A forward call creates an integer symbol and records
 its signature. The definition must agree. After parsing all functions,
 `resolve` divides the call table into halves recursively and patches each
 call. Finally `elf` and `startup` write the header and entry code.

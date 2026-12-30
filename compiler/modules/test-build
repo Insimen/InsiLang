@@ -29,6 +29,14 @@ const m=await WebAssembly.compile(fs.readFileSync(process.argv[1]));
 const i=await WebAssembly.instantiate(m,{wasi_snapshot_preview1:w.wasiImport});
 process.exitCode=w.start(i);})().catch(e=>{console.error(e);process.exitCode=1;});' \
     grade.wasm < <(printf '\052') | cmp - <(printf '\000\055')
+# Type annotations and boolean casts must survive module lowering.
+printf '%b' 'module flags\nexport fn enabled(n: int) -> bool\n    bool(n)' > flags.insi
+printf '%b' 'module app\nuse flags\nfn main(n)\n    if flags.enabled(1) && true\n        let sent = send(0, int(true))\n        1\n    else\n        fail "wrong flag"' > flags-app.insi
+"$build" -o flags -- flags.insi flags-app.insi
+./flags < /dev/null | cmp - <(printf '\001')
+printf '%b' 'module app\nuse flags\nfn main(n)\n    int(flags.enabled(true))' > flags-app.insi
+reject 'flags-app.insi:4: compiler error E8' -o none -- flags.insi flags-app.insi
+[[ ! -e none ]]
 printf '%b' 'module number\r\nexport fn value(n)\r\n    n + 1' > 'my lib.insi'
 printf '%b' 'module app\r\nuse number\r\nfn main(n)\r\n    let sent = send(0, number.value(n))\r\n    1' > ./-app.insi
 "$build" -o 'from parts' -- 'my lib.insi' -app.insi

@@ -4,13 +4,13 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
-contract=linux-x86_64-portable-v1
+contract=linux-x86_64-portable-v2
 seed_name=insic-linux-x64
-pinned_digest=477e754b26d8285e187e68506ba6f819299c7a5a3ee620e8e2c3a59afcb63cc6
+pinned_digest=0c05502b134bb8854cc9a0f55210cc83aca4a19aed198185924e21499eb4490b
 script_path=tools/release/install-linux-x64.sh
 usage() {
     printf '%s\n' 'Usage: bash tools/release/install-linux-x64.sh --commit COMMIT --prefix NEW_DIRECTORY' \
-        'Portable InsiLang on Linux x86-64. Pin the full commit from trusted private GitHub, not a branch name.'
+        'Portable InsiLang on Linux x86-64. Pin the full commit from trusted GitHub, not a branch name.'
 }
 die() { printf 'InsiLang install: %s\n' "$*" >&2; exit 2; }
 expected=''
