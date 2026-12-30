@@ -156,7 +156,7 @@ an integer or boolean. Copying a typed local preserves its record
 reference without exposing mutable access. Allocation exhaustion fails
 before buffered stdout is published. This is a bounded record model, not
 a general ownership or lifetime system. Struct declarations currently
-use flat source; the optional module resolver has not yet added structs.
+use flat source or the [namespace resolver](modules/README.md#namespaced-scalar-field-structs).
 
 Portable scalar folds accept `0 <= lo <= hi <= 65536`. A fold can
 visit a full input buffer using only three local slots.

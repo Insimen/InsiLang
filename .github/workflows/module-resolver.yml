@@ -62,3 +62,5 @@ jobs:
         run: bash compiler/modules/test-package
       - name: Verify enum module visibility and deterministic native and WASI lowering
         run: bash compiler/modules/test-enums
+      - name: Verify struct module constructors, fields and namespace isolation
+        run: bash compiler/modules/test-structs

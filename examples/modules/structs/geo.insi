@@ -1,0 +1,17 @@
+module geo
+export enum State
+    no
+    yes
+enum HiddenState
+    off
+    on
+export struct Point
+    x: int
+    y: int
+    state: State
+struct Hidden
+    a: int
+export fn create(x,y) -> Point
+    Point(x,y,State.yes)
+export fn sum(p: Point)
+    p.x + p.y

@@ -70,6 +70,42 @@ not separately mangled. The underlying compiler checks member validity,
 type identity and the 30-member limit. There is no payload variant, generic
 enum or pattern matching in this contract.
 
+## Namespaced scalar-field structs
+
+Use `struct` for a private type or `export struct` for an imported type
+and its constructor. Call local constructors directly or imported
+constructors as `module.Type(...)`. Parameter and result annotations use
+the same direct-import rule as enums. Fields are accessed on values:
+`point.x` or `geo.create(1,2).x`. The resolver preserves field names;
+the flat compiler checks the type, exact constructor signature and field.
+Exported struct fields may refer to public local or directly imported
+enums, but cannot expose a private local enum. The existing flat struct
+limits and scalar-only field restrictions still apply.
+
+```insi
+module geo
+export struct Point
+    x: int
+    y: int
+
+module app
+use geo
+fn total(p: geo.Point)
+    p.x + p.y
+fn main(n)
+    let p = geo.Point(30,35)
+    let written = send(0,total(p))
+    1
+```
+
+See the [complete example](../../examples/modules/structs) for structs
+containing enums and identically named types in separate modules.
+Generated identifier prefixes of the form `Mdd_` (two decimal digits)
+are reserved in module source, including when whitespace separates a
+name from a dot. They are never a way to access a private type. This is
+build-time namespace isolation, not a runtime security sandbox. The
+module resolver does not implement nested structs or mutable fields.
+
 ## Build in one command
 
 On **x86-64 GNU/Linux**, run this from a trusted checkout. It needs Bash, GNU coreutils and awk. No download, manual seed unpacking, intermediate files or target runtime is needed to build.
@@ -115,7 +151,7 @@ paths, parent navigation, symlinks, duplicates, shell expressions and globs
 are not accepted. Use one ASCII space after a directive; empty lines and
 full-line `#` comments are allowed. LF, CRLF, and no final newline all work.
 The manifest fits 16 KiB and 64 path rows; the resolver still applies its own
-16-module, 256-function, 16-enum and 64 KiB limits.
+16-module, 256-function, 16-enum, 12-struct and 64 KiB limits.
 
 `--write-lock` emits a lock only after a successful real build. It refuses
 to replace an existing lock. `--locked` compares the lock against the exact
@@ -183,13 +219,13 @@ implement exceptions, unwinding or catching runtime traps.
 ## Contract and diagnostics
 
 Input and generated source each fit 65,536 bytes. At most 16 modules, 256
-functions and 16 enums total, with 44 bytes per declaration name, leave room
+functions, 16 enums and 12 structs total, with 44 bytes per declaration name, leave room
 for deterministic compiler identifiers. Module and other identifiers fit the underlying 48-byte
 name limit. Module names and function names are case sensitive. The input is
 ASCII-syntax source; bytes inside comments/literals remain subject to native
 compiler rules. Declarations, `use` and `module` directives start at column
 zero; put qualified names together (no spaces around the dot). Directives can
-have trailing spaces or a line comment. Place imports before the first function or enum
+have trailing spaces or a line comment. Place imports before the first function, enum or struct
 of each module. Forward imports and cycles are rejected by dependency-first
 order. Only `app` may define `main`; it may not export it. No filesystem paths,
 re-exports, aliases, automatic topological sorting, or generic types.
@@ -204,20 +240,20 @@ byte (EOF for missing entry or exhausted output budget).
 | 11 | Malformed directive, declaration, qualified call, or literal |
 | 20 | Duplicate module, too many modules, or module follows app |
 | 21 | Unknown, repeated, later, self, or misplaced import |
-| 22 | Invalid, reserved, duplicate, or excessive function or enum declaration |
+| 22 | Invalid, reserved, duplicate, or excessive function or type declaration |
 | 23 | Missing application module or entry |
 | 30 | Qualified target not directly imported |
 | 31 | Qualified symbol not exported by that module |
 | 32 | Unknown unqualified function |
-| 33 | Unknown unqualified enum type |
-| 34 | Public signature exposes a private local enum |
+| 33 | Unknown unqualified type or reserved generated-name prefix |
+| 34 | Public signature or field exposes a private local type |
 | 40 | Lowered source would exceed the portable source limit |
 
 The resolver indexes declarations and direct-import edges before transforming
-function signatures and bodies. Function and enum symbols lower to `M01_name`, `M02_name`, etc.,
+function signatures and bodies. Function and nominal type symbols lower to `M01_name`, `M02_name`, etc.,
 in the declared module order. `main` is retained. No resolver code or namespace
 tables are linked into the generated app; the namespace feature is not a runtime
-permission/security sandbox. On pinned Linux x64, the resolver is 15,306 bytes; its WASI form is 10,907 bytes. These are file
+permission/security sandbox. On pinned Linux x64, the resolver is 16,735 bytes; its WASI form is 11,753 bytes. These are file
 sizes, not peak RAM or speed claims. Both targets emitted byte-identical
 flat source for the enum example in testing.
 
