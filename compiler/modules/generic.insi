@@ -3,10 +3,10 @@
 // 0=input length, 1=logical output, 2=map output, 3=mode,
 // 4=generated enum count, 5=type declaration context, 6=original row,
 // 7=function template context, 8=generated function count, 9=generated struct count.
-// 11=ordinary type count in current module, 12=private unary template count,
+// 11=ordinary type count in current module, 12=private template count,
 // 13=global explicit specialization count, 14=first specialization in module.
-// 100..159 ordinary type names; 200..319 template name and declaration offset;
-// 400..519 specialization template and concrete argument names. All are input offsets.
+// 100..159 ordinary type names; 200..379 template name, declaration offset and arity;
+// 400..579 specialization template and two argument keys; -1=int, -2=bool, 0=absent.
 fn gen_error(code,pos)
     let a = write_int(copy8(0,"GEN "),code)
     let b = write_int(write_byte(a,32),pos)
@@ -165,67 +165,79 @@ fn gen_ordinary_find(key)
 
 fn gen_template_find(key)
     for i in 0..get(12) with found=0
-        gen_find_step(key,200+2*i,found,i+1)
+        gen_find_step(key,200+3*i,found,i+1)
 
-fn gen_spec_step(template,arg,i,found)
-    if gen_same(template,get(400+2*i)) && gen_same(arg,get(401+2*i))
+// Scalars and absent arguments are not source offsets.
+fn gen_arg_same(a,b)
+    if a<=0 || b<=0
+        a==b
+    else
+        gen_same(a,b)
+
+fn gen_spec_step(template,a,b,i,found)
+    if gen_same(template,get(400+3*i)) && gen_arg_same(a,get(401+3*i)) && gen_arg_same(b,get(402+3*i))
         i+7
     else
         found
 
-fn gen_spec_find(template,arg)
+fn gen_spec_find(template,a,b)
     for i in get(14)..get(13) with found=0
-        gen_spec_step(template,arg,i,found)
+        gen_spec_step(template,a,b,i,found)
 
-fn gen_spec_code(template,key,instance,first)
-    if gen_eq(key,"int") || gen_eq(key,"bool") || instance>0 && gen_eq(key,"T") || instance>=3 && instance<7 && gen_eq(key,"E")
-        if instance>=7 && gen_eq(key,"T")
-            gen_error(12,key/64)
-        else
-            gen_scalar(key,instance)
+fn gen_arg_key(key,instance)
+    if gen_eq(key,"int") || gen_eq(key,"bool")
+        0-gen_scalar(key,instance)
     else
-        let safe = gen_guard(key)
+        if instance>0 && instance<7 && gen_eq(key,"T") || instance>=3 && instance<7 && gen_eq(key,"E")
+            0-gen_scalar(key,instance)
+        else
+            if instance>=7 && (gen_eq(key,"T") || gen_eq(key,"E"))
+                gen_error(12,key/64)
+            else
+                gen_guard(key)
+
+fn gen_arg_code(template,a,b,first,pos)
+    if a<0 && b<=0
+        if b==0
+            0-a
+        else
+            3+(0-a-1)*2+(0-b-1)
+    else
         let prior = gen_before(template/64,first)
         if gen_ch(prior)==46
-            gen_error(12,key/64)
+            gen_error(12,pos)
         else
-            let found = gen_spec_find(template,key)
+            let found = gen_spec_find(template,a,b)
             if found
                 found
             else
-                gen_error(12,key/64)
+                gen_error(12,pos)
 
 fn gen_type_arg(p,end,instance,template,first)
     let q = gen_gap(p,end)
     let key = gen_key(q)
-    let code = gen_spec_code(template,key,instance,first)
+    let a = gen_arg_key(key,instance)
     let close = gen_gap(q+key%64,end)
     if close>=end
         gen_error(11,close)
     else
         if gen_ch(close)==93
-            code*1048576+close+1
+            gen_arg_code(template,a,0,first,q)*1048576+close+1
         else
-            if gen_ch(close)==44 && code<7
-                gen_second_arg(code,close+1,end,instance)
+            if gen_ch(close)==44
+                gen_second_arg(a,close+1,end,instance,template,first)
             else
                 gen_error(11,close)
 
-fn gen_spec_second(key,instance)
-    if instance>=7 && (gen_eq(key,"T") || gen_eq(key,"E"))
-        gen_error(12,key/64)
-    else
-        gen_scalar(key,instance)
-
-fn gen_second_arg(first,p,end,instance)
+fn gen_second_arg(a,p,end,instance,template,first)
     let q = gen_gap(p,end)
     let key = gen_key(q)
-    let second = gen_spec_second(key,instance)
+    let b = gen_arg_key(key,instance)
     let close = gen_gap(q+key%64,end)
     if close>=end || gen_ch(close)!=93
         gen_error(11,close)
     else
-        (3+(first-1)*2+second-1)*1048576+close+1
+        gen_arg_code(template,a,b,first,q)*1048576+close+1
 
 fn gen_before(p,first)
     gen_before_bounded(p,first,128)
@@ -278,8 +290,20 @@ fn gen_reference(key,next,end,first,code)
             else
                 gen_error(11,pos)
 
+fn gen_has_second(code)
+    if code>=7
+        get(402+3*(code-7))!=0
+    else
+        code>=3
+
+fn gen_arg_text(arg)
+    if arg<0
+        gen_scalar_text(0-arg-1)
+    else
+        gen_append(gen_view(arg))
+
 fn gen_parameter(key,code,first)
-    let parameter = (code>0 && gen_eq(key,"T")) || (code>=3 && code<7 && gen_eq(key,"E"))
+    let parameter = (code>0 && gen_eq(key,"T")) || (code>0 && gen_has_second(code) && gen_eq(key,"E"))
     if parameter
         if get(7)
             let prior = gen_before(key/64,first)
@@ -290,7 +314,7 @@ fn gen_parameter(key,code,first)
         else
             if key/64!=first
                 if code>=7
-                    gen_append(gen_view(get(401+2*(code-7))))
+                    gen_arg_text(get(401+3*(code-7)+int(gen_eq(key,"E"))))
                 else
                     gen_scalar_text(gen_scalar(key,code)-1)
             else
@@ -308,7 +332,7 @@ fn gen_token(key,end,code,first)
     let j = key/64+key%64
     let safe = gen_guard(key)
     if gen_ch(j)==91
-        let type_param = (code>0 && gen_eq(key,"T")) || (code>=3 && code<7 && gen_eq(key,"E"))
+        let type_param = (code>0 && gen_eq(key,"T")) || (code>0 && gen_has_second(code) && gen_eq(key,"E"))
         let checked = gen_parameter_call(get(7) && type_param,key/64)
         let spec = gen_type_arg(j+1,end,code,key,first)
         let next = spec%1048576
@@ -538,7 +562,7 @@ fn gen_context(p,end,intro)
     else
         0
 
-// Explicit nominal instantiation is local, private, unary and ordered.
+// Explicit nominal instantiation is local, private and ordered.
 // The normal scalar expansions are unchanged; no runtime dispatch is added.
 fn gen_remember_type(key)
     let n = get(11)
@@ -549,26 +573,28 @@ fn gen_remember_type(key)
         put(11,n+1)
 
 fn gen_remember_template(p,key,arity)
-    if arity==1 && (gen_at(p,get(0),"struct ") || gen_at(p,get(0),"enum "))
+    if gen_at(p,get(0),"struct ") || gen_at(p,get(0),"enum ")
         let n = get(12)
         if n>=60
             gen_error(20,p)
         else
-            let stored = put(200+2*n,key)
-            let decl = put(201+2*n,p)
+            let stored = put(200+3*n,key)
+            let decl = put(201+3*n,p)
+            let count = put(202+3*n,arity)
             put(12,n+1)
     else
         0
 
-fn gen_expand_local(p,key,arg,template)
+fn gen_expand_local(p,key,a,b,template,arity)
     let n = get(13)
-    if n>=60 || gen_spec_find(key,arg)
+    if n>=60 || gen_spec_find(key,a,b)
         gen_error(20,p)
     else
-        let a = put(400+2*n,key)
-        let b = put(401+2*n,arg)
+        let t = put(400+3*n,key)
+        let first = put(401+3*n,a)
+        let second = put(402+3*n,b)
         let count = put(13,n+1)
-        let decl = get(201+2*(template-1))
+        let decl = get(201+3*(template-1))
         let e = gen_line_end(decl)
         let head = gen_limit(decl,e)
         let body = e+(e<get(0))
@@ -577,7 +603,36 @@ fn gen_expand_local(p,key,arg,template)
         let original = gen_key(gen_gap(intro,head))
         let bounded = gen_admit(1,decl)
         let type_context = put(5,1)
-        gen_instance(decl,original,original/64+original%64,head,body,end,1,n+7)
+        gen_instance(decl,original,original/64+original%64,head,body,end,arity,n+7)
+
+fn gen_admit_arg(key)
+    let arg = gen_arg_key(key,0)
+    if arg<0 || gen_ordinary_find(arg)
+        arg
+    else
+        gen_error(12,key/64)
+
+fn gen_specialize_end(p,e,end,key,a,b,close)
+    if gen_ch(close)!=93 || gen_tail(close+1,end)==0
+        gen_error(11,close)
+    else
+        let template = gen_template_find(key)
+        let arity = 1+int(b!=0)
+        if template==0 || a<0 && b<=0
+            gen_error(12,key/64)
+        else
+            if get(202+3*(template-1))!=arity
+                gen_error(12,key/64)
+            else
+                let added = gen_expand_local(p,key,a,b,template,arity)
+                e+(e<get(0))
+
+fn gen_specialize_second(p,e,end,key,a,pos)
+    let q = gen_gap(pos,end)
+    let arg = gen_key(q)
+    let b = gen_admit_arg(arg)
+    let close = gen_gap(q+arg%64,end)
+    gen_specialize_end(p,e,end,key,a,b,close)
 
 fn gen_specialize(p,e,end)
     let start = gen_gap(p+11,end)
@@ -587,18 +642,13 @@ fn gen_specialize(p,e,end)
         gen_error(11,bracket)
     else
         let q = gen_gap(bracket+1,end)
-        let arg = gen_guard(gen_key(q))
+        let arg = gen_key(q)
+        let a = gen_admit_arg(arg)
         let close = gen_gap(q+arg%64,end)
-        if gen_ch(close)!=93 || gen_tail(close+1,end)==0
-            gen_error(11,close)
+        if gen_ch(close)==44
+            gen_specialize_second(p,e,end,key,a,close+1)
         else
-            let template = gen_template_find(key)
-            let nominal = gen_ordinary_find(arg)
-            if template==0 || nominal==0
-                gen_error(12,q)
-            else
-                let added = gen_expand_local(p,key,arg,template)
-                e+(e<get(0))
+            gen_specialize_end(p,e,end,key,a,0,close)
 
 fn gen_reset_scope(p,end)
     if gen_at(p,end,"module ")
