@@ -20,11 +20,7 @@ set -euo pipefail
 work=$(mktemp -d "$PWD/win-llm.XXXXXXXX")
 xxd -r -p compiler/seeds/insic.exe.hex > "$work/insic.exe"
 grep '  insic.exe$' compiler/seeds/SHA256SUMS | (cd "$work" && sha256sum --check)
-"$work/insic.exe" < compiler/tools/pack.insi > "$work/pack.exe"
-for unit in compiler/core.insi compiler/targets/x64.insi compiler/server/{numeric,random,windows}.insi; do
-    "$work/pack.exe" < "$unit"
-done > "$work/server.insi"
-test "$(wc -c < "$work/server.insi")" -le 65536
+bash compiler/server/build-source windows-x64 "$work/insic.exe" > "$work/server.insi"
 "$work/insic.exe" < "$work/server.insi" > "$work/server0.exe"
 "$work/server0.exe" < "$work/server.insi" > "$work/insic-server.exe"
 "$work/insic-server.exe" < "$work/server.insi" > "$work/server2.exe"

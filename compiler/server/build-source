@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Assemble a bounded server compiler source unit using the InsiLang packer.
+# No network, installation, or generated executable is left in the checkout.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+die() { printf 'server source: %s\n' "$*" >&2; exit 2; }
+[[ $# == 2 ]] || die 'usage: build-source linux-x64|arm64|windows-x64 VERIFIED_HOST_COMPILER'
+target=$1
+ic=$2
+[[ -f $ic && -x $ic ]] || die 'host compiler is not an executable file'
+case $ic in */*) ;; *) ic=./$ic;; esac
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+case $target in
+    linux-x64) units=(compiler/core.insi compiler/targets/{x64,elf-x64}.insi compiler/server/{numeric,random,runtime,workers}.insi);;
+    arm64) units=(compiler/core.insi compiler/targets/arm64.insi compiler/server/arm-{numeric,runtime}.insi);;
+    windows-x64) units=(compiler/core.insi compiler/targets/x64.insi compiler/server/{numeric,random,windows}.insi);;
+    *) die 'unsupported server target';;
+esac
+for unit in "${units[@]}"; do
+    [[ -f $root/$unit && -r $root/$unit ]] || die "missing source: $unit"
+    size=$(wc -c < "$root/$unit")
+    (( size > 0 && size <= 65536 )) || die "source exceeds portable input limit or is empty: $unit"
+done
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+case $(uname -s) in
+    Darwin)
+        "$ic" < "$root/compiler/tools/pack.insi" > "$work/pack.o" || die 'could not compile source packer'
+        sdk=$(xcrun --sdk macosx --show-sdk-path)
+        version=$(xcrun --sdk macosx --show-sdk-version)
+        xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start "$work/pack.o" -lSystem -o "$work/pack" || die 'could not link source packer'
+        pack=$work/pack
+        ;;
+    MINGW*|MSYS*|CYGWIN*)
+        pack=$work/pack.exe
+        "$ic" < "$root/compiler/tools/pack.insi" > "$pack" || die 'could not compile source packer'
+        ;;
+    Linux)
+        pack=$work/pack
+        "$ic" < "$root/compiler/tools/pack.insi" > "$pack" || die 'could not compile source packer'
+        ;;
+    *) die 'unsupported host';;
+esac
+[[ -s $pack ]] || die 'compiler produced no packer'
+chmod 700 "$pack"
+: > "$work/source.insi"
+total=0
+for unit in "${units[@]}"; do
+    "$pack" < "$root/$unit" > "$work/part" || die "packing failed: $unit"
+    size=$(wc -c < "$work/part")
+    (( size > 0 && size <= 65536 - total )) || die 'packed source exceeds portable input limit or is empty'
+    total=$((total + size))
+    cat "$work/part" >> "$work/source.insi"
+done
+# Publish only after every module and the combined input have passed admission.
+cat "$work/source.insi"

@@ -52,12 +52,12 @@ jobs:
           chmod 700 "$seed"
           ic="./$seed"
           if test "$seed" = insic-arm64; then
-            cat compiler/core.insi compiler/targets/arm64.insi compiler/server/arm-{numeric,runtime}.insi | "$ic" > server
+            bash compiler/server/build-source arm64 "$ic" | "$ic" > server
             cat stdlib/native/{binary,io}.insi compiler/targets/{elf-arm64,apple}.insi compiler/server/arm-{cli,host}.insi | "$ic" > host
             chmod 700 host
             printf a > arch
           else
-            cat compiler/core.insi compiler/targets/{x64,elf-x64}.insi compiler/server/{numeric,random,runtime,workers}.insi | "$ic" > server
+            bash compiler/server/build-source linux-x64 "$ic" | "$ic" > server
             : > arch
           fi
           chmod 700 server

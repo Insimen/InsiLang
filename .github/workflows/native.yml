@@ -99,7 +99,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cat compiler/core.insi compiler/targets/arm64.insi compiler/server/arm-{numeric,runtime}.insi > core-server.insi
+          bash compiler/server/build-source arm64 ./stage1 > core-server.insi
           cat stdlib/native/{binary,io}.insi compiler/targets/{elf-arm64,apple}.insi compiler/server/arm-{cli,host}.insi > host.insi
           cat stdlib/native/{binary,io}.insi compiler/targets/android-lib.insi compiler/server/arm-android.insi > shared-host.insi
           cat stdlib/native/{binary,io}.insi compiler/server/{arm-cli,tests/arm-buffer}.insi > buffer-builder.insi
@@ -435,7 +435,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cat compiler/core.insi compiler/targets/{x64,elf-x64}.insi compiler/server/{numeric,random,runtime,workers}.insi > server.insi
+          bash compiler/server/build-source linux-x64 ./stage1 > server.insi
           ./stage1 < server.insi > server0
           chmod 700 server0
           ./server0 < server.insi > server1
@@ -622,11 +622,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./stage2.exe < compiler/tools/pack.insi > pack.exe
-          for unit in compiler/core.insi compiler/targets/x64.insi compiler/server/{numeric,random,windows}.insi; do
-            ./pack.exe < "$unit"
-          done > winserver.insi
-          test "$(wc -c < winserver.insi)" -le 65536
+          bash compiler/server/build-source windows-x64 ./stage2.exe > winserver.insi
           cat stdlib/native/{io,binary}.insi stdlib/llm/{serial,parallel,transformer,backward,checkpoint}.insi > model.insi
           cat model.insi examples/llm/decoder.insi > decoder.insi
           cat model.insi compiler/server/tests/gradient.insi > gradient.insi

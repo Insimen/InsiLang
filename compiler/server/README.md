@@ -49,8 +49,7 @@ ic="$work/insic-linux-x64"
 xxd -r -p compiler/seeds/insic-linux-x64.hex > "$ic"
 grep '  insic-linux-x64$' compiler/seeds/SHA256SUMS | (cd "$work" && sha256sum --check)
 chmod 700 "$ic"
-cat compiler/core.insi compiler/targets/{x64,elf-x64}.insi \
-    compiler/server/{numeric,random,runtime,workers}.insi > "$work/server.insi"
+bash compiler/server/build-source linux-x64 "$ic" > "$work/server.insi"
 "$ic" < "$work/server.insi" > "$work/server0"
 chmod 700 "$work/server0"
 server="$work/insic-server"
@@ -60,9 +59,11 @@ chmod 700 "$server"
 cmp "$server" "$work/server2"
 ```
 
-The portable seed first builds a cross-compiler. That compiler still runs
-with the portable input limit. The next two builds run with the server
-runtime and reproduce the same 58,521-byte compiler. The [target
+The source assembler builds the InsiLang packer from the verified seed,
+packs each source module independently and enforces the 65,536-byte portable
+limit before emitting the combined source. The portable seed first builds a
+cross-compiler; the next two builds run with the server runtime and reproduce
+identical compiler bytes. Packing leaves the original source intact. The [target
 instructions](../targets/README.md) also describe how to bootstrap
 the seed itself from the earlier single-file InsiLang compiler.
 

@@ -38,8 +38,7 @@ else
     cp "$work/$seed" "$work/portable"
 fi
 chmod 700 "$work/portable"
-cat compiler/core.insi compiler/targets/arm64.insi \
-    compiler/server/arm-{numeric,runtime}.insi > "$work/core-server.insi"
+bash compiler/server/build-source arm64 "$work/portable" > "$work/core-server.insi"
 cat stdlib/native/{binary,io}.insi compiler/targets/{elf-arm64,apple}.insi \
     compiler/server/arm-{cli,host}.insi > "$work/host.insi"
 cat stdlib/native/{binary,io}.insi compiler/targets/android-lib.insi \
