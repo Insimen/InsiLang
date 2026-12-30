@@ -70,6 +70,8 @@ tokens, quoted bytes and comments. It rejects overlong words and unterminated
 literals without output. The ordinary packer and compact packer remain
 unchanged for general callers. Compiler sources are not edited. Tests compare
 complete host and generated target bytes before and after shortening.
+Use `compiler/server/build-cross TARGET VERIFIED_HOST_COMPILER` for a runnable
+wide native-host generator from the verified frozen bootstrap.
 An explicit `--wide` option increases only the aggregate limit to 1 MiB;
 compile that output with the [native stage-zero cross-compiler](../server/README.md),
 not a portable seed.

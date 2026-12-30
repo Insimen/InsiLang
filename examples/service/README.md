@@ -48,12 +48,12 @@ grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
 chmod 700 "$seed"
 ic="./$seed"
 if test "$seed" = insic-arm64; then
-  bash compiler/server/build-source arm64 "$ic" | "$ic" > server
+  bash compiler/server/build-cross arm64 "$ic" > server
   cat stdlib/native/{binary,io}.insi compiler/targets/{elf-arm64,apple}.insi compiler/server/arm-{cli,host}.insi | "$ic" > host
   chmod 700 host
   printf a > arch
 else
-  bash compiler/server/build-source linux-x64 "$ic" | "$ic" > server
+  bash compiler/server/build-cross linux-x64 "$ic" > server
   : > arch
 fi
 chmod 700 server

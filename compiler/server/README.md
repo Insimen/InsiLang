@@ -50,13 +50,8 @@ xxd -r -p compiler/seeds/insic-linux-x64.hex > "$ic"
 grep '  insic-linux-x64$' compiler/seeds/SHA256SUMS | (cd "$work" && sha256sum --check)
 chmod 700 "$ic"
 bash compiler/server/build-source --wide linux-x64 "$ic" > "$work/server.insi"
-bash compiler/server/bootstrap-source linux-x64 > "$work/bootstrap.insi"
-"$ic" < "$work/bootstrap.insi" > "$work/portable-cross"
-chmod 700 "$work/portable-cross"
-"$work/portable-cross" < "$work/bootstrap.insi" > "$work/server0"
-chmod 700 "$work/server0"
 server="$work/insic-server"
-"$work/server0" < "$work/server.insi" > "$server"
+bash compiler/server/build-cross linux-x64 "$ic" > "$server"
 chmod 700 "$server"
 "$server" < "$work/server.insi" > "$work/server2"
 cmp "$server" "$work/server2"
@@ -69,6 +64,13 @@ assembler also limits the combined source to 65,536 bytes; the explicit
 compiler's input limit. Output is published only after every module passes
 admission.
 
+The `build-cross TARGET VERIFIED_HOST_COMPILER` driver produces a runnable
+compiler for the current build host, even when its chosen output target is
+different. It does not execute foreign target binaries. It withholds the
+executable until the assembled source, bootstrap and a smoke compilation
+all pass. On ARM64 it uses the native packager; on macOS it links an object
+with the installed SDK.
+
 The portable seed builds a portable-runtime cross-compiler from the fixed,
 SHA-256-checked [bootstrap sources](bootstrap/README.md). Compiling the same
 snapshot again with the cross-compiler produces a native-runtime compiler.
@@ -77,9 +79,11 @@ The wide mode raises the aggregate source assembly bound, not the compiler's
 function, type, code, or relocation capacity. New source syntax must be
 understood by the preceding bootstrap stage.
 
-On Linux x86-64, run `compiler/server/test-wide-source "$ic"` for direct
-bootstrap tests for all three target sources, including inputs above 65,536
-bytes. The [target instructions](../targets/README.md) describe bootstrapping
+On Linux x86-64, run `compiler/server/test-cross "$ic"` for direct driver
+verification and `compiler/server/test-wide-source "$ic"` for snapshot
+tests. Both cover all three target sources, including inputs above 65,536
+bytes; the driver test compiles additional real declarations and checks
+self-reproduction. The [target instructions](../targets/README.md) describe bootstrapping
 the portable seed itself.
 
 ## Limits and resource management

@@ -81,9 +81,10 @@ jobs:
           printf 'fn main(n)\n    copy8(0, "// test") // retained\n' | cmp - packed.insi
           ./compiler-host < example.insi > example-full
           ./compiler-host < packed.insi | cmp - example-full
-          bash compiler/server/build-source windows-x64 ./compiler-host > winserver.insi
+          bash compiler/server/build-source --wide windows-x64 ./compiler-host > winserver.insi
           bash compiler/server/test-source ./compiler-host
-          ./compiler-host < winserver.insi > win-cross
+          bash compiler/server/test-cross ./compiler-host
+          bash compiler/server/build-cross windows-x64 ./compiler-host > win-cross
           chmod 700 win-cross
           ./win-cross < winserver.insi > server.exe
           test "$(head -c2 server.exe)" = MZ

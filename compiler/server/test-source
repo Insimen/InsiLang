@@ -24,14 +24,23 @@ reject() {
     grep -Fq "$expected" "$work/error"
 }
 for target in linux-x64 arm64 windows-x64; do
-    "$build" "$target" "$ic" > "$work/$target.insi"
-    "$build" "$target" "$ic" | cmp - "$work/$target.insi"
-    test "$(wc -c < "$work/$target.insi")" -le 65536
-    "$ic" < "$work/$target.insi" > "$work/$target-cross"
+    "$build" --wide "$target" "$ic" > "$work/$target.insi"
+    "$build" --wide "$target" "$ic" | cmp - "$work/$target.insi"
+    if (( $(wc -c < "$work/$target.insi") <= 65536 )); then
+        "$build" "$target" "$ic" | cmp - "$work/$target.insi"
+    else
+        reject 'packed source exceeds portable input limit' "$build" "$target" "$ic"
+    fi
+    "$root/compiler/server/build-cross" "$target" "$ic" > "$work/$target-cross"
     chmod 700 "$work/$target-cross"
     "$work/$target-cross" < "$work/$target.insi" > "$work/$target-first"
     "$work/$target-cross" < "$work/$target.insi" | cmp - "$work/$target-first"
     test -s "$work/$target-first"
+    if (( $(wc -c < "$work/$target.insi") <= 65536 )); then
+        "$ic" < "$work/$target.insi" > "$work/portable-cross"
+        chmod 700 "$work/portable-cross"
+        "$work/portable-cross" < "$work/$target.insi" | cmp - "$work/$target-first"
+    fi
     # If the old packed unit fits, both compilers must emit identical bytes.
     case $target in
         linux-x64) units=(compiler/core.insi compiler/targets/{x64,elf-x64}.insi compiler/server/{numeric,random,runtime,workers}.insi);;
@@ -40,15 +49,13 @@ for target in linux-x64 arm64 windows-x64; do
     esac
     for unit in "${units[@]}"; do "$work/compact" < "$root/$unit"; done > "$work/$target-compact"
     if (( $(wc -c < "$work/$target-compact") <= 65536 )); then
-        "$ic" < "$work/$target-compact" | cmp - "$work/$target-cross"
         "$work/$target-cross" < "$work/$target-compact" | cmp - "$work/$target-first"
-        printf 'PASS: %s compact and abbreviated source emit identical host and target bytes.\n' "$target"
+        printf 'PASS: %s compact and abbreviated source emit identical target bytes.\n' "$target"
     fi
     for unit in "${units[@]}"; do "$work/old-pack" < "$root/$unit"; done > "$work/$target-old"
     if (( $(wc -c < "$work/$target-old") <= 65536 )); then
-        "$ic" < "$work/$target-old" | cmp - "$work/$target-cross"
         "$work/$target-cross" < "$work/$target-old" | cmp - "$work/$target-first"
-        printf 'PASS: %s legacy and compact source emit identical host and target bytes.\n' "$target"
+        printf 'PASS: %s legacy and compact source emit identical target bytes.\n' "$target"
     fi
 done
 printf '\177ELF' | cmp - <(head -c 4 "$work/linux-x64-first")
@@ -58,10 +65,10 @@ printf MZ | cmp - <(head -c 2 "$work/windows-x64-first")
 cat "$root"/compiler/core.insi "$root"/compiler/targets/{x64,elf-x64}.insi "$root"/compiler/server/{numeric,random,runtime,workers}.insi > "$work/raw-x64"
 cat "$root"/compiler/core.insi "$root"/compiler/targets/arm64.insi "$root"/compiler/server/arm-{numeric,runtime}.insi > "$work/raw-arm"
 if (( $(wc -c < "$work/raw-x64") <= 65536 )); then
-    "$ic" < "$work/raw-x64" | cmp - "$work/linux-x64-cross"
+    "$work/linux-x64-cross" < "$work/raw-x64" | cmp - "$work/linux-x64-first"
 fi
 if (( $(wc -c < "$work/raw-arm") <= 65536 )); then
-    "$ic" < "$work/raw-arm" | cmp - "$work/arm64-cross"
+    "$work/arm64-cross" < "$work/raw-arm" | cmp - "$work/arm64-first"
 fi
 reject 'unsupported server target' "$build" unknown "$ic"
 reject 'not an executable file' "$build" linux-x64 "$work/missing"
@@ -82,7 +89,7 @@ if (( raw <= 65536 )); then
 fi
 raw_fixture=$(cat "$fixture"/compiler/core.insi "$fixture"/compiler/targets/{x64,elf-x64}.insi "$fixture"/compiler/server/{numeric,random,runtime,workers}.insi | wc -c)
 test "$raw_fixture" -gt 65536
-"$fixture/compiler/server/build-source" linux-x64 "$ic" | cmp - "$work/linux-x64.insi"
+"$fixture/compiler/server/build-source" --wide linux-x64 "$ic" | cmp - "$work/linux-x64.insi"
 # Failure after validating a real checkout may not publish partial output.
 printf '\nfn QZ01(n)\n    n\n' >> "$fixture/compiler/core.insi"
 reject 'identifier packing failed' "$fixture/compiler/server/build-source" linux-x64 "$ic"
