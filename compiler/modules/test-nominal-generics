@@ -15,8 +15,11 @@ struct Point
 struct Box[T]
     value: T
 specialize Box[Point]
+fn identity[T](v: T) -> T
+    v
+specialize identity[Point]
 export fn value(n)
-    Box[Point](Point(n)).value.x
+    Box[Point](identity[Point](Point(n))).value.x
 INSI
 cat > app.insi <<'INSI'
 module app
@@ -54,6 +57,31 @@ specialize Pair[int,Point]
 specialize Result[Point,Points]
 specialize Result[Point,int]
 specialize Result[bool,Point]
+fn identity[T](v: T) -> T
+    v
+specialize identity[Point]
+specialize identity[Points]
+fn first[T,E](v: T, unused: E) -> T
+    v
+specialize first[Point,Points]
+specialize first[Point,bool]
+specialize first[int,Point]
+fn repeat[T](n, v: T) -> T
+    if n
+        repeat[T](n-1,v)
+    else
+        identity[T](v)
+specialize repeat[Point]
+fn from_result[T,E](r: Result[T,E], fallback: T) -> T
+    match r
+        case ok(v)
+            v
+        case err(e)
+            fallback
+specialize from_result[Point,Points]
+fn swap_first[T,E](v: E, unused: T) -> E
+    first[E,T](v,unused)
+specialize swap_first[bool,Point]
 fn result(v: Result[Point,Points])
     match v
         case ok(p)
@@ -76,6 +104,15 @@ fn unwrap(v: Option[Point])
             p.x
         case none
             0
+fn check_functions(n) -> bool
+    let f = identity[Point](Point(65))
+    let h = repeat[Point](4,f)
+    let m = from_result[Point,Points](Result[Point,Points].ok(h),h)
+    let k = from_result[Point,Points](Result[Point,Points].err(Points(9)),h)
+    let z = first[Point,Points](m,Points(9))
+    let y = first[int,Point](65,k)
+    let g = swap_first[bool,Point](z,true)
+    bool(h.x==65) && bool(m.x==65) && bool(k.x==65) && bool(z.x==65) && bool(y==65) && bool(g.x==65) && bool(identity[Points](Points(7)).x==7)
 fn main(n)
     let a = Box[Point](Point(65))
     let b = Box[Points](Points(9))
@@ -91,7 +128,7 @@ fn main(n)
     let scalar = Result[Point,int].err(number.left)
     let logical = Result[bool,Point].ok(flag.right)
     let both = bool(result(good)==65) && bool(result(bad)==9) && bool(reverse.right.x==65) && bool(scalar.err==65) && logical.ok && bool(number.right.x==65)
-    if both && bool(val(r)==65) && bool(unwrap(s)==65) && bool(local.value(65)==65) && bool(b.value.x==9) && c.value==State.ready && bool(Box[int](65).value==65) && Box[bool](true).value
+    if check_functions(n) && both && bool(val(r)==65) && bool(unwrap(s)==65) && bool(local.value(65)==65) && bool(b.value.x==9) && c.value==State.ready && bool(Box[int](65).value==65) && Box[bool](true).value
         let sent = send(0,a.value.x)
         1
     else
@@ -124,11 +161,12 @@ for mode in 0 1; do
 done
 test "$(wc -c < out1)" -eq "$((4 * $(wc -l < out0)))"
 grep -Fx 'struct __IGn00_Box' out0
-grep -Fx 'struct __IGn01_Box' out0
+grep -Fx 'fn __IGn01_identity(v: Point) -> Point' out0
 grep -Fx 'struct __IGn02_Box' out0
-grep -Fx 'enum __IGn05_Option' out0
+grep -Fx 'struct __IGn03_Box' out0
+grep -Fx 'enum __IGn06_Option' out0
 # The generated header maps to the template header, not the specialize directive.
-row=$(grep -n '^struct __IGn01_Box$' out0 | cut -d: -f1)
+row=$(grep -n '^struct __IGn02_Box$' out0 | cut -d: -f1)
 expected=$(($(wc -c < local.insi)+$(sed -n '1,/^struct Box\[T\]$/{ /^struct Box\[T\]$/!p; }' app.insi | wc -c)))
 test "$(( $(od -An -tu4 -N4 -j "$((4*(row-1)))" out1) ))" -eq "$expected"
 reject() {
@@ -153,7 +191,7 @@ bad "${prefix}specialize Box[int]\nfn main(n)\n    n\n" 'generic error 12'
 bad "${prefix}specialize Box[Missing]\nstruct Missing\n    v: int\nfn main(n)\n    n\n" 'generic error 12'
 bad 'module app\nstruct Point\n    x: int\nexport struct Box[T]\n    x: T\nspecialize Box[Point]\nfn main(n)\n    n\n' 'generic error 12'
 bad 'module app\nstruct Point\n    x: int\nstruct Pair[T,E]\n    a: T\n    b: E\nspecialize Pair[Point]\nfn main(n)\n    n\n' 'generic error 12'
-bad 'module app\nstruct Point\n    x: int\nfn ident[T](v: T) -> T\n    v\nspecialize ident[Point]\nfn main(n)\n    n\n' 'generic error 12'
+bad 'module app\nstruct Point\n    x: int\nexport fn ident[T](v: T) -> T\n    v\nspecialize ident[Point]\nfn main(n)\n    n\n' 'generic error 12'
 pairprefix='module app\nstruct Point\n    x: int\nstruct Other\n    x: int\nstruct Pair[T,E]\n    a: T\n    b: E\n'
 bad "${pairprefix}specialize Pair[Point,Other]\nspecialize Pair[Point,Other]\nfn main(n)\n    n\n" 'generic error 20'
 bad "${pairprefix}specialize Pair[Point,Other]\nfn main(n)\n    Pair[Point,Other](Other(n),Point(n)).a.x\n" 'compiler error E8'
@@ -173,6 +211,25 @@ printf '%b' 'module app\nuse local\nstruct Box[T]\n    value: T\nspecialize Box[
 reject 'generic error 12' local.insi private.insi
 printf '%b' 'module app\nuse local\nfn main(n)\n    local.__IGn00_Box(1).value.x\n' > forged.insi
 reject 'generic error 30' local.insi forged.insi
+fnprefix='module app\nstruct Point\n    x: int\nstruct Other\n    x: int\nfn ident[T](v: T) -> T\n    v\n'
+bad "${fnprefix}specialize ident[Point]\nfn main(n)\n    ident[Point](Other(n)).x\n" 'compiler error E8'
+bad "${fnprefix}specialize ident[Point]\nfn main(n)\n    ident[Other](Other(n)).x\n" 'generic error 12'
+bad "${fnprefix}specialize ident[Point]\nfn main(n)\n    ident[Point](n).x\n" 'compiler error E8'
+bad "${fnprefix}specialize ident[Point]\nfn main(n)\n    __IGn00_ident(Point(n)).x\n" 'generic error 30'
+bad "${fnprefix}specialize ident[Point]\nspecialize ident[Point]\nfn main(n)\n    n\n" 'generic error 20'
+bad "${fnprefix}specialize ident[Other,Point]\nfn main(n)\n    n\n" 'generic error 12'
+bad "${fnprefix}specialize ident[int]\nfn main(n)\n    n\n" 'generic error 12'
+bad "${fnprefix}specialize ident[Missing]\nstruct Missing\n    x: int\nfn main(n)\n    n\n" 'generic error 12'
+bad "${fnprefix}specialize ident[Point]\nfn main(n)\n    let t = ident[Point](Point(n))\n    int(t)\n" 'compiler error E16'
+bad "${fnprefix}fn proxy[T](v: T) -> T\n    ident[T](v)\nspecialize proxy[Point]\nfn main(n)\n    n\n" 'generic error 12'
+bad "${fnprefix}specialize ident[Point]\nfn main(n)\n    local.ident[Point](Point(n)).x\n" 'generic error 12'
+# 126 private scalar templates consume 252 slots; one nominal instance and
+# three ordinary functions including main reach the real 256-function limit.
+{ printf 'module app\nstruct Point\n    x: int\n'; for ((i=0;i<126;i++)); do printf 'fn f%d[T](v: T) -> T\n    v\n' "$i"; done; printf 'specialize f125[Point]\nfn helper(n)\n    n\nfn helper2(n)\n    n\nfn main(n)\n    let sent = send(0,f125[Point](Point(65)).x)\n    1\n'; } > max-fn.insi
+"$build" -o max-fn max-fn.insi
+./max-fn </dev/null | cmp - <(printf A)
+{ cat max-fn.insi; printf 'fn overflow(n)\n    n\n'; } > overflow-fn.insi
+reject 'module error 22' overflow-fn.insi
 # Two-parameter specializations retain ordered argument identity and cannot
 # be requested through a qualified reference, even if a local instance exists.
 printf '%b' "${pairprefix}specialize Pair[Point,Other]\nuse local\nfn main(n)\n    local.Pair[Point,Other](Point(n),Other(n)).a.x\n" > foreign-pair.insi
@@ -189,4 +246,4 @@ reject 'module error 22' overflow.insi
 { printf 'module app\n'; for ((i=0;i<25;i++)); do printf 'struct S%d\n    x: int\n' "$i"; done; printf 'struct Box[T]\n    x: T\nspecialize Box[S0]\nfn main(n)\n    let sent = send(0,Box[S0](S0(65)).x.x)\n    1\n'; } > maximum.insi
 "$build" -o maximum maximum.insi
 ./maximum </dev/null | cmp - <(printf A)
-printf '%s\n' 'PASS: explicit local nominal specialization, distinct types, scoped visibility, bounds, native/WASI and source maps.'
+printf '%s\n' 'PASS: explicit local nominal types and functions, recursive calls, distinct types, scoped visibility, bounds, native/WASI and source maps.'
