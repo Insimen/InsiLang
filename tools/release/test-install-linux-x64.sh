@@ -27,10 +27,10 @@ for job in a b; do
     (
         cd -- "$area/install $job"
         grep -Fx "source-commit=$commit" RELEASE
-        grep -Fx 'contract=linux-x86_64-portable-v4' RELEASE
+        grep -Fx 'contract=linux-x86_64-portable-v5' RELEASE
         sha256sum --check --strict SHA256SUMS
         [[ $(find . -type f | wc -l) == 6 ]]
-        [[ $(bin/insi-build --version) == 'InsiLang linux-x86_64-portable-v4' ]]
+        [[ $(bin/insi-build --version) == 'InsiLang linux-x86_64-portable-v5' ]]
         bin/insi-build --out "$area/hello $job" share/insilang/hello.insi
     )
     "$area/hello $job" </dev/null | cmp -s - <(printf 'Hello, InsiLang!\n')

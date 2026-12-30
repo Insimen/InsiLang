@@ -4,7 +4,8 @@
 // Names and kinds use 16..38 and 48..70. Function records start at 128.
 // Function records 128..1663, buckets 1664..1919, kinds/links at slot+2560/+2561.
 // Extension records 1920..2047, enum count 2048 and records 2049..2560.
-// Kinds and links end at 4222; call fixups use 4300..47999.
+// Kinds and links end at 4222; struct count 4299, 12 records of 19 words at 4300..4527.
+// Call fixups use 4600..47999.
 fn low(value)
     let remainder = value - ((value / 256) * 256)
     if remainder < 0
@@ -58,7 +59,7 @@ fn limit_reason(code) -> text
                     "invalid signed integer"
                 else
                     if code == 11
-                        "expected a function or enum declaration"
+                        "expected a function or type declaration"
                     else
                         "too many locals"
 
@@ -84,7 +85,10 @@ fn type_reason(code) -> text
                             if code == 19
                                 "too many enum types or values"
                             else
-                                "too many call fixups"
+                                if code == 20
+                                    "too many call fixups"
+                                else
+                                    "too many struct types or fields"
 
 fn reason(code) -> text
     if code < 7
@@ -257,7 +261,7 @@ fn name(pos)
     let token = keyword(start)
     let loop = (token == 7499622) + (token == 1752459639) + (token == 28265)
     let binding = (token == 28262) + (token == 26217) + (token == 7628140)
-    if loop + binding + (token == 1702063205) + (token == 1818845542) + (token == 1702195828) + (token == 435728179558) + (token == 1836412517)
+    if loop + binding + (token == 1702063205) + (token == 1818845542) + (token == 1702195828) + (token == 435728179558) + (token == 1836412517) + (token == 127970521019507)
         reject(4)
     else
         start
@@ -353,7 +357,7 @@ fn enum_type(pos)
     let code = keyword(typ)
     let room = require(get(2048) < 16,19)
     let builtin = primitive(code) + view_op(code) + extension(code,get(8))
-    let free = require((enum_kind(typ) + builtin + (code == 7630441) + (code == 1819242338) + (code == 1954047348)) == 0,5)
+    let free = require((nominal_kind(typ) + builtin + (code == 7630441) + (code == 1819242338) + (code == 1954047348)) == 0,5)
     let absent = require(find_function(typ,get(symbol_bucket(typ,0))) == 0,5)
     let count = put(2048,get(2048) + 1)
     let slot = 2049 + (count - 1) * 32
@@ -375,6 +379,69 @@ fn enum_values(slot,count)
         let checked = require((skip(pos) == pos) * (count > 0),3)
         put(slot + 1,count)
 
+// Struct kinds 20..31 remain distinct from every enum and other scalar kind.
+fn struct_kind(pos)
+    let id = enum_lookup(4300,19,pos,get(4299))
+    (id + 20) * (id >= 0)
+
+fn nominal_kind(pos)
+    enum_kind(pos) + struct_kind(pos)
+
+fn struct_type(pos)
+    let word = identifier(pos)
+    let typ = name(get(1))
+    let code = keyword(typ)
+    let room = require(get(4299) < 12,21)
+    let builtin = primitive(code) + view_op(code) + extension(code,get(8))
+    let free = require((nominal_kind(typ) + builtin + (code == 7630441) + (code == 1819242338) + (code == 1954047348)) == 0,5)
+    let absent = require(find_function(typ,get(symbol_bucket(typ,0))) == 0,5)
+    let count = put(4299,get(4299) + 1)
+    let slot = 4300 + (count - 1) * 19
+    let stored = put(slot,typ)
+    let line = end_line(get(1))
+    struct_fields(slot,0,0)
+
+fn struct_fields(slot,count,types)
+    let pos = get(1)
+    if skip(pos) == pos + 4
+        let room = require(count < 8,21)
+        let mark = indent(4)
+        let field = name(get(1))
+        let free = require(enum_lookup(slot + 3,2,field,count) < 0,5)
+        let kind = output_type(expect(58))
+        let valid = require((kind == 0) + (kind >= 3) * (kind < 20),16)
+        let named = put(slot + 3 + count * 2,field)
+        let typed = put(slot + 4 + count * 2,kind)
+        let line = end_line(get(1))
+        struct_fields(slot,count + 1,types * 32 + kind)
+    else
+        let checked = require((skip(pos) == pos) * (count > 0),3)
+        let size = put(slot + 1,count)
+        put(slot + 2,count * 1099511627776 + types)
+
+fn struct_construct(kind,depth)
+    let slot = 4300 + (kind - 20) * 19
+    let signature = arguments(depth,1,0)
+    let close = expect(41)
+    let checked = require(signature == get(slot + 2),8)
+    let emitted = array_value(get(slot + 1))
+    kind
+
+fn postfix(kind)
+    if (peek(0) == 46) * (peek(1) != 46)
+        let checked = require(kind >= 20,16)
+        let field = name(advance(1))
+        let slot = 4300 + (kind - 20) * 19
+        let index = enum_lookup(slot + 3,2,field,get(slot + 1))
+        let found = require(index >= 0,6)
+        let base = push_value(kind)
+        let lane = constant(index)
+        let saved = push_value(0)
+        let value = view_call(3,2)
+        postfix(get(slot + 4 + index * 2))
+    else
+        kind
+
 fn primitive(code)
     let io = 400 * (code == 1684104562) + 480 * (code == 1684956531)
     let slot = 418 * (code == 7628135) + 448 * (code == 7632240)
@@ -383,7 +450,7 @@ fn primitive(code)
 fn declare(pos, signature, kind)
     let code = keyword(pos)
     let free = require((primitive(code) == 0) * (code != 1819242338) * (code != 7630441), 5)
-    let available = require(view_op(code) + extension(code, get(8)) + enum_kind(pos) == 0, 5)
+    let available = require(view_op(code) + extension(code, get(8)) + nominal_kind(pos) == 0, 5)
     let slot = function_slot(pos, signature, kind)
     let fresh = require(get(slot + 2) == 0, 5)
     let address = put(slot + 2, function_start(slot, signature))
@@ -500,7 +567,7 @@ fn precedence(op)
 // Kinds: int=0, bytes=1, int view=2, bool=3.
 fn expression(level, depth)
     let bounded = require(depth < 48, 9)
-    let left = atom(peek(0), depth)
+    let left = postfix(atom(peek(0), depth))
     more(level, depth, 0, left)
 
 fn more(level, depth, count, kind)
@@ -509,7 +576,7 @@ fn more(level, depth, count, kind)
     if rank < level
         kind
     else
-        if (kind == 0) + (kind >= 3) * ((op == 61) + (op == 33)) + (kind == 3) * (rank < 3)
+        if (kind == 0) + (kind >= 3) * (kind < 20) * ((op == 61) + (op == 33)) + (kind == 3) * (rank < 3)
             infix(level, depth, count, op, rank, kind)
         else
             reject(16)
@@ -608,13 +675,15 @@ fn name_atom(pos, depth)
         else
             if (peek(0) == 46) * (peek(1) != 46)
                 let kind = enum_kind(symbol)
-                let found = require(kind >= 4,6)
-                let slot = 2049 + (kind - 4) * 32
-                let member = name(advance(1))
-                let value = enum_lookup(slot + 2,1,member,get(slot + 1))
-                let valid = require(value >= 0,6)
-                let emitted = constant(value)
-                kind
+                if kind
+                    let slot = 2049 + (kind - 4) * 32
+                    let member = name(advance(1))
+                    let value = enum_lookup(slot + 2,1,member,get(slot + 1))
+                    let valid = require(value >= 0,6)
+                    let emitted = constant(value)
+                    kind
+                else
+                    variable(symbol)
             else
                 variable(symbol)
 
@@ -623,11 +692,15 @@ fn call(pos, depth, start)
     if (code == 1819242338) + (code == 7630441)
         cast(code,depth)
     else
-        slot_call(pos,depth,start,code)
+        let kind = struct_kind(pos)
+        if kind
+            struct_construct(kind,depth)
+        else
+            slot_call(pos,depth,start,code)
 
 fn cast(code,depth)
     let kind = expression(1,depth + 1)
-    let valid = require((kind == 0) + (kind == 3) + (kind >= 4) * (code == 7630441),16)
+    let valid = require((kind == 0) + (kind == 3) + (kind >= 4) * (kind < 20) * (code == 7630441),16)
     let close = expect(41)
     if (code == 1819242338) * (kind == 0)
         let save = push_value(0)
@@ -798,21 +871,25 @@ fn next_declaration(pos)
             let typ = enum_type(pos)
             get(1)
         else
-            let compiled = declaration(pos)
-            get(1)
+            if keyword(pos) == 127970521019507
+                let typ = struct_type(pos)
+                get(1)
+            else
+                let compiled = declaration(pos)
+                get(1)
     else
         pos
 
 fn finalize(entry)
     let found = require(entry, 15)
-    let linked = resolve(4300, get(4))
+    let linked = resolve(4600, get(4))
     finish(get(2), entry)
 
 fn main(n)
     let length = put(0, n)
     let output = put(2, origin(n))
     let names = put(3, 128)
-    let patches = put(4, 4300)
+    let patches = put(4, 4600)
     // Two bounded passes preserve the original bootstrap fold limit.
     let first = for i in 0..256 with cursor = new_line(0)
         next_declaration(cursor)
@@ -852,7 +929,7 @@ fn output_type(pos)
         if char(pos) == 91
             view_type(pos)
         else
-            require(enum_kind(identifier(pos)),16)
+            require(nominal_kind(identifier(pos)),16)
 
 fn view_type(pos)
     let open = expect(91)
