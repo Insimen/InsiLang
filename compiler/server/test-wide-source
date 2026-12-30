@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Direct wide-source bootstrap test on a verified native Linux x64 host.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+[[ $# == 1 && -f $1 && -x $1 ]] || { echo 'usage: test-wide-source VERIFIED_HOST_COMPILER' >&2; exit 2; }
+ic=$1
+case $ic in /*) ;; *) ic=$PWD/$ic;; esac
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+fixture=$work/fixture
+mkdir -p "$fixture/compiler"
+cp -R "$root/compiler/"{core.insi,server,targets,tools} "$fixture/compiler/"
+build=$fixture/compiler/server/build-source
+bootstrap=$fixture/compiler/server/bootstrap-source
+reject() {
+    local expected=$1 rc=0; shift
+    "$@" > "$work/rejected" 2> "$work/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$work/rejected"
+    grep -Fq "$expected" "$work/error"
+}
+# Inline comments survive both packers and don't change the compiled program.
+# Pad a declaration body, not a removable comment-only line.
+awk 'BEGIN { pad=""; for(i=0;i<12000;i++) pad=pad "x" }
+    /let remainder = value/ && !done { $0=$0 " // " pad; done=1 } { print }
+    END { if (!done) exit 1 }' "$root/compiler/core.insi" > "$fixture/compiler/core.insi"
+"$bootstrap" linux-x64 > "$work/host.bootstrap"
+"$ic" < "$work/host.bootstrap" > "$work/host.portable"
+chmod 700 "$work/host.portable"
+"$work/host.portable" < "$work/host.bootstrap" > "$work/host.native"
+chmod 700 "$work/host.native"
+for target in linux-x64 arm64 windows-x64; do
+    "$bootstrap" "$target" > "$work/$target.bootstrap"
+    test "$(wc -c < "$work/$target.bootstrap")" -le 65536
+    "$root/compiler/server/build-source" --wide "$target" "$ic" > "$work/$target.current"
+    "$build" --wide "$target" "$ic" > "$work/$target.wide"
+    test "$(wc -c < "$work/$target.wide")" -gt 65536
+    "$build" --wide "$target" "$ic" | cmp - "$work/$target.wide"
+    reject 'packed source exceeds portable input limit' "$build" "$target" "$ic"
+    "$ic" < "$work/$target.bootstrap" > "$work/$target.stage0"
+    chmod 700 "$work/$target.stage0"
+    "$work/host.native" < "$work/$target.current" > "$work/$target.normal-cross"
+    "$work/host.native" < "$work/$target.wide" > "$work/$target.wide-cross"
+    cmp "$work/$target.normal-cross" "$work/$target.wide-cross"
+    chmod 700 "$work/$target.wide-cross" "$work/$target.normal-cross"
+    "$work/$target.normal-cross" < "$work/$target.current" > "$work/$target.normal"
+    "$work/$target.wide-cross" < "$work/$target.wide" | cmp - "$work/$target.normal"
+    test -s "$work/$target.normal"
+    "$work/$target.stage0" < "$work/$target.bootstrap" > "$work/$target.baseline"
+    cmp "$work/$target.baseline" "$work/$target.normal"
+    printf 'PASS: %s wide packed source (%s bytes) reproduces target bytes.\n' "$target" "$(wc -c < "$work/$target.wide")"
+done
+chmod 700 "$work/linux-x64.normal"
+"$work/linux-x64.normal" < "$work/linux-x64.wide" | cmp - "$work/linux-x64.normal"
+reject 'unsupported server target' "$bootstrap" unknown
+printf '\n// tampered\n' >> "$fixture/compiler/server/bootstrap/linux-x64.insi"
+reject 'digest mismatch' "$bootstrap" linux-x64
+head -c 65537 /dev/zero > "$fixture/compiler/core.insi"
+reject 'source exceeds portable input limit' "$build" --wide linux-x64 "$ic"
+printf '%s\n' 'PASS: wide native self-reproduction, snapshot digest and portable module admission.'

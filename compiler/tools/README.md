@@ -52,7 +52,7 @@ order. Every input and the concatenated result must each fit the portable
 All three [server compiler builds](../server/README.md) use
 `compiler/server/build-source TARGET VERIFIED_HOST_COMPILER`. It builds
 the InsiLang [compact packer](compact.insi) and [internal identifier shortener](shorten.insi)
-locally, packs each module separately in declaration order, checks the per-module and combined 65,536-byte bounds, and emits
+locally, packs each module separately in declaration order, checks the per-module and default combined 65,536-byte bounds, and emits
 the completed source only if all checks pass. It accepts `linux-x64`,
 `arm64`, and `windows-x64` target source selections. Use only a verified
 host compiler from your trusted checkout. The compact packer removes only adjacent word/safe-punctuation spacing
@@ -69,6 +69,9 @@ tokens, quoted bytes and comments. It rejects overlong words and unterminated
 literals without output. The ordinary packer and compact packer remain
 unchanged for general callers. Compiler sources are not edited. Tests compare
 complete host and generated target bytes before and after shortening.
+An explicit `--wide` option increases only the aggregate limit to 1 MiB;
+compile that output with the [native stage-zero cross-compiler](../server/README.md),
+not a portable seed.
 The final packed source sizes are 61,682 bytes for Linux x64, 61,623 bytes
 for ARM64 and 64,585 bytes for Windows x64; these change as source evolves.
 

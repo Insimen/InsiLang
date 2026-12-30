@@ -1,0 +1,2079 @@
+fn low(QZ12)
+    let remainder=QZ12 - ((QZ12 / 256) *256)
+    if remainder<0
+        remainder+256
+    else
+        remainder
+fn QZ17(at_byte,QZ12,QZ10)
+    let rest=for i in 0..QZ10 with QZ40=QZ12
+        (QZ40 - send(at_byte+i,low(QZ40))) / 256
+    at_byte+QZ10
+fn word(position,QZ12)
+    QZ17(position,QZ12,8)
+fn decimal(pos,QZ12)
+    if QZ12<10
+        QZ17(pos,QZ12+48,1)
+    else
+        QZ17(decimal(pos,QZ12 / 10),48+QZ12 - ((QZ12 / 10) *10),1)
+fn syntax_reason(code) ->text
+    if code==1
+        "expected punctuation"
+    else
+        if code==2
+            "expected end of line"
+        else
+            if code==3
+                "unexpected indentation"
+            else
+                if code==4
+                    "expected an identifier"
+                else
+                    if code==5
+                        "duplicate or reserved name"
+                    else
+                        "unknown name"
+fn limit_reason(code) ->text
+    if code==7
+        "too many functions"
+    else
+        if code==8
+            "invalid argument count or types"
+        else
+            if code==9
+                "expression or block too deep"
+            else
+                if code==10
+                    "invalid signed integer"
+                else
+                    if code==11
+                        "expected a function or type declaration"
+                    else
+                        "too many locals"
+fn type_reason(code) ->text
+    if code==13
+        "expected else"
+    else
+        if code==14
+            "invalid text literal"
+        else
+            if code==15
+                "missing main(n)"
+            else
+                if code==16
+                    "incompatible types or forward typed result"
+                else
+                    if code==17
+                        "too many array elements"
+                    else
+                        if code==18
+                            "expected a loop range"
+                        else
+                            if code==19
+                                "too many enum types or values"
+                            else
+                                if code==20
+                                    "too many call fixups"
+                                else
+                                    if code==21
+                                        "too many struct types or fields"
+                                    else
+                                        "incomplete, duplicate or invalid match case"
+fn reason(code) ->text
+    if code<7
+        syntax_reason(code)
+    else
+        if code<13
+            limit_reason(code)
+        else
+            type_reason(code)
+fn diagnostic(pos,message: [byte])
+    for i in 0..len(message)with next=pos
+        next+1+0*send(next,at(message,i))
+fn QZ44(code)
+    let QZ55=QZ17(0,76005510442569,6)
+    let end=decimal(QZ55,code)
+    let prefix=word(end,7310601557487411488)
+    let number=decimal(QZ17(prefix,32,1),get(1))
+    let detail=diagnostic(QZ17(number,8250,2),reason(code))
+    error(QZ17(detail,10,1))
+fn QZ06(QZ35,code)
+    if QZ35==0
+        QZ44(code)
+    else
+        QZ35
+fn emit(QZ12,QZ31)
+    put(2,QZ17(get(2),QZ12,QZ31))
+fn byte(QZ12)
+    let pos=get(2)
+    let stored=send(pos,low(QZ12))
+    put(2,pos+1)
+fn char(pos)
+    if pos<get(0)
+        read(pos)
+    else
+        0 - 1
+fn peek(QZ26)
+    char(get(1) +QZ26)
+fn run_end(pos,comment,left)
+    let c=char(pos)
+    if(left==0) + (c<0) + (c==10) + (c==13)
+        pos
+    else
+        if comment+ (c==32)
+            run_end(pos+1,comment,left - 1)
+        else
+            pos
+fn run(pos,comment)
+    let stop=run_end(pos,comment,128)
+    if stop==pos+128
+        run(stop,comment)
+    else
+        stop
+fn skip(pos)
+    let QZ13=run(pos,0)
+    if(char(QZ13) ==47) * (char(QZ13+1) ==47)
+        run(QZ13+2,1)
+    else
+        QZ13
+fn QZ19(QZ10)
+    put(1,skip(get(1) +QZ10))
+fn QZ52(mark)
+    if peek(0) ==mark
+        QZ19(1)
+    else
+        QZ44(1)
+fn newline(pos)
+    if char(pos) ==10
+        pos+1
+    else
+        if char(pos) ==13
+            crlf(pos)
+        else
+            QZ44(2)
+fn crlf(pos)
+    if char(pos+1) ==10
+        pos+2
+    else
+        QZ44(2)
+fn line_group(QZ37,left)
+    let pos=skip(QZ37)
+    let c=char(pos)
+    if c<0
+        pos
+    else
+        if left==0
+            QZ37
+        else
+            if(c==10) + (c==13)
+                line_group(newline(pos),left - 1)
+            else
+                QZ37
+fn lines(QZ37)
+    let next=line_group(QZ37,128)
+    if next==QZ37
+        QZ37
+    else
+        lines(next)
+fn QZ45(pos)
+    if pos==get(0)
+        pos
+    else
+        new_line(newline(pos))
+fn new_line(pos)
+    put(1,lines(pos))
+fn indent(QZ31)
+    let pos=get(1)
+    if skip(pos) == (pos+QZ31)
+        put(1,pos+QZ31)
+    else
+        QZ44(3)
+fn digit(c)
+    (c - 48) * (c - 57) <=0
+fn letter(c)
+    (c==95) + ((c - 65) * (c - 90) <=0) + ((c - 97) * (c - 122) <=0)
+fn name_end(pos,QZ64)
+    let c=char(pos)
+    if(digit(c) +letter(c)) ==0
+        pos
+    else
+        if pos==QZ64
+            QZ44(4)
+        else
+            name_end(pos+1,QZ64)
+fn QZ18(pos)
+    let QZ23=QZ06(letter(char(pos)),4)
+    let end=name_end(pos,pos+48)
+    let next=put(1,skip(end))
+    pos
+fn key(pos,QZ40)
+    let c=char(pos)
+    if(letter(c) +digit(c)) ==0
+        0
+    else
+        if QZ40==0
+            1
+        else
+            c+ (256*key(pos+1,QZ40 - 1))
+fn QZ38(pos)
+    key(pos,6)
+fn name(pos)
+    let QZ13=QZ18(pos)
+    let token=QZ38(QZ13)
+    let loop= (token==7499622) + (token==1752459639) + (token==28265)
+    let binding= (token==28262) + (token==26217) + (token==7628140)
+    if loop+binding+ (token==1702063205) + (token==1818845542) + (token==1702195828) + (token==435728179558) + (token==1836412517) + (token==127970521019507)
+        QZ44(4)
+    else
+        QZ13
+fn same_name(a,b)
+    let x=char(a)
+    let y=char(b)
+    if(digit(x) +letter(x)) ==0
+        (digit(y) +letter(y)) ==0
+    else
+        if x==y
+            same_name(a+1,b+1)
+        else
+            0
+fn find_local(pos,QZ10)
+    if QZ10==0
+        0
+    else
+        if same_name(pos,get(15+QZ10))
+            QZ10
+        else
+            find_local(pos,QZ10 - 1)
+fn bind(pos,kind)
+    let QZ10=get(7)
+    let fresh=QZ06(find_local(pos,QZ10) ==0,5)
+    let saved=put(16+QZ10,pos)
+    let typed=put(48+QZ10,kind)
+    put(7,QZ10+1)
+fn variable(pos)
+    let QZ16=find_local(pos,get(7))
+    let known=QZ06(QZ16,6)
+    let load=load_value(QZ16)
+    get(47+QZ16)
+fn QZ56(pos,code)
+    let c=char(pos)
+    if digit(c) +letter(c)
+        QZ56(pos+1,low(33*code+c))
+    else
+        1664+code
+fn QZ57(pos,slot)
+    if slot==0
+        0
+    else
+        if same_name(pos,get(slot))
+            slot
+        else
+            QZ57(pos,get(slot+2561))
+fn new_function(pos,QZ10,bucket)
+    let slot=get(3)
+    let room=QZ06(slot<1664,7)
+    let saved=put(slot,pos)
+    let arity=put(slot+1,QZ10)
+    let link=put(slot+2561,get(bucket))
+    let QZ37=put(bucket,slot)
+    let next=put(3,slot+3)
+    slot
+fn function_slot(pos,QZ10,definition_kind)
+    let bucket=QZ56(pos,0)
+    let slot=QZ57(pos,get(bucket))
+    if slot==0
+        new_function(pos,QZ10,bucket)
+    else
+        let forward=QZ06(definition_kind==0,16)
+        if get(slot+1) ==QZ10
+            slot
+        else
+            QZ44(8)
+fn QZ39(base,stride,pos,QZ10)
+    if QZ10==0
+        -1
+    else
+        if same_name(pos,get(base+ (QZ10 - 1) *stride))
+            QZ10 - 1
+        else
+            QZ39(base,stride,pos,QZ10 - 1)
+fn enum_kind(pos)
+    let id=QZ39(2049,32,pos,get(2048))
+    (id+4) * (id>=0)
+fn enum_type(pos)
+    let word=QZ18(pos)
+    let typ=name(get(1))
+    let code=QZ38(typ)
+    let room=QZ06(get(2048) <16,19)
+    let builtin=primitive(code) +view_op(code) +extension(code,get(8))
+    let free=QZ06((QZ65(typ) +builtin+ (code==7630441) + (code==1819242338) + (code==1954047348)) ==0,5)
+    let absent=QZ06(QZ57(typ,get(QZ56(typ,0))) ==0,5)
+    let QZ10=put(2048,get(2048) +1)
+    let slot=2049+ (QZ10 - 1) *32
+    let stored=put(slot,typ)
+    let line=QZ45(get(1))
+    enum_values(slot,0)
+fn enum_values(slot,QZ10)
+    let pos=get(1)
+    if skip(pos) ==pos+4
+        let room=QZ06(QZ10<30,19)
+        let mark=indent(4)
+        let member=name(get(1))
+        let free=QZ06(QZ39(slot+2,1,member,QZ10) <0,5)
+        let stored=put(slot+2+QZ10,member)
+        let payload=payload_decl(slot,QZ10)
+        let line=QZ45(get(1))
+        enum_values(slot,QZ10+1)
+    else
+        let QZ24=QZ06((skip(pos) ==pos) * (QZ10>0),3)
+        put(slot+1,QZ10)
+fn QZ43(kind)
+    if(kind>=4) * (kind<20)
+        get(4524+kind)
+    else
+        0
+fn member_kind(kind,member)
+    get(4544+ (kind - 4) *30+member) - 1
+fn payload_decl(slot,member)
+    if peek(0) ==40
+        let id= (slot - 2049) / 32
+        let kind=output_type(QZ19(1))
+        let QZ23=QZ06((kind==0) + (kind==3) + (kind>=4) * (kind<20) * (kind !=id+4) * (QZ43(kind) ==0),16)
+        let close=QZ52(41)
+        let flag=put(4528+id,1)
+        put(4544+id*30+member,kind+1)
+    else
+        0
+fn enum_construct(kind,member,QZ30)
+    let tag=QZ42(member)
+    if QZ43(kind)
+        let saved=QZ21(0)
+        let expected=member_kind(kind,member)
+        if expected>=0
+            let open=QZ52(40)
+            let QZ24=QZ06(QZ22(1,QZ30+1) ==expected,16)
+            let close=QZ52(41)
+            packed_variant(kind)
+        else
+            let QZ68=QZ42(0)
+            packed_variant(kind)
+    else
+        kind
+fn packed_variant(kind)
+    let saved=QZ21(0)
+    let record=array_value(2)
+    kind
+fn struct_kind(pos)
+    let id=QZ39(4300,19,pos,get(4299))
+    (id+20) * (id>=0)
+fn QZ65(pos)
+    enum_kind(pos) +struct_kind(pos)
+fn struct_type(pos)
+    let word=QZ18(pos)
+    let typ=name(get(1))
+    let code=QZ38(typ)
+    let room=QZ06(get(4299) <12,21)
+    let builtin=primitive(code) +view_op(code) +extension(code,get(8))
+    let free=QZ06((QZ65(typ) +builtin+ (code==7630441) + (code==1819242338) + (code==1954047348)) ==0,5)
+    let absent=QZ06(QZ57(typ,get(QZ56(typ,0))) ==0,5)
+    let QZ10=put(4299,get(4299) +1)
+    let slot=4300+ (QZ10 - 1) *19
+    let stored=put(slot,typ)
+    let line=QZ45(get(1))
+    struct_fields(slot,0,0)
+fn struct_fields(slot,QZ10,types)
+    let pos=get(1)
+    if skip(pos) ==pos+4
+        let room=QZ06(QZ10<8,21)
+        let mark=indent(4)
+        let field=name(get(1))
+        let free=QZ06(QZ39(slot+3,2,field,QZ10) <0,5)
+        let kind=output_type(QZ52(58))
+        let QZ23=QZ06((kind==0) + (kind>=3) * (kind<20) * (QZ43(kind) ==0),16)
+        let named=put(slot+3+QZ10*2,field)
+        let typed=put(slot+4+QZ10*2,kind)
+        let line=QZ45(get(1))
+        struct_fields(slot,QZ10+1,types*32+kind)
+    else
+        let QZ24=QZ06((skip(pos) ==pos) * (QZ10>0),3)
+        let size=put(slot+1,QZ10)
+        put(slot+2,QZ10*1099511627776+types)
+fn struct_construct(kind,QZ30)
+    let slot=4300+ (kind - 20) *19
+    let QZ08=arguments(QZ30,1,0)
+    let close=QZ52(41)
+    let QZ24=QZ06(QZ08==get(slot+2),8)
+    let emitted=array_value(get(slot+1))
+    kind
+fn record_lane(QZ16)
+    let base=QZ21(2)
+    let lane=QZ42(QZ16)
+    let saved=QZ21(0)
+    view_call(3,2)
+fn struct_field(kind,field)
+    let slot=4300+ (kind - 20) *19
+    let QZ16=QZ39(slot+3,2,field,get(slot+1))
+    let found=QZ06(QZ16>=0,6)
+    let QZ12=record_lane(QZ16)
+    get(slot+4+QZ16*2)
+fn enum_payload(kind,field)
+    let QZ24=QZ06(QZ43(kind),16)
+    let slot=2049+ (kind - 4) *32
+    let QZ16=QZ39(slot+2,1,field,get(slot+1))
+    let found=QZ06(QZ16>=0,6)
+    let typed=member_kind(kind,QZ16)
+    let present=QZ06(typed>=0,16)
+    let QZ12=payload_read(QZ16)
+    typed
+fn postfix(kind)
+    if(peek(0) ==46) * (peek(1) !=46)
+        let field=name(QZ19(1))
+        if kind>=20
+            postfix(struct_field(kind,field))
+        else
+            postfix(enum_payload(kind,field))
+    else
+        kind
+fn primitive(code)
+    let io=400* (code==1684104562) +480* (code==1684956531)
+    let slot=418* (code==7628135) +448* (code==7632240)
+    io+slot+528* (code==491496043109)
+fn declare(pos,QZ08,kind)
+    let code=QZ38(pos)
+    let free=QZ06((primitive(code) ==0) * (code !=1819242338) * (code !=7630441),5)
+    let available=QZ06(view_op(code) +extension(code,get(8)) +QZ65(pos) ==0,5)
+    let slot=function_slot(pos,QZ08,kind)
+    let fresh=QZ06(get(slot+2) ==0,5)
+    let QZ14=put(slot+2,function_start(slot,QZ08))
+    let result_type=put(slot+2560,kind)
+    let active=put(9,kind)
+    let recorded=record_entry(code,QZ08,kind,QZ14)
+    slot
+fn record_entry(code,QZ08,kind,QZ14)
+    if code==1852399981
+        if(QZ08==1099511627776) * (kind==0)
+            put(5,QZ14)
+        else
+            QZ44(8)
+    else
+        QZ14
+fn parameter_count(QZ14)
+    1+ (QZ14==448) + (QZ14==480)
+fn extension(code,QZ10)
+    if QZ10==0
+        0
+    else
+        let slot=1918+QZ10*2
+        if get(slot) ==code
+            get(slot+1)
+        else
+            extension(code,QZ10 - 1)
+fn external_or_user(pos,QZ08,QZ14)
+    if QZ14==0
+        pending(function_slot(pos,QZ08,0),QZ08)
+    else
+        let QZ10=QZ14 / 1048576
+        let check=QZ06(QZ08==QZ10*1099511627776,8)
+        QZ41(QZ58(user_call(0,QZ08),QZ14 - QZ10*1048576))
+fn normal_call(pos,QZ08,code)
+    let id=primitive(code)
+    if id==0
+        external_or_user(pos,QZ08,extension(code,get(8)))
+    else
+        if parameter_count(id) *1099511627776==QZ08
+            QZ41(builtin_call(id))
+        else
+            QZ44(8)
+fn pending(slot,QZ08)
+    let site=user_call(slot,QZ08)
+    let QZ14=get(slot+2)
+    if QZ14
+        let patched=QZ58(site,QZ14)
+        get(slot+2560)
+    else
+        let QZ16=get(4)
+        let room=QZ06(QZ16<48000,20)
+        let saved=put(QZ16,slot*1048576+site)
+        let next=put(4,QZ16+1)
+        0
+fn resolve(QZ37,last)
+    if QZ37==last
+        0
+    else
+        if QZ37+1==last
+            patch_call(QZ37)
+        else
+            halves(QZ37, (QZ37+last) / 2,last)
+fn halves(QZ37,middle,last)
+    let done=resolve(QZ37,middle)
+    resolve(middle,last)
+fn patch_call(QZ16)
+    let record=get(QZ16)
+    let slot=record / 1048576
+    let QZ14=get(slot+2)
+    if QZ14==0
+        let QZ13=put(1,get(slot))
+        QZ44(6)
+    else
+        QZ58(record - slot*1048576,QZ14)
+fn operator(c,next)
+    if(c==61) + (c==33)
+        c* (next==61)
+    else
+        if(c==38) + (c==124)
+            c* (next==c)
+        else
+            if c==60
+                60 - 59* (next==61)
+            else
+                if c==62
+                    62 - 60* (next==61)
+                else
+                    c* ((c==43) + (c==45) + (c==42) + (c==47) + (c==37))
+fn precedence(op)
+    if op==0
+        0
+    else
+        if(op==42) + (op==47) + (op==37)
+            5
+        else
+            if(op==43) + (op==45)
+                4
+            else
+                3 - (op==38) - 2* (op==124)
+fn QZ22(level,QZ30)
+    let bounded=QZ06(QZ30<48,9)
+    let left=postfix(atom(peek(0),QZ30))
+    more(level,QZ30,0,left)
+fn more(level,QZ30,QZ10,kind)
+    let op=operator(peek(0),peek(1))
+    let rank=precedence(op)
+    if rank<level
+        kind
+    else
+        if kind==0
+            infix(level,QZ30,QZ10,op,rank,kind)
+        else
+            if(kind>=3) * (kind<20) * ((op==61) + (op==33)) * (QZ43(kind) ==0) + (kind==3) * (rank<3)
+                infix(level,QZ30,QZ10,op,rank,kind)
+            else
+                QZ44(16)
+fn infix(level,QZ30,QZ10,op,rank,kind)
+    let bounded=QZ06(QZ10<128,9)
+    let right=QZ19(1+ (rank<3) + (rank==3) * (peek(1) ==61))
+    let left=infix_phase(op,rank,0)
+    let operand=QZ06(QZ22(rank+1,QZ30+1) ==kind,16)
+    let QZ53=infix_phase(op,rank,left)
+    more(level,QZ30,QZ10+1,kind - (kind>=4) * (kind - 3))
+fn infix_phase(op,rank,site)
+    if site==0
+        if rank<3
+            logic_start(op)
+        else
+            QZ21(0)
+    else
+        if rank<3
+            logic_end(site,op)
+        else
+            binary(op)
+fn atom(c,QZ30)
+    if c==34
+        text_literal(get(1) +1)
+    else
+        if c==40
+            group(QZ19(1),QZ30)
+        else
+            if c==45
+                integer(get(1) +1,1)
+            else
+                if c==91
+                    array(QZ19(1),QZ30)
+                else
+                    if digit(c)
+                        numeric_atom(get(1))
+                    else
+                        name_atom(get(1),QZ30)
+fn text_literal(QZ13)
+    let stop=message_end(QZ13,QZ13+96)
+    let next=put(1,skip(stop+1))
+    let QZ36=stop - QZ13
+    let data=text_value(QZ13,QZ36)
+    1
+fn group(pos,QZ30)
+    let QZ12=QZ22(1,QZ30+1)
+    let close=QZ52(41)
+    QZ12
+fn integer(pos,minus)
+    let QZ23=QZ06(digit(char(pos)),10)
+    digits(pos,0,minus,0)
+fn digits(pos,QZ12,minus,QZ31)
+    let c=char(pos)
+    if digit(c)
+        next_digit(pos,QZ12,minus,QZ31,c - 48)
+    else
+        literal(put(1,skip(pos)),QZ12,minus)
+fn next_digit(pos,QZ12,minus,QZ31,lane)
+    let bounded=QZ06(QZ31<19,10)
+    let fits=QZ06(QZ12> (0 - 922337203685477581),10)
+    if QZ12== (0 - 922337203685477580)
+        if lane> (7+minus)
+            QZ44(10)
+        else
+            digits(pos+1, (QZ12*10) - lane,minus,QZ31+1)
+    else
+        digits(pos+1, (QZ12*10) - lane,minus,QZ31+1)
+fn literal(end,QZ12,minus)
+    if minus
+        QZ41(QZ42(QZ12))
+    else
+        QZ41(QZ42(0 - QZ12))
+fn QZ41(position)
+    0
+fn name_atom(pos,QZ30)
+    let code=QZ38(pos)
+    if(code==1702195828) + (code==435728179558)
+        let token=QZ18(pos)
+        let QZ12=QZ42(code==1702195828)
+        3
+    else
+        let symbol=name(pos)
+        if peek(0) ==40
+            call(symbol,QZ30,QZ19(1))
+        else
+            if(peek(0) ==46) * (peek(1) !=46)
+                let kind=enum_kind(symbol)
+                if kind
+                    let slot=2049+ (kind - 4) *32
+                    let member=name(QZ19(1))
+                    let QZ12=QZ39(slot+2,1,member,get(slot+1))
+                    let QZ23=QZ06(QZ12>=0,6)
+                    enum_construct(kind,QZ12,QZ30)
+                else
+                    variable(symbol)
+            else
+                variable(symbol)
+fn call(pos,QZ30,QZ13)
+    let code=QZ38(pos)
+    if(code==1819242338) + (code==7630441)
+        cast(code,QZ30)
+    else
+        let kind=struct_kind(pos)
+        if kind
+            struct_construct(kind,QZ30)
+        else
+            slot_call(pos,QZ30,QZ13,code)
+fn cast(code,QZ30)
+    let kind=QZ22(1,QZ30+1)
+    let QZ23=QZ06((kind==0) + (kind==3) + (kind>=4) * (kind<20) * (code==7630441),16)
+    let close=QZ52(41)
+    if(code==1819242338) * (kind==0)
+        let save=QZ21(0)
+        let zero=QZ42(0)
+        let QZ61=binary(33)
+        3
+    else
+        if QZ43(kind)
+            QZ41(record_lane(0))
+        else
+            3* (code==1819242338)
+fn slot_call(pos,QZ30,QZ13,code)
+    if((code==7628135) + (code==7632240)) *digit(char(QZ13))
+        let store=code==7632240
+        let QZ16=slot_number(QZ13,5,0,41+store*3)
+        if QZ16<0
+            generic_call(pos,QZ30,code)
+        else
+            let bounded=QZ06(QZ30+1<48,9)
+            if store
+                let QZ12=QZ06(QZ22(1,QZ30+1) ==0,8)
+                let end=QZ52(41)
+                QZ41(fixed_slot(QZ16,1))
+            else
+                QZ41(fixed_slot(QZ16,0))
+    else
+        generic_call(pos,QZ30,code)
+fn slot_number(pos,left,QZ12,mark)
+    let c=char(pos)
+    if digit(c) * (left>0)
+        slot_number(pos+1,left - 1,QZ12*10+c - 48,mark)
+    else
+        let end=skip(pos)
+        if(QZ12<65536) * (char(end) ==mark)
+            let next=put(1,skip(end+1))
+            QZ12
+        else
+            -1
+fn generic_call(pos,QZ30,code)
+    let QZ08=arguments(QZ30,1,0)
+    let end=QZ52(41)
+    let builtin=view_op(code)
+    if builtin
+        typed_view(builtin,QZ08)
+    else
+        normal_call(pos,QZ08,code)
+fn arguments(QZ30,QZ16,types)
+    let bounded=QZ06(QZ16<9,8)
+    let QZ12=QZ22(1,QZ30+1)
+    let saved=QZ21(QZ12)
+    let QZ46=types*32+QZ12
+    if peek(0) ==44
+        arguments(QZ30,QZ16+1,QZ46+0*QZ19(1))
+    else
+        QZ16*1099511627776+QZ46
+fn parameters(QZ16,types)
+    let bounded=QZ06(QZ16<9,8)
+    let QZ13=name(get(1))
+    let kind=annotation(peek(0))
+    let bound=bind(QZ13,kind)
+    let QZ46=types*32+kind
+    if peek(0) ==44
+        parameters(QZ16+1,QZ46+0*QZ19(1))
+    else
+        QZ16*1099511627776+QZ46
+fn declaration(pos)
+    let QZ23=QZ06(QZ38(pos) ==28262,11)
+    let mark=QZ18(pos)
+    let QZ13=name(get(1))
+    let open=QZ52(40)
+    let reset=put(7,0)
+    let QZ08=parameters(1,0)
+    let QZ10=put(6,QZ08 / 1099511627776)
+    let close=QZ52(41)
+    let kind=return_type(peek(0))
+    let line=QZ45(get(1))
+    let slot=declare(QZ13,QZ08,kind)
+    let code=body(4)
+    function_end(slot)
+fn body(QZ31)
+    let bounded=QZ06(QZ31<100,9)
+    let pos=indent(QZ31)
+    let code=QZ38(pos)
+    if code==7628140
+        binding(QZ31,QZ18(pos))
+    else
+        if code==26217
+            branch(QZ31,QZ18(pos))
+        else
+            if code==1818845542
+                failure(QZ18(pos))
+            else
+                if code==7499622
+                    QZ53(loop(QZ31,QZ18(pos)))
+                else
+                    if code==448345170285
+                        if(char(pos+5) ==32) * (char(skip(pos+5)) !=40) * (find_local(pos,get(7)) ==0)
+                            match_body(QZ31,QZ18(pos))
+                        else
+                            QZ53(QZ22(1,0))
+                    else
+                        QZ53(QZ22(1,0))
+fn binding(QZ31,QZ13)
+    let room=QZ06((get(7) - get(6)) <15,12)
+    let pos=name(get(1))
+    let equals=QZ52(61)
+    let QZ12=initializer(QZ31)
+    let local=bind(pos,QZ12)
+    let saved=bind_value(local)
+    body(QZ31)
+fn branch(QZ31,mark)
+    let kind=QZ22(1,0)
+    let test=QZ06((kind==0) + (kind==3),16)
+    let line=QZ45(get(1))
+    let marker=branch_start(QZ31)
+    let locals=get(7)
+    let yes=body(QZ31+4)
+    let restore=put(7,locals)
+    let pos=indent(QZ31)
+    let required=QZ06(QZ38(pos) ==1702063205,13)
+    let word_start=QZ18(pos)
+    let QZ13=QZ45(get(1))
+    let linked=branch_else(marker)
+    let no=body(QZ31+4)
+    branch_end(marker)
+fn match_body(QZ31,mark)
+    let kind=QZ22(1,0)
+    let typed=QZ06((kind>=4) * (kind<20),16)
+    let locals=get(7)
+    let room=QZ06(locals - get(6) <15,12)
+    let hidden=hide_slot(locals)
+    let saved=bind_value(locals+1)
+    let line=QZ45(get(1))
+    let QZ10=get(2050+ (kind - 4) *32)
+    let matched=match_cases(QZ31+4,kind,locals+1,QZ10,0,mark)
+    put(7,locals)
+fn match_tag(kind)
+    if QZ43(kind)
+        payload_tag(0)
+    else
+        0
+fn match_bit(member)
+    for i in 0..member with bit=1
+        bit*2
+fn match_member(QZ31,kind)
+    let pos=get(1)
+    let exact=QZ06(skip(pos) ==pos+QZ31,22)
+    let word=QZ06(QZ38(skip(pos)) ==1702060387,22)
+    let QZ13=QZ18(skip(pos))
+    let member=name(get(1))
+    let slot=2049+ (kind - 4) *32
+    let QZ12=QZ39(slot+2,1,member,get(slot+1))
+    let QZ23=QZ06(QZ12>=0,22)
+    let binding=match_pattern(kind,QZ12)
+    let line=QZ45(get(1))
+    QZ12+binding*32
+fn match_pattern(kind,member)
+    if peek(0) ==40
+        let typed=QZ06(QZ43(kind) * (member_kind(kind,member) >=0),16)
+        let open=QZ52(40)
+        let binding=name(get(1))
+        let close=QZ52(41)
+        binding
+    else
+        0
+fn match_bind(kind,member,local,binding)
+    if binding
+        let room=QZ06(get(7) - get(6) <15,12)
+        let QZ12=load_value(local)
+        let QZ24=payload_read(member)
+        let slot=bind(binding,member_kind(kind,member))
+        bind_value(slot)
+    else
+        0
+fn match_test(kind,member,local,QZ31)
+    let QZ12=load_value(local)
+    let tag=match_tag(kind)
+    let equal=match_compare(member)
+    branch_start(QZ31)
+fn match_cases(QZ31,kind,local,left,seen,mark)
+    let pattern=match_member(QZ31,kind)
+    let binding=pattern / 32
+    let member=pattern - binding*32
+    let bit=match_bit(member)
+    let quotient=seen / bit
+    let fresh=QZ06(quotient - (quotient / 2) *2==0,22)
+    let marker=match_test(kind,member,local,QZ31)
+    let bound=match_bind(kind,member,local,binding)
+    let yes=body(QZ31+4)
+    let restore=put(7,local)
+    let linked=branch_else(marker)
+    let rest=match_rest(QZ31,kind,local,left - 1,seen+bit,mark)
+    branch_end(marker)
+fn match_rest(QZ31,kind,local,left,seen,mark)
+    if left
+        match_cases(QZ31,kind,local,left,seen,mark)
+    else
+        let pos=get(1)
+        let extra= (skip(pos) ==pos+QZ31) * (QZ38(skip(pos)) ==1702060387)
+        let QZ24=QZ06(extra==0,22)
+        reject_value(mark,5)
+fn QZ53(QZ12)
+    let QZ24=QZ06(QZ12==get(9),16)
+    let end=QZ45(get(1))
+    return_value(QZ12)
+fn failure(mark)
+    let quote=QZ06(peek(0) ==34,14)
+    let QZ13=get(1) +1
+    let stop=message_end(QZ13,QZ13+96)
+    let end=QZ45(put(1,skip(stop+1)))
+    let QZ10=stop - QZ13
+    let QZ24=QZ06(QZ10,14)
+    reject_value(QZ13,QZ10)
+fn QZ54(pos,stop)
+    if pos==stop
+        get(2)
+    else
+        copy_after(byte(read(pos)),pos,stop)
+fn copy_after(written,pos,stop)
+    QZ54(pos+1,stop)
+fn message_end(pos,QZ64)
+    let c=char(pos)
+    if c==34
+        pos
+    else
+        if pos==QZ64
+            QZ44(14)
+        else
+            if(c - 32) * (c - 126) >0
+                QZ44(14)
+            else
+                message_end(pos+1,QZ64)
+fn next_declaration(pos)
+    if pos<get(0)
+        if QZ38(pos) ==1836412517
+            let typ=enum_type(pos)
+            get(1)
+        else
+            if QZ38(pos) ==127970521019507
+                let typ=struct_type(pos)
+                get(1)
+            else
+                let compiled=declaration(pos)
+                get(1)
+    else
+        pos
+fn finalize(QZ62)
+    let found=QZ06(QZ62,15)
+    let linked=resolve(5100,get(4))
+    finish(get(2),QZ62)
+fn main(n)
+    let QZ36=put(0,n)
+    let QZ66=put(2,origin(n))
+    let names=put(3,128)
+    let patches=put(4,5100)
+    let QZ37=for i in 0..256 with cursor=new_line(0)
+        next_declaration(cursor)
+    let end=for i in 0..256 with cursor=QZ37
+        next_declaration(cursor)
+    let complete=QZ06(end==n,7)
+    finalize(get(5))
+fn two(a,b)
+    emit(a+256*b,2)
+fn QZ20(a,b,c)
+    emit(a+256*b+65536*c,3)
+fn four(a,b,c,d)
+    emit(a+256*b+65536*c+16777216*d,4)
+fn annotation(c)
+    if c==58
+        output_type(QZ19(1))
+    else
+        0
+fn return_type(c)
+    if c==45
+        let next=QZ19(1)
+        output_type(QZ52(62))
+    else
+        0
+fn output_type(pos)
+    let code=QZ38(pos)
+    let kind= (code==1954047348) +3* (code==1819242338)
+    if kind+ (code==7630441)
+        kind+0*QZ18(pos)
+    else
+        if char(pos) ==91
+            view_type(pos)
+        else
+            QZ06(QZ65(QZ18(pos)),16)
+fn view_type(pos)
+    let open=QZ52(91)
+    let kind=QZ38(QZ18(get(1)))
+    let close=QZ52(93)
+    if kind==1702132066
+        1
+    else
+        if kind==7630441
+            2
+        else
+            QZ44(16)
+fn view_op(code)
+    if code==495623371106
+        1
+    else
+        if code==7234924
+            2
+        else
+            if code==29793
+                3
+            else
+                let basic=4* (code==947154788) +5* (code==242203126118) +6* (code==435459550323)
+                let scan=7* (code==242370048115) +8* (code==242219835763)
+                basic+scan+9* (code==242555580259) +10* (code==946697587)
+fn typed_view(op,QZ08)
+    if op>6
+        let scan=5497559187456* (op==7) +3298534884384* (op==8)
+        let QZ23=QZ06(QZ08==scan+2199023255553* (op==9) +1099511627777* (op==10),16)
+        QZ41(byte_kernel(op))
+    else
+        if op==6
+            let QZ24=QZ06(QZ08==3298534884352,16)
+            1+0*slice_call(op)
+        else
+            standard_view(op,QZ08)
+fn standard_view(op,QZ08)
+    if op==5
+        let QZ24=QZ06(QZ08==4398046543872,16)
+        QZ41(find8_call(op))
+    else
+        if op==4
+            let QZ23=QZ06(QZ08==2199023255585,16)
+            QZ41(dot8_call(op))
+        else
+            if op==1
+                let bytes_ok=QZ06(QZ08==2199023255552,16)
+                1+0*view_call(1,0)
+            else
+                if op==2
+                    checked_view(op,QZ08 - 1099511627776)
+                else
+                    let at_ok=QZ06((QZ08==2199023255584) + (QZ08==2199023255616),16)
+                    QZ41(view_call(3, (QZ08 - 2199023255552) / 32))
+fn checked_view(op,kind)
+    if(kind==1) + (kind==2)
+        QZ41(view_call(op,kind))
+    else
+        QZ44(16)
+fn array(QZ13,QZ30)
+    let QZ10=elements(QZ30,1)
+    let close=QZ52(93)
+    let QZ53=array_value(QZ10)
+    2
+fn elements(QZ30,QZ10)
+    let fit=QZ06(QZ10<257,17)
+    let QZ12=QZ06(QZ22(1,QZ30+1) ==0,16)
+    let saved=QZ21(0)
+    if peek(0) ==44
+        elements(QZ30,QZ10+1+0*QZ19(1))
+    else
+        QZ10
+fn initializer(QZ31)
+    if QZ38(get(1)) ==7499622
+        initialized(loop(QZ31,QZ18(get(1))))
+    else
+        initialized(QZ22(1,0))
+fn initialized(kind)
+    let end=QZ45(get(1))
+    kind
+fn take_keyword(expected)
+    let QZ13=QZ18(get(1))
+    QZ06(QZ38(QZ13) ==expected,18)
+fn loop(QZ31,mark)
+    let locals=get(7)
+    let space=QZ06(locals - get(6) <13,12)
+    let QZ16=name(get(1))
+    let token=take_keyword(28265)
+    let begin=QZ06(QZ22(1,0) ==0,16)
+    let lower=loop_lower(locals+1)
+    let dots=QZ06((peek(0) ==46) * (peek(1) ==46),18)
+    let QZ13=QZ19(2)
+    let QZ64=QZ06(QZ22(1,0) ==0,16)
+    let QZ25=loop_initial(locals+1,QZ38(get(1)))
+    let top=loop_start(locals+1,QZ25 !=0)
+    let body_start=loop_scope(QZ16,QZ25,QZ31)
+    let done=checked_loop(locals+1,QZ25 !=0,top)
+    let restore=put(7,locals)
+    if QZ25
+        0
+    else
+        2
+fn checked_loop(base,fold,marker)
+    let operand=QZ06(QZ22(1,0) ==0,16)
+    loop_end(base,fold,marker)
+fn loop_initial(base,token)
+    let QZ24=loop_upper(base,token==1752459639)
+    if token==1752459639
+        fold_initial(take_keyword(token))
+    else
+        0
+fn fold_initial(mark)
+    let QZ25=name(get(1))
+    let equals=QZ52(61)
+    let initial=QZ06(QZ22(1,0) ==0,16)
+    QZ25
+fn loop_scope(QZ16,QZ25,QZ31)
+    let line=QZ45(get(1))
+    let a=bind(QZ16,0)
+    let b=bind(get(0),0)
+    let c=bind_accumulator(QZ25)
+    indent(QZ31+4)
+fn bind_accumulator(pos)
+    if pos
+        bind(pos,0)
+    else
+        hide_slot(get(7))
+fn hide_slot(QZ10)
+    let hidden=put(16+QZ10,get(0))
+    put(7,QZ10+1)
+fn numeric_atom(QZ13)
+    if(char(QZ13) ==48) * ((char(QZ13+1) ==120) + (char(QZ13+1) ==88))
+        hex_literal(QZ13+2,0,0)
+    else
+        integer(QZ13,0)
+fn hex_value(c)
+    if digit(c)
+        c - 48
+    else
+        if(c>=65) * (c<=70)
+            c - 55
+        else
+            if(c>=97) * (c<=102)
+                c - 87
+            else
+                -1
+fn hex_literal(pos,QZ12,QZ31)
+    let part=hex_value(char(pos))
+    if part<0
+        let QZ23=QZ06(QZ31>0,10)
+        let next=put(1,skip(pos))
+        QZ41(QZ42(QZ12))
+    else
+        let fits=QZ06((QZ31<16) * (QZ12<576460752303423488),10)
+        hex_literal(pos+1,QZ12*16+part,QZ31+1)
+fn QZ15(site,QZ14)
+    QZ17(site,QZ14 - site - 4,4)
+fn QZ04(QZ35)
+    let opcode=emit(15+ (QZ35*256),2)
+    let next=emit(0,4)
+    QZ15(opcode,QZ27(384))
+fn function_start(slot,QZ08)
+    let QZ14=get(2)
+    let drop=put(80,internal(slot) * (QZ08 / 1099511627776))
+    let head=prologue(QZ14)
+    QZ14
+fn function_end(slot)
+    get(2)
+fn QZ21(kind)
+    if get(2) ==get(12)
+        let clear=put(12,0)
+        let code=get(13)
+        let back=put(2,get(2) - 4 - (code<128))
+        if code<128
+            two(106,code)
+        else
+            let op=two(255,117)
+            byte(code - 256)
+    else
+        byte(80)
+fn bind_value(QZ16)
+    QZ21(0)
+fn load_value(QZ16)
+    read_slot(QZ16,get(6))
+fn prologue(pos)
+    let stack=emit(15481164,3)
+    let QZ24=QZ04(130)
+    let charged=call_limit(get(8))
+    emit(3850979413,4)
+fn call_limit(QZ33)
+    if QZ33
+        get(2)
+    else
+        let fuel=emit(13565761,3)
+        QZ04(132)
+fn QZ42(QZ12)
+    if QZ12<0
+        wide(QZ12)
+    else
+        if QZ12<4294967296
+            small(QZ12)
+        else
+            wide(QZ12)
+fn wide(QZ12)
+    let op=emit(47176,2)
+    emit(QZ12,8)
+fn small(QZ12)
+    let op=byte(184)
+    let end=emit(QZ12,4)
+    if QZ12<128
+        let arg=put(13,QZ12)
+        put(12,end)
+    else
+        end
+fn load_local(displacement)
+    let op=emit(4557640,3)
+    let arg=put(13,256+displacement)
+    put(12,byte(displacement))
+fn QZ61(QZ35)
+    let pop_cmp=emit(3258533978,4)
+    let set=emit(15+ (QZ35*256),2)
+    emit(3233157056,4)
+fn divide(op)
+    let swap=emit(1217480793,3)
+    let zero=emit(13206856,3)
+    let QZ23=QZ04(132)
+    let minus=emit(4294542152,4)
+    if op==37
+        let skip=four(117,4,49,192)
+        let div=four(235,8,72,153)
+        let rem=QZ20(72,247,249)
+        QZ20(72,137,208)
+    else
+        let normal=emit(2933,2)
+        let neg=emit(14219080,3)
+        let QZ24=QZ04(128)
+        let done=emit(1515,2)
+        let extend=byte(72)
+        emit(4193732761,4)
+fn binary(op)
+    if op==43
+        let sum=emit(3489744986,4)
+        QZ04(128)
+    else
+        if op==45
+            let sub=emit(3257485402,4)
+            let guard=QZ04(128)
+            emit(13666632,3)
+        else
+            if op==42
+                let mul=emit(2937014362,4)
+                let reg=byte(194)
+                QZ04(128)
+            else
+                if(op==47) + (op==37)
+                    divide(op)
+                else
+                    QZ61(condition_code(op))
+fn truth(n)
+    let test=QZ20(72,133,192)
+    let flag=QZ20(15,149,192)
+    QZ20(15,182,192)
+fn logic_start(op)
+    let flag=truth(op)
+    let site=two(15,132+ (op==124))
+    let hole=emit(0,4)
+    site
+fn logic_end(site,op)
+    QZ15(site,truth(op))
+fn condition_code(op)
+    let eq=148* (op==61) +149* (op==33)
+    eq+156* (op==60) +159* (op==62) +158* (op==1) +157* (op==2)
+fn read_slot(QZ16,params)
+    load_local((params - QZ16+2* (QZ16<=params)) *8)
+fn text_value(QZ13,QZ36)
+    let QZ14=4194304+get(2) +15
+    let QZ12=wide(QZ14*4294967296+QZ36)
+    let skip_data=byte(233)
+    let jump=emit(QZ36,4)
+    QZ54(QZ13,QZ13+QZ36)
+fn reject_value(QZ13,QZ10)
+    let pointer=emit(171281736,7)
+    let op=byte(186)
+    let QZ36=emit(QZ10+1,4)
+    let site=byte(233)
+    let patch=emit(0,4)
+    let linked=QZ15(site,QZ27(551))
+    let contents=QZ54(QZ13,QZ13+QZ10)
+    byte(10)
+fn internal(slot)
+    (slot>128) * (QZ38(get(slot)) !=1852399981)
+fn user_call(slot,QZ08)
+    let site=byte(232)
+    let next=emit(0,4)
+    if internal(slot)
+        site
+    else
+        let cleanup=emit(12878664+ (QZ08 / 1099511627776*134217728),4)
+        site
+fn QZ58(site,QZ14)
+    QZ15(site,QZ14)
+fn builtin_call(id)
+    QZ15(user_call(0,parameter_count(id) *1099511627776),QZ27(id))
+fn fixed_slot(QZ16,store)
+    let op=four(72,139 - 2*store,4,37)
+    emit(6422528+QZ16*8,4)
+fn branch_start(QZ31)
+    let check=emit(264275272,4)
+    let site=byte(132)
+    let next=emit(0,4)
+    site
+fn branch_else(marker)
+    QZ15(marker,get(2))
+fn branch_end(marker)
+    get(2)
+fn return_value(kind)
+    if get(80)
+        four(201,194,8*get(80),0)
+    else
+        emit(50121,2)
+fn view_call(op,kind)
+    if op==1
+        byte_view(two(89,88))
+    else
+        if op==2
+            view_length(kind)
+        else
+            view_at(kind*4)
+fn byte_view(pos)
+    let QZ13=QZ20(76,57,224)
+    let check_start=QZ04(135)
+    let total=QZ20(76,137,226)
+    let QZ40=QZ20(72,41,194)
+    let QZ10=QZ20(72,57,209)
+    let check_count=QZ04(135)
+    let add=two(72,5)
+    let base=emit(6291456+ (get(8) >0) *262144000,4)
+    let shift=four(72,193,224,32)
+    let pack=QZ20(72,9,200)
+    1
+fn view_length(kind)
+    let pop=byte(88)
+    if kind==1
+        QZ41(two(137,192))
+    else
+        if kind==2
+            QZ41(QZ20(72,139,0))
+        else
+            QZ44(16)
+fn slice_call(op)
+    let args=QZ20(88,89,90)
+    let size=QZ20(65,137,208)
+    let QZ13=QZ20(76,57,193)
+    let QZ23=QZ04(135)
+    let left=QZ20(73,41,200)
+    let QZ10=QZ20(76,57,192)
+    let fits=QZ04(135)
+    let base=four(72,193,234,32)
+    let add=QZ20(72,1,202)
+    let shift=four(72,193,226,32)
+    QZ20(72,9,208)
+fn view_at(types)
+    let args=two(89,88)
+    if types==4
+        byte_at(two(137,194))
+    else
+        if types==8
+            int_at(QZ20(72,59,8))
+        else
+            QZ44(16)
+fn byte_at(pos)
+    let QZ61=QZ20(72,57,209)
+    let QZ24=QZ04(131)
+    let QZ26=four(72,193,232,32)
+    QZ41(four(15,182,4,8))
+fn int_at(pos)
+    let QZ24=QZ04(131)
+    let load=four(72,139,68,200)
+    QZ41(byte(8))
+fn payload_tag(unused)
+    let QZ36=four(72,131,56,2)
+    let QZ24=QZ04(133)
+    four(72,139,64,8)
+fn match_compare(tag)
+    let cmp=four(72,131,248,tag)
+    let flag=QZ20(15,148,192)
+    QZ20(15,182,192)
+fn payload_read(tag)
+    let QZ36=four(72,131,56,2)
+    let QZ24=QZ04(133)
+    let test=four(72,131,120,8)
+    let QZ12=byte(tag)
+    let matched=QZ04(133)
+    four(72,139,64,16)
+fn QZ01(code: [int])
+    for i in 0..len(code)with end=get(2)
+        byte(at(code,i))
+fn find8_call(op)
+    let pop=four(65,89,65,88)
+    let args=two(88,90)
+    let kernel=x64_find(get(11))
+    let site=byte(232)
+    let hole=emit(0,4)
+    QZ15(site,kernel)
+fn x64_find(QZ47)
+    if QZ47
+        QZ47
+    else
+        let skip=byte(233)
+        let QZ13=put(11,emit(0,4))
+        let range=QZ20(76,57,192)
+        let ordered=QZ04(135)
+        let size=two(137,209)
+        let QZ64=QZ20(73,57,200)
+        let fits=QZ04(135)
+        let base=four(72,193,234,32)
+        let QZ23=QZ01([73,129,249,255,0,0,0,118,4,76,137,192,195])
+        let end=x64_scan(QZ13)
+        let patch=QZ15(skip,end)
+        QZ13
+fn x64_scan(n)
+    let short=xhex("488d48104c39c10f87")
+    let QZ13=emit(0,4)
+    let splat=xhex("4169c901010101660f6ec1660f70c000")
+    let room=xhex("488d48404c39c17741")
+    let load=xhex("f30f6f0c02f30f6f540210f30f6f5c0220f30f6f640230")
+    let match=xhex("660f74c8660f74d0660f74d8660f74e0")
+    let group=xhex("660febca660febdc660febcb660fd7c985c975064883c040ebb6")
+    let block=xhex("488d48104c39c17725")
+    let mask=xhex("f30f6f0c02660f74c8660fd7c985c9")
+    let found=xhex("74070fbcc94801c8c3")
+    let step=xhex("4883c010488d48104c39c176db")
+    let tail=QZ15(short,step)
+    xhex("4c39c0740b44380c02740548ffc0ebf0c3")
+fn dot8_call(op)
+    let args=two(89,90)
+    let QZ14=dot8_address(get(10))
+    let site=byte(232)
+    let QZ26=emit(0,4)
+    QZ15(site,QZ14)
+fn dot8_address(QZ47)
+    if QZ47
+        QZ47
+    else
+        let skip=byte(233)
+        let QZ13=put(10,emit(0,4))
+        let equal=two(57,209)
+        let QZ24=QZ04(133)
+        let unpack=QZ01([65,137,200,72,193,233,32,72,193,234,32,49,192])
+        let QZ64=four(65,131,248,16)
+        let short=two(15,130)
+        let QZ68=emit(0,4)
+        let zero=four(102,15,239,228)
+        let loop=dot8_blocks(get(2))
+        let tail=QZ15(short,get(2))
+        let done=dot8_tail(get(2))
+        let patched=QZ15(skip,done)
+        QZ13
+fn dot8_blocks(top)
+    let loads=QZ01([243,15,111,1,243,15,111,10,102,15,111,208,102,15,111,217])
+    let words=QZ01([102,15,96,192,102,15,96,201,102,15,104,210,102,15,104,219])
+    let sign=QZ01([102,15,113,224,8,102,15,113,225,8,102,15,113,226,8,102,15,113,227,8])
+    let sums=dot8_sums(get(8))
+    let QZ19=QZ01([72,131,193,16,72,131,194,16,65,131,232,16,65,131,248,16])
+    let repeat=two(15,131)
+    let back=emit(top - repeat - 4,4)
+    if get(8)
+        QZ01([102,15,112,196,78,102,15,212,224,102,72,15,126,224])
+    else
+        let halves=QZ01([102,15,112,196,78,102,15,254,224])
+        QZ01([102,15,112,196,177,102,15,254,224,102,15,126,224])
+fn dot8_sums(QZ33)
+    let pairs=QZ01([102,15,245,193,102,15,245,211])
+    if QZ33
+        let sum=QZ01([102,15,254,194,102,15,111,216,102,15,114,227,31])
+        let wide=QZ01([102,15,111,208,102,15,98,195,102,15,106,211])
+        QZ01([102,15,212,224,102,15,212,226])
+    else
+        QZ01([102,15,254,224,102,15,254,226])
+fn dot8_tail(pos)
+    let QZ40=QZ20(69,133,192)
+    let QZ68=two(15,132)
+    let top=emit(0,4)
+    let QZ31= (get(8) >0) *8
+    let signed=QZ01([68+QZ31,15,190,9,68+QZ31,15,190,18,69+QZ31,15,175,202,68+QZ31,1,200])
+    let QZ19=QZ01([72,255,193,72,255,194,65,255,200])
+    let repeat=byte(117)
+    let QZ26=byte(top - repeat - 1)
+    let end=QZ15(QZ68,get(2))
+    if get(8)
+        byte(195)
+    else
+        QZ20(72,152,195)
+fn allocate_vector(pos)
+    let next=four(73,141,76,199)
+    let header=byte(8)
+    let QZ61=QZ20(72,129,249)
+    let ceiling=emit(7340032,4)
+    let QZ24=QZ04(135)
+    let base=QZ20(76,137,248)
+    QZ20(73,137,207)
+fn array_value(QZ10)
+    let alloc=allocate_vector(QZ42(QZ10))
+    let set=QZ20(72,199,0)
+    let QZ36=emit(QZ10,4)
+    let done=fill(QZ10)
+    2
+fn fill(QZ10)
+    if QZ10==0
+        get(2)
+    else
+        fill_next(two(143,128),QZ10)
+fn fill_next(pos,QZ10)
+    let QZ26=emit(QZ10*8,4)
+    fill(QZ10 - 1)
+fn loop_lower(base)
+    byte(80)
+fn loop_upper(base,fold)
+    let cmp=two(72,61)
+    let QZ64=emit(256+fold*65280+ (get(8) >0) * (2147483391 - fold*65280),4)
+    let check_limit=QZ04(135)
+    let QZ61=four(72,57,4,36)
+    let check_start=QZ04(135)
+    byte(80)
+fn vector_initial(pos)
+    let diff=four(72,43,68,36)
+    let QZ26=byte(8)
+    let nonempty=QZ04(132)
+    let QZ23=vector_width(get(8))
+    let allocated=allocate_vector(get(2))
+    0
+fn vector_width(QZ33)
+    if QZ33
+        let cmp=two(72,61)
+        let QZ64=emit(256,4)
+        QZ04(135)
+    else
+        get(2)
+fn loop_start(base,fold)
+    if fold
+        loop_top(byte(80))
+    else
+        let vector=vector_initial(get(2))
+        loop_top(byte(80))
+fn loop_top(top)
+    let load=four(72,139,68,36)
+    let QZ16=byte(16)
+    let test=four(72,59,68,36)
+    let QZ64=byte(8)
+    let site=two(15,131)
+    let placeholder=emit(0,4)
+    top
+fn loop_end(base,QZ25,top)
+    let site=top+12
+    let updated=update_loop(QZ25)
+    let inc=four(72,255,68,36)
+    let QZ26=byte(16)
+    let back=byte(233)
+    let repeat=emit(top - back - 4,4)
+    let end=QZ15(site,get(2))
+    let pop=byte(88)
+    four(72,131,196,16)
+fn update_loop(QZ25)
+    if QZ25
+        four(72,137,4,36)
+    else
+        append_lane(four(72,139,12,36))
+fn append_lane(pos)
+    let QZ36=QZ20(72,139,17)
+    let place=four(72,137,68,209)
+    let QZ26=byte(8)
+    QZ20(72,255,1)
+fn xhex(code: [byte])
+    for i in 0..len(code) / 2 with pos=get(2)
+        byte(16*hex_value(at(code,2*i)) +hex_value(at(code,2*i+1)))
+fn byte_kernel(op)
+    if get(65+op)
+        let site=byte(232)
+        let hole=emit(0,4)
+        QZ15(site,get(65+op))
+    else
+        let skip=byte(233)
+        let QZ13=put(65+op,emit(0,4))
+        let end=xkernel(op)
+        let done=QZ15(skip,end)
+        byte_kernel(op)
+fn xkernel(op)
+    if op==7
+        xspan(op)
+    else
+        if op==8
+            xsame(op)
+        else
+            if op==9
+                let args=xhex("488b542408488b44241089d1483d00001000")
+                let QZ23=QZ04(135)
+                let QZ10=xhex("4801c8483d00001000")
+                let room=QZ04(135)
+                xhex("5756488b7c24204881c7000070004889d648c1ee20f3a45e5fc21000")
+            else
+                let args=xhex("488b54240889d148c1ea20660fefc0660fefd2")
+                let blocks=xhex("83f9107215f30f6f0a660ff6ca660fd4c14883c21083e910ebe6")
+                let sum=xhex("660f70c84e660fd4c166480f7ec0")
+                xhex("85c9740e440fb6024c01c048ffc2ffc975f2c20800")
+fn xspan(n)
+    let args=xhex("4c8b5424084c8b4c24104c8b442418488b442420488b5424284c39c0")
+    let ordered=QZ04(135)
+    let size=xhex("89d14939c8")
+    let fits=QZ04(135)
+    let limits=QZ20(77,57,209)
+    let sorted=QZ04(135)
+    let ceiling=xhex("4981faff000000")
+    let QZ23=QZ04(135)
+    let base=xhex("48c1ea20488d48104c39c17757")
+    let low=xhex("4169c901010101660f6ec1660f70c000")
+    let high=xhex("4169ca01010101660f6ec9660f70c900")
+    let mask=xhex("f30f6f1402660f6fda660fded8660fdad9660f74da660fd7cb81f1ffff0000")
+    let found=xhex("74090fbcc94801c8c22800")
+    let step=xhex("4883c010488d48104c39c176c9")
+    xhex("4c39c074130fb60c024439c9720a4439d1770548ffc0ebe8c22800")
+fn xsame(n)
+    let args=xhex("488b5424184c8b442410488b4c24084439c2")
+    let mismatch=two(15,133)
+    let QZ68=emit(0,4)
+    let base=xhex("4189d148c1ea2049c1e82031c0")
+    let loop=xhex("4589ca4129c24183fa107220f30f6f0402f3410f6f0c00660f74c166440fd7d0664183faff750583c010ebd4")
+    let tail=xhex("4439c8742f440fb61402450fb61c004539da741c4885c974234531d34183fb20751a4183ca204183ea614183fa19770c")
+    let next=xhex("ffc0ebccb801000000c21800")
+    let patch=QZ15(mismatch,get(2))
+    xhex("31c0c21800")
+fn elf(size)
+    let identity=word(0,282584257676671)
+    let QZ15=word(16,4299030530)
+    let QZ62=word(24,4194560)
+    let headers=word(32,64)
+    let widths=word(48,15762873573703680)
+    let QZ10=word(56,3)
+    let text=segment(64,5,4194304,size,size)
+    let scratch=segment(120,6,6291456,0,2097152)
+    let stack=word(176,27455186257)
+    word(224,16)
+fn segment(pos,flags,base,stored,memory)
+    let kind=word(pos, (flags*4294967296) +1)
+    let virtual=word(pos+16,base)
+    let physical=word(pos+24,base)
+    let filesz=word(pos+32,stored)
+    let memsz=word(pos+40,memory)
+    word(pos+48,4096)
+fn startup(QZ62)
+    let a=word(256,5332035185370476869)
+    let b=word(a,0 - 5043926029536283507)
+    let c=word(b,1144522627340107777)
+    let d=word(c,0 - 4573997555901758715)
+    let e=word(d,4738914121187352184)
+    let f=word(e,0 - 3209377680159867775)
+    let g=word(f,290169404083947)
+    let h=word(g,8574871282703484928)
+    let i=word(h,31525200592013631)
+    let j=word(i,1920277467781)
+    let k=word(j,0 - 218280524161447680)
+    let l=word(k,92361720152323956)
+    let m=word(l,0 - 5116315796686886458)
+    let n=word(m,5561982648380)
+    primitives(QZ62)
+fn primitives(QZ62)
+    let a=word(384,17090808742150847)
+    let b=word(a,12159137284096)
+    let c=word(b,0 - 2289715337689265336)
+    let d=word(c,6917529580451391091)
+    let e=word(d,5190438447357674240)
+    let f=word(e,5247101484717310013)
+    let g=word(f,0 - 4395405484161170293)
+    let h=word(448,0 - 468013652104148152)
+    let i=word(h,0 - 8410276097123352576)
+    let j=word(i,57707357891208260)
+    let k=word(j,3271582208)
+    output_ops(QZ62)
+fn output_ops(QZ62)
+    let a=word(480,0 - 468013652104148152)
+    let b=word(a,0 - 8410311281494458368)
+    let c=word(b,280638666581060)
+    let d=word(c,8070451088589158144)
+    let e=word(d,49920)
+    let f=word(528,0 - 395956092425434296)
+    let g=word(f,0 - 45450447731818496)
+    let h=word(g,0 - 4683620467150487553)
+    let i=word(h,1889785610242)
+    let j=word(i,0 - 786364559616)
+    let stack_limit=word(576,0 - 4503599012082356)
+    let fuel=word(stack_limit, -4665443340932563391)
+    let arena=QZ17(fuel,1000734326784,5)
+    QZ17(arena,QZ62 - 601,4)
+fn num_check(n)
+    let exponent=QZ01([0x48,0x8D,12,0,72,193,233,53,129,249,255,7,0,0])
+    let finite=QZ04(132)
+    byte(195)
+fn QZ60(n)
+    num_check(QZ01([0x66,72,15,126,192]))
+fn num_math(QZ55: [byte],op)
+    let QZ13=QZ07(QZ55,2)
+    let left=QZ01([242,15,16,68,36,16])
+    QZ60(QZ01([242,15,op,68,36,8]))
+fn num_x87(n)
+    num_check(QZ01([221,92,36,8,72,139,68,36,8]))
+fn num_exp(n)
+    let QZ13=QZ07("fexp",1)
+    let y=QZ01([217,234,221,68,36,8,222,201])
+    let split=QZ01([217,192,217,252,217,201,216,225])
+    let power=QZ01([217,240,217,232,222,193,217,253,221,217])
+    num_x87(power)
+fn num_transcend(n)
+    let root=QZ07("fsqrt",1)
+    let done=QZ60(QZ01([242,15,81,68,36,8]))
+    let log=QZ07("flog",1)
+    let QZ53=num_x87(QZ01([217,237,221,68,36,8,217,241]))
+    num_exp(QZ53)
+fn num_casts(n)
+    let QZ13=QZ07("real",1)
+    let from=QZ60(QZ01([242,72,15,42,68,36,8]))
+    let to=QZ07("trunc",1)
+    let cvt=QZ01([242,72,15,44,68,36,8,72,137,193,72,247,217])
+    let test=QZ01([113,21,72,185,0,0,0,0,0,0,224,195,72,59,76,36,8])
+    let QZ23=QZ04(133)
+    byte(195)
+fn QZ49(QZ26)
+    let slot=QZ01([72,139,116,36,QZ26,72,59,52,37,8,16,97,0])
+    let QZ23=QZ04(131)
+    QZ01([72,139,20,37,0,16,97,0])
+fn num_access(n)
+    let load=QZ07("ld",1)
+    let QZ14=QZ49(8)
+    let QZ53=QZ60(QZ01([243,15,90,4,178]))
+    let store=QZ07("st",2)
+    let destination=QZ49(16)
+    let QZ41=QZ01([242,15,90,68,36,8,102,15,126,192])
+    let exponent=QZ01([37,0,0,128,127,61,0,0,128,127])
+    let finite=QZ04(132)
+    QZ01([243,15,17,4,178,72,139,68,36,8,195])
+fn num_range(QZ26,paired)
+    let QZ36=QZ01([72,139,76,36,QZ26,72,139,20,37,8,16,97,0])
+    let QZ40=QZ20(72,41,202)
+    let fits=QZ04(130)
+    let dst=QZ01([72,139,124,36,QZ26+8+8*paired,72,57,215])
+    let QZ37=QZ04(135)
+    let base=QZ01([72,139,4,37,0,16,97,0,72,141,60,184])
+    if paired
+        let src=QZ01([72,139,116,36,QZ26+8,72,57,214])
+        let second=QZ04(135)
+        four(72,141,52,176)
+    else
+        get(2)
+fn num_loop_start(n)
+    let test=four(72,131,249,4)
+    let short=two(15,130)
+    emit(0,4)
+fn num_loop_end(top)
+    let QZ19=QZ01([72,131,199,16,72,131,198,16,72,131,233,4,72,131,249,4])
+    let branch=two(15,131)
+    let repeat=emit(top - branch - 4,4)
+    QZ15(top - 4,get(2))
+fn num_tail(top)
+    let QZ19=QZ01([72,131,199,4,72,131,198,4,72,255,201])
+    let branch=byte(117)
+    let again=byte(top - branch - 1)
+    QZ15(top - 4,get(2))
+fn num_dot(n)
+    let begin=QZ07("fdot",3)
+    let data=num_range(8,1)
+    let zero=QZ01([15,87,192,15,87,201])
+    let top=num_loop_start(0)
+    let lo=QZ01([15,90,23,15,90,30,102,15,89,211,102,15,88,194])
+    let hi=QZ01([15,90,103,8,15,90,110,8,102,15,89,229,102,15,88,204])
+    let vector=num_loop_end(top)
+    let reduce=QZ01([102,15,88,193,15,18,200,242,15,88,193])
+    let QZ68=QZ01([72,133,201,15,132])
+    let tail=emit(0,4)
+    let step=QZ01([243,15,90,15,243,15,90,22,242,15,89,202,242,15,88,193])
+    QZ60(num_tail(tail))
+fn num_axpy_store(QZ41)
+    let exponent=QZ01([15,40,217,15,84,220,102,15,118,220])
+    let mask=QZ01([15,80,195,133,192])
+    let finite=QZ04(133)
+    if QZ41
+        four(243,15,17,15)
+    else
+        QZ20(15,17,15)
+fn num_axpy(n)
+    let begin=QZ07("axpy",4)
+    let data=num_range(16,1)
+    let distance=QZ01([72,137,250,72,41,242,116,18,121,3,72,247,218,72,193,234,2,72,57,202])
+    let QZ23=QZ04(130)
+    let broadcast=QZ01([242,15,90,68,36,8,15,198,192,0])
+    let mask=QZ01([184,0,0,128,127,102,15,110,224,102,15,112,228,0])
+    let top=num_loop_start(0)
+    let update=QZ01([15,16,14,15,16,23,15,89,200,15,88,202])
+    let stored=num_axpy_store(0)
+    let vector=num_loop_end(top)
+    let QZ68=QZ01([72,133,201,15,132])
+    let tail=emit(0,4)
+    let step=QZ01([243,15,16,14,243,15,89,200,243,15,88,15])
+    let last=num_axpy_store(1)
+    let done=num_tail(tail)
+    QZ20(49,192,195)
+fn numeric_init(n)
+    let add=num_math("fadd",88)
+    let sub=num_math("fsub",92)
+    let mul=num_math("fmul",89)
+    let div=num_math("fdiv",94)
+    let greater=QZ07("fgt",2)
+    let cmp=QZ01([242,15,16,68,36,16,102,15,46,68,36,8])
+    let ordered=QZ04(138)
+    let above=QZ01([15,151,192,15,182,192,195])
+    let casts=num_casts(n)
+    let transcend=num_transcend(n)
+    let memory=num_access(n)
+    let dot=num_dot(n)
+    let ax=num_axpy(n)
+    let zero=QZ07("fzero",2)
+    let target_start=num_range(8,0)
+    QZ01([49,192,243,171,195])
+fn bf_ranges(n)
+    let QZ36=QZ01([72,139,76,36,8,72,133,201])
+    let positive=QZ04(142)
+    let groups=QZ20(246,193,3)
+    let aligned=QZ04(133)
+    let QZ40=QZ01([72,139,20,37,8,16,97,0,72,41,202])
+    let fits=QZ04(130)
+    let normal=QZ01([72,139,116,36,16,72,57,214])
+    let QZ23=QZ04(135)
+    let room=QZ01([72,137,200,72,209,232,72,1,194])
+    let QZ46=QZ01([72,139,124,36,24,72,57,215])
+    let QZ24=QZ04(135)
+    QZ01([72,139,4,37,0,16,97,0,72,141,60,184,72,141,52,176])
+fn bf_pack(n)
+    let QZ13=QZ07("bpack",3)
+    let ranges=bf_ranges(n)
+    let left=QZ01([72,141,4,79,72,57,240])
+    let disjoint=QZ09(134)
+    let right=QZ01([72,141,4,142,72,57,248])
+    let QZ23=QZ04(135)
+    let ready=QZ15(disjoint,get(2))
+    let top=get(2)
+    let magnitude=QZ01([139,6,137,194,129,226,255,255,255,127,129,250,0,128,127,127])
+    let finite=QZ04(131)
+    let tie=QZ01([137,194,193,234,16,131,226,1])
+    let round_even=QZ01([141,132,16,255,127,0,0,193,232,16,102,137,7])
+    let QZ19=QZ01([72,131,198,4,72,131,199,2,72,255,201])
+    let again=back(133,top)
+    QZ20(49,192,195)
+fn bf_dot(n)
+    let pack=bf_pack(n)
+    let QZ13=QZ07("bdot",3)
+    let ranges=bf_ranges(n)
+    let zero=QZ01([15,87,192,15,87,201])
+    let top=get(2)
+    let unpack=QZ01([243,15,126,31,15,87,210,102,15,97,211])
+    let pairs=QZ01([15,90,218,15,18,210,15,90,210])
+    let lo=QZ01([15,90,38,102,15,89,220,102,15,88,195])
+    let hi=QZ01([15,90,110,8,102,15,89,213,102,15,88,202])
+    let QZ19=QZ01([72,131,199,8,72,131,198,16,72,131,233,4])
+    let again=back(133,top)
+    QZ60(QZ01([102,15,88,193,15,18,200,242,15,88,193]))
+fn rand_step(state,increment)
+    let next=state*1664525+increment
+    next - next / 4294967296*4294967296
+fn QZ51(reg,QZ12)
+    let immediate=byte(186)
+    let bits=emit(QZ12,4)
+    let move=four(102,15,110,194+8*reg)
+    let shuffle=four(102,15,112,192+9*reg)
+    byte(0)
+fn rand_setup(n)
+    let multiplier=for i in 0..4 with m=1
+        rand_step(m,0)
+    let increment=for i in 0..4 with a=0
+        rand_step(a,1013904223)
+    let factors=QZ51(4,multiplier)
+    let offsets=QZ51(5,increment)
+    let one=QZ51(6,1)
+    let divisor=QZ51(2,0x34000000)
+    let exponent=QZ01([72,139,84,36,8,72,193,234,52,129,250,155,3,0,0])
+    let minimum=QZ04(130)
+    let large=QZ01([129,250,126,4,0,0])
+    let maximum=QZ04(131)
+    QZ01([242,15,90,124,36,8,243,15,89,250,15,198,255,0])
+fn rand_next(reg)
+    let mul=two(105,192)
+    let factor=emit(1664525,4)
+    let plus=byte(5)
+    let QZ26=emit(1013904223,4)
+    four(102,15,110,192+reg*8)
+fn rand_values(n)
+    QZ01([102,15,114,226,8,102,15,235,214,15,91,210,15,89,215])
+fn rand_groups(n)
+    let a=rand_next(0)
+    let b=rand_next(1)
+    let c=rand_next(2)
+    let d=rand_next(3)
+    let pairs=QZ01([102,15,108,194,102,15,108,203])
+    let top=get(2)
+    let shuffle=QZ01([15,40,208,15,198,209,136,102,15,112,210,216])
+    let samples=rand_values(n)
+    let store=QZ01([15,17,23,72,131,199,16,72,131,233,4,72,131,249,4])
+    let done=QZ09(130)
+    let mul=QZ01([102,15,244,196,102,15,244,204])
+    let plus=QZ01([102,15,254,197,102,15,254,205])
+    let repeat=byte(233)
+    let distance=emit(top - repeat - 4,4)
+    let end=QZ15(done,get(2))
+    QZ01([102,15,115,217,8,102,15,126,200])
+fn random_init(n)
+    let QZ13=QZ07("randf",4)
+    let data=num_range(24,0)
+    let setup=rand_setup(n)
+    let seed=QZ01([72,139,68,36,16,186,255,255,255,255,72,255,194,72,57,208])
+    let QZ23=QZ04(135)
+    let test=QZ01([137,192,72,131,249,4])
+    let short=QZ09(130)
+    let groups=rand_groups(n)
+    let tail=QZ15(short,get(2))
+    let check=QZ20(72,133,201)
+    let QZ68=QZ09(132)
+    let top=get(2)
+    let next=rand_next(2)
+    let samples=rand_values(n)
+    rand_finish(top,QZ68)
+fn rand_finish(top,QZ68)
+    let store=QZ01([243,15,17,23,72,131,199,4,72,255,201])
+    let repeat=back(133,top)
+    let end=QZ15(QZ68,get(2))
+    QZ01([72,133,192,117,8,184,255,255,255,255,72,255,192,195])
+fn QZ07(QZ55: [byte],arity)
+    let n=get(8)
+    let room=QZ06((n<64) * (len(QZ55) <=6),7)
+    let keycode=for i in 0..len(QZ55)with QZ53=0
+        256*QZ53+at(QZ55,len(QZ55) - i - 1)
+    let name_slot=put(1920+n*2,keycode)
+    let place=put(1921+n*2,arity*1048576+get(2))
+    put(8,n+1)
+fn QZ27(n)
+    n
+fn QZ09(code)
+    let site=two(15,code)
+    let skip=emit(0,4)
+    site
+fn back(code,dest)
+    let site=two(15,code)
+    emit(dest - site - 4,4)
+fn input_chunks(n)
+    let QZ13=QZ01([69,49,228,187,0,0,1,0])
+    let allocate=get(2)
+    let addr=QZ01([73,141,188,36,0,0,0,16,137,222,186,3,0,0,0])
+    let flags=QZ01([65,186,34,0,16,0,69,49,192,69,49,201,184,9,0,0,0,15,5])
+    let QZ61=QZ20(72,57,248)
+    let matched=QZ04(133)
+    let capacity=QZ20(76,1,227)
+    let retry=get(2)
+    let args=QZ01([49,192,49,255,73,141,180,36,0,0,0,16,72,137,218,76,41,226])
+    let read_bytes=QZ01([15,5,72,131,248,252])
+    let interrupted=back(132,retry)
+    let status=QZ20(72,133,192)
+    let failed=QZ04(136)
+    let eof=back(132,306)
+    input_grow(retry,allocate)
+fn input_grow(retry,allocate)
+    let size=QZ01([73,1,196,73,129,252,0,0,0,64])
+    let too_long=QZ04(135)
+    let full=QZ20(73,57,220)
+    let more=back(130,retry)
+    let guard=QZ01([129,251,0,0,0,64])
+    let next=back(130,allocate)
+    let page=QZ01([187,0,16,0,0])
+    let jump_site=byte(233)
+    emit(allocate - jump_site - 4,4)
+fn file_size(n)
+    let QZ13=QZ07("fsize",1)
+    let args=QZ01([72,139,124,36,8,72,129,236,144,0,0,0,72,137,230])
+    let stat=QZ01([184,5,0,0,0,15,5,72,133,192])
+    let failed=QZ04(136)
+    QZ01([72,139,68,36,48,72,129,196,144,0,0,0,195])
+fn read_at(n)
+    let QZ13=QZ07("pread",4)
+    let size=QZ01([72,139,84,36,8,72,129,250,0,0,8,0])
+    let QZ64=QZ04(135)
+    let dest=QZ01([72,139,116,36,16,72,129,254,0,0,1,0])
+    let lower=QZ04(135)
+    let bounds=QZ01([72,141,52,245,0,0,98,0,72,141,4,22,72,61,0,0,106,0])
+    let upper=QZ04(135)
+    let args=QZ01([76,139,84,36,24,72,139,124,36,32])
+    transfer(17)
+fn transfer(number)
+    let retry=get(2)
+    let syscall=QZ01([184,number,0,0,0,15,5,72,131,248,252])
+    let resume=back(132,retry)
+    let complete=QZ01([72,57,208])
+    let done=QZ09(132)
+    let test=QZ20(72,133,192)
+    let fail_io=QZ04(142)
+    let progress=QZ01([72,1,198,73,1,194,72,41,194])
+    let again=back(133,retry)
+    let finish=QZ15(done,get(2))
+    QZ20(49,192,195)
+fn map_entry(n)
+    let init=QZ07("arena",1)
+    let anon=QZ01([49,219,72,139,84,36,8])
+    let jump_site=byte(233)
+    let skip=emit(0,4)
+    let file=QZ07("mapf",2)
+    let mode=QZ01([72,139,68,36,8,72,131,248,1])
+    let known=QZ04(135)
+    let store=QZ01([72,137,4,37,24,16,97,0])
+    let args=QZ01([106,3])
+    let size=QZ15(user_call(0,1099511627776),n)
+    let check=QZ01([72,137,195,168,3])
+    let aligned=QZ04(133)
+    let lanes=QZ01([72,139,84,36,16])
+    let here=QZ15(jump_site,get(2))
+    map_region(0)
+fn map_region(n)
+    let fresh=QZ01([72,131,60,37,0,16,97,0,0])
+    let unused=QZ04(133)
+    let bounds=QZ01([72,137,208,72,193,232,42])
+    let QZ23=QZ04(133)
+    let file=QZ01([72,137,216,72,193,232,44])
+    let fits=QZ04(133)
+    let QZ36=QZ01([72,141,52,147,72,137,240,72,193,232,2,72,137,4,37,8,16,97,0])
+    let args=QZ01([49,255,186,3,0,0,0,65,186,33,0,0,0,69,49,192,69,49,201])
+    let syscall=QZ01([184,9,0,0,0,15,5,72,133,192])
+    let ok=QZ04(136)
+    let base=QZ01([72,137,4,37,0,16,97,0,72,137,199])
+    map_prefix(0)
+fn map_prefix(n)
+    let page=QZ01([72,137,222,72,129,230,0,240,255,255])
+    let small=QZ09(132)
+    let mode=QZ01([139,4,37,24,16,97,0,186,3,0,0,0,65,186,18,0,0,0,65,41,194])
+    let syscall=QZ01([65,184,3,0,0,0,184,9,0,0,0,15,5,72,57,248])
+    let QZ24=QZ04(133)
+    let skip=QZ15(small,get(2))
+    let tail=QZ01([72,137,218,129,226,255,15,0,0])
+    let even=QZ09(132)
+    let shared=QZ01([131,60,37,24,16,97,0,0])
+    let QZ23=QZ04(133)
+    let dest=QZ01([73,137,242,72,1,254,191,3,0,0,0,184,17,0,0,0,15,5,72,57,208])
+    let exact=QZ04(133)
+    let end=QZ15(even,get(2))
+    QZ01([72,137,216,72,193,232,2,195])
+fn server_io(n)
+    let location=get(2)
+    let size=file_size(0)
+    let buffer=map_entry(location)
+    let read_block=read_at(n)
+    let bits=QZ07("raw",1)
+    let QZ16=QZ49(8)
+    let QZ53=QZ01([72,99,4,178,195])
+    let dump=QZ07("dump",3)
+    let range=num_range(8,0)
+    let args=QZ01([72,137,254,72,139,124,36,24,72,141,20,141,0,0,0,0])
+    transfer(1)
+fn origin(n)
+    let pos=put(2,601)
+    let reader=input_chunks(n)
+    let numbers=numeric_init(n)
+    let compact=bf_dot(n)
+    let io=server_io(n)
+    let random=random_init(n)
+    let rawstore=QZ07("poke",2)
+    let dst=QZ49(16)
+    let val=QZ01([72,139,68,36,8,137,4,178,195])
+    let gpu=QZ07("gpumat",6)
+    let jump_site=byte(233)
+    let skip=emit(380 - jump_site,4)
+    let marker=QZ01([73,78,83,73,71,80,85])
+    worker_init(n)
+fn finish(size,QZ62)
+    let head=elf(size)
+    let runtime=startup(QZ62)
+    let reader=word(24,4194905)
+    let input=QZ17(413,268435456,4)
+    size
+fn worker_init(n)
+    let name=QZ07("launch",1)
+    let idle=QZ01([72,131,60,37,32,16,97,0,0])
+    let active=QZ04(133)
+    let QZ10=QZ01([76,139,68,36,8,73,141,64,255,72,131,248,15])
+    let QZ23=QZ04(135)
+    let save=QZ01([76,137,4,37,32,16,97,0,187,1,0,0,0])
+    let top=get(2)
+    let cmp=QZ20(76,57,195)
+    let parent=QZ09(131)
+    let fork=QZ01([184,57,0,0,0,15,5,72,133,192])
+    let failed=QZ04(136)
+    let child=QZ09(132)
+    let pid=QZ01([72,137,4,221,64,16,97,0,72,255,195])
+    let next=back(133,top)
+    let done=QZ15(parent,get(2))
+    worker_child(child)
+fn worker_child(child)
+    let root=QZ20(49,192,195)
+    let QZ62=QZ15(child,get(2))
+    let QZ16=QZ01([72,137,28,37,40,16,97,0,72,137,216,195])
+    let join=QZ07("join",1)
+    let id=QZ01([72,139,68,36,8,72,59,4,37,40,16,97,0])
+    let QZ23=QZ04(133)
+    let test=QZ20(72,133,192)
+    let parent=QZ09(132)
+    let exit=QZ01([49,255,184,60,0,0,0,15,5,15,11])
+    let root_start=QZ15(parent,get(2))
+    let size=QZ01([76,139,4,37,32,16,97,0,77,133,192])
+    let team=QZ04(132)
+    let QZ37=QZ01([187,1,0,0,0,69,49,201])
+    worker_wait(get(2))
+fn worker_wait(top)
+    let QZ61=QZ20(76,57,195)
+    let end=QZ09(131)
+    let retry=get(2)
+    let args=QZ01([72,139,60,221,64,16,97,0,190,48,16,97,0,49,210,69,49,210])
+    let wait=QZ01([184,61,0,0,0,15,5,72,131,248,252])
+    let interrupted=back(132,retry)
+    let expected=QZ20(72,57,248)
+    let failed=QZ04(133)
+    let status=QZ01([68,11,12,37,48,16,97,0,72,255,195])
+    let more=back(133,top)
+    let joined=QZ15(end,get(2))
+    let clean=QZ20(69,133,201)
+    let errors=QZ04(133)
+    QZ01([49,192,72,137,4,37,32,16,97,0,195])
