@@ -159,7 +159,7 @@ enum representation and operations are unchanged. Payload-bearing enums use
 the same checked allocation arena as records. The compiler's fixed scratch
 allocation stays the same; payload flags and member type metadata are bounded.
 This provides an explicitly tagged and checked recoverable value pattern;
-there is not yet generic Option/Result, automatic error propagation or unwinding. The [module resolver](modules/README.md#scalar-payloads-across-modules)
+the flat native compiler does not yet accept general generics, automatic error propagation or unwinding. The [module specialization pass](modules/README.md#scalar-generic-nominal-types) supplies bounded scalar Option and Result types at build time. The [module resolver](modules/README.md#scalar-payloads-across-modules)
 supports scalar payload declarations and constructors across explicit direct imports.
 
 ### Exhaustive enum matching

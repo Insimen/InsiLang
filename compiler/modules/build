@@ -71,6 +71,7 @@ digest() {
 # bytes compiled, not a second read of an app file which might have changed.
 cp -- "$root/stdlib/native/io.insi" "$work/io.insi"
 cp -- "$here/modules.insi" "$work/modules.insi"
+cp -- "$here/generic.insi" "$work/generic.insi"
 paths=()
 if [[ -n $package ]]; then
     package_dir=$(cd -- "$(dirname -- "$package")" && pwd -P)
@@ -117,6 +118,7 @@ if (( record )); then
         printf 'package %s\ncompiler %s\n' "$(digest "$work/package")" "$(digest "$ic")"
         printf 'parser %s\nresolver %s\nio %s\n' "$(digest "$work/package.insi")" \
             "$(digest "$work/modules.insi")" "$(digest "$work/io.insi")"
+        printf 'generic %s\n' "$(digest "$work/generic.insi")"
         if [[ $target == wasi ]]; then
             printf 'core %s\nwasm %s\n' "$(digest "$work/core.insi")" "$(digest "$work/wasm.insi")"
         fi
@@ -171,7 +173,7 @@ chmod 700 "$work/resolve"
 
 # Retain machine-readable diagnostics; append a location in the original file.
 location() {
-    local offset=$1 type=$2 code=$3 i localoff where
+    local offset=$1 type=$2 code=$3 line_only=${4:-0} i localoff where
     for ((i=$((${#sources[@]}-1)); i>=0; i--)); do
         (( offset >= starts[i] )) || continue
         localoff=$((offset-starts[i]))
@@ -180,16 +182,53 @@ location() {
             count="$localoff" status=none | od -An -v -tu1 | awk '
             BEGIN { line=1; col=1 } { for(i=1;i<=NF;i++) if($i==10){line++; col=1}else col++ }
             END { printf "%d:%d",line,col }')
-        if [[ $type == compiler ]]; then where=${where%%:*}; fi
+        if [[ $type == compiler || $line_only == 1 ]]; then where=${where%%:*}; fi
         printf '%s:%s: %s error %s\n' "${sources[i]}" "$where" "$type" "$code" >&2
         return 0
     done
 }
-if "$work/resolve" < "$work/bundle" > "$work/flat" 2> "$work/diagnostic"; then :; else
+# Specialize bounded scalar nominal types before namespace lowering.
+# The companion mapping is generated only on diagnostic paths.
+build_generic() {
+    local mode=$1 dest=$2
+    { cat "$work/io.insi" "$work/generic.insi"; printf '\nfn map_mode(n)\n    %s\n' "$mode"; } | "$work/$name" > "$dest"
+    chmod 700 "$dest"
+}
+build_generic 0 "$work/generic"
+if "$work/generic" < "$work/bundle" > "$work/expanded" 2> "$work/diagnostic"; then :; else
+    rc=$?; cat "$work/diagnostic" >&2
+    pattern='^GEN ([0-9]+) ([0-9]+)$'
+    if [[ $(< "$work/diagnostic") =~ $pattern ]]; then
+        location "${BASH_REMATCH[2]}" generic "${BASH_REMATCH[1]}"
+    fi
+    exit "$rc"
+fi
+expanded_location() {
+    local offset=$1 type=$2 code=$3 row address size
+    if cmp -s "$work/expanded" "$work/bundle"; then
+        location "$offset" "$type" "$code"
+        return
+    fi
+    size=$(wc -c < "$work/expanded")
+    if (( offset >= size )); then
+        location "$total" "$type" "$code"
+        return
+    fi
+    if [[ ! -e $work/generic-map ]]; then
+        build_generic 1 "$work/map-generic"
+        "$work/map-generic" < "$work/bundle" > "$work/generic-map"
+    fi
+    row=$(head -c "$offset" "$work/expanded" | wc -l)
+    address=$(od -An -tu4 -N4 -j "$((row*4))" "$work/generic-map")
+    if [[ $address =~ [0-9]+ ]]; then
+        location "$((address))" "$type" "$code" 1
+    fi
+}
+if "$work/resolve" < "$work/expanded" > "$work/flat" 2> "$work/diagnostic"; then :; else
     rc=$?; cat "$work/diagnostic" >&2
     pattern='^MOD ([0-9]+) ([0-9]+)$'
     if [[ $(< "$work/diagnostic") =~ $pattern ]]; then
-        location "${BASH_REMATCH[2]}" module "${BASH_REMATCH[1]}"
+        expanded_location "${BASH_REMATCH[2]}" module "${BASH_REMATCH[1]}"
     fi
     exit "$rc"
 fi
@@ -211,9 +250,9 @@ if "$ic" < "$work/flat" > "$work/program" 2> "$work/diagnostic"; then :; else
             row=$(head -c "$offset" "$work/flat" | wc -l)
             "$work/$name" < "$here/locations.insi" > "$work/locate"
             chmod 700 "$work/locate"
-            "$work/locate" < "$work/bundle" > "$work/locations"
+            "$work/locate" < "$work/expanded" > "$work/locations"
             address=$(od -An -tu4 -N4 -j "$((row*4))" "$work/locations")
-            if [[ $address =~ [0-9]+ ]]; then location "$((address))" compiler "$code"; fi
+            if [[ $address =~ [0-9]+ ]]; then expanded_location "$((address))" compiler "$code"; fi
         fi
     fi
     exit "$rc"

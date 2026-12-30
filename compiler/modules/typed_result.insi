@@ -1,0 +1,4 @@
+module typed_result
+export enum Result[T,E]
+    ok(T)
+    err(E)

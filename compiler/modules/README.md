@@ -69,7 +69,7 @@ The resolver emits mangled type names as well as function names; members are
 not separately mangled. The underlying compiler checks member validity,
 type identity and the 30-member limit. Terminal exhaustive enum matching is
 supported, including a single scoped scalar payload binding per case.
-Generic enums and nested destructuring patterns are not supported.
+Bounded scalar generic types are described below; nested destructuring patterns are not supported.
 
 ### Scalar payloads across modules
 
@@ -82,12 +82,80 @@ traps before buffered output drains if the active variant differs.
 
 An exported enum cannot expose a private local payload type, and an imported
 payload type must be exported by a directly imported module. Nested payload
-enums, struct payloads, views and generic types remain unsupported. If a
+enums, struct payloads and views remain unsupported. If a
 local enum constructor name collides with a directly imported callable, the
 resolver rejects the ambiguous call rather than silently choosing a target.
 Build the [example](../../examples/modules/payloads) with
 `compiler/modules/build -o outcome examples/modules/payloads/{status,result,app}.insi`.
 It prints `A`.
+
+## Scalar generic nominal types
+
+The module build driver specializes generic enum and struct declarations at
+build time, before namespace and native type checking. A declaration has
+one parameter `[T]` or two parameters `[T,E]`. The supported type arguments
+are `int` and `bool`; spell them explicitly with no space before the
+opening bracket. Each concrete specialization is nominally distinct.
+
+```insi
+module types
+export enum Option[T]
+    some(T)
+    none
+
+export enum Result[T,E]
+    ok(T)
+    err(E)
+
+export struct Pair[T,E]
+    left: T
+    right: E
+
+module app
+use types
+fn value(r: types.Result[int,bool])
+    match r
+        case ok(n)
+            n
+        case err(active)
+            int(active)
+fn main(n)
+    let p = types.Pair[int,bool](65,true)
+    let sent = send(0,value(types.Result[int,bool].ok(p.left)))
+    1
+```
+
+Each template produces two or four concrete declarations. There is no runtime
+lookup or erasure; the existing native type checker enforces construction,
+arguments, return types, visibility, exhaustive matching and checked
+projection. Explicit type arguments are mandatory. Different argument lists
+do not convert implicitly. Normal declarations and different arities are
+distinct; duplicate declarations of the same specialization are rejected.
+
+Use [option.Option](option.insi) and [typed_result.Result](typed_result.insi)
+for reusable scalar options and results. Include those source files before
+the importing app. The [complete example](../../examples/modules/generics)
+also shows user-defined generic enum and struct declarations:
+
+```bash
+compiler/modules/build -o generic examples/modules/generics/{types,app}.insi
+./generic
+```
+
+It prints `A`. The same source builds for WASI. Scalar generic functions,
+arbitrary type arguments, nested generic payloads/fields, inference and
+generic constraints are not supported by this contract. The existing
+integer-result module remains available and unchanged.
+
+Generic declaration names are limited to 37 bytes. Template expansion is
+bounded to 28 concrete nominal declarations in total, and the regular
+16-enum, 12-struct and 64 KiB source/output limits still apply. The internal
+prefix `__IG` is reserved; directly spelling a generated name in source
+fails before namespace lowering. A generic name cannot replace a variable,
+pattern binder, module directive or function declaration. Generic type
+arguments can appear at constructor/member references and type positions.
+For source-mapping purposes the pass preserves literal and comment bytes
+and records the original line for each emitted specialization.
 
 ## Namespaced scalar-field structs
 
@@ -137,7 +205,7 @@ printf '\176' | ./grade | od -An -tu1       # 7 8
 
 To produce WASI Preview 1 instead, use `--target wasi -o grade.wasm` with the same files. Linux-hosted cross-compilation uses the repository's InsiLang WASI generator; executing the output requires a WASI runtime. The driver detects missing final newlines between files and preserves CRLF source positions. Supply up to 64 regular files in dependency order (the 16-module/64 KiB language limits still apply). The output must be a **new path**; it is published only after a successful compile. Existing outputs, symlinks and source files are never overwritten. Use `--` before filenames that begin with a dash.
 
-A module diagnostic includes its original `file:line:byte-column`. On a portable compiler error, the original `Insi E… at byte …` message is retained and an extra `file:line` is added by [the optional InsiLang source-line index](locations.insi). The native compiler byte offset still refers to the lowered program. Mangling changes column widths, so no original column is claimed for these errors. The build driver is shell orchestration; the resolver, source map and emitters are InsiLang. Its temporary files are removed on exit and no network, package manager or runtime resolver is used.
+A module diagnostic includes its original `file:line:byte-column` for unchanged input. When specialization changes the bundle, it maps to the original line only. Generic diagnostics retain `GEN code offset` and their original source location. On a portable compiler error, the original `Insi E… at byte …` message is retained and an extra `file:line` is added by [the optional InsiLang source-line index](locations.insi). The native compiler byte offset still refers to the lowered program. Mangling changes column widths, so no original column is claimed for these errors. The build driver is shell orchestration; the specializer, resolver, source maps and emitters are InsiLang. Its temporary files are removed on exit and no network, package manager or runtime resolver is used.
 
 ## Local package and optional lock
 
@@ -217,7 +285,7 @@ printf '\052' | "$work/grade" | od -An -tu1  # 0 45: success
 printf '\176' | "$work/grade" | od -An -tu1  # 7 8: error 7, fallback 8
 ```
 
-Direct pipelines do not insert separators; keep the compiler step because the resolver is not the type checker. A single bundled
+Direct resolver pipelines take already-specialized or non-generic source. The module build driver performs generic specialization automatically. Direct pipelines do not insert separators; keep the compiler step because the resolver is not the type checker. A single bundled
 stdin stream is required, so insert a line break between files. No network or
 filesystem resolution occurs in the program. The unmodified portable compiler checks the lowered source and emits the program. Without the one-command driver you see its original diagnostics only; the build-time source-line index does not map runtime traps. View-returning
 functions must still appear before use. Keep the ordinary compiler path for
@@ -247,7 +315,20 @@ zero; put qualified names together (no spaces around the dot). Directives can
 have trailing spaces or a line comment. Place imports before the first function, enum or struct
 of each module. Forward imports and cycles are rejected by dependency-first
 order. Only `app` may define `main`; it may not export it. No filesystem paths,
-re-exports, aliases, automatic topological sorting, or generic types.
+re-exports, aliases, or automatic topological sorting. Generic nominal types
+use the bounded explicit specialization contract above.
+
+Specialization diagnostics write `GEN <code> <offset>\n` to stderr,
+exit 2, and publish no source.
+
+| Code | Meaning |
+| --- | --- |
+| 10 | Invalid or excessive name/annotation width |
+| 11 | Malformed or misplaced specialization, or invalid literal |
+| 12 | Unsupported type argument or template declaration |
+| 20 | Excessive number of generated nominal types |
+| 30 | Reserved generated-name spelling |
+| 40 | Expanded source exceeds 65,536 bytes |
 
 Module diagnostics write `MOD <code> <offset>\n` to stderr, exit 2, and
 publish no stdout. Both fields are decimal; the offset is a zero-based input

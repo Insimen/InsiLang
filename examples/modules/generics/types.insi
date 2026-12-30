@@ -1,0 +1,15 @@
+module types
+export enum Option[T]
+    some(T)
+    none
+export enum Result[T,E]
+    ok(T)
+    err(E)
+export struct Box[T]
+    value: T
+export struct Pair[T,E]
+    left: T
+    right: E
+
+enum Hidden[T]
+    some(T)
