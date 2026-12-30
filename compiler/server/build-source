@@ -5,7 +5,12 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 die() { printf 'server source: %s\n' "$*" >&2; exit 2; }
-[[ $# == 2 ]] || die 'usage: build-source linux-x64|arm64|windows-x64 VERIFIED_HOST_COMPILER'
+limit=65536
+if [[ ${1:-} == --wide ]]; then
+    limit=1048576
+    shift
+fi
+[[ $# == 2 ]] || die 'usage: build-source [--wide] linux-x64|arm64|windows-x64 VERIFIED_HOST_COMPILER'
 target=$1
 ic=$2
 [[ -f $ic && -x $ic ]] || die 'host compiler is not an executable file'
@@ -54,7 +59,14 @@ for unit in "${units[@]}"; do
     (( $(wc -c < "$work/packed") <= 65536 )) || die "packed source exceeds portable input limit"
     "$work/shorten$suffix" < "$work/packed" > "$work/part" || die "identifier packing failed: $unit"
     size=$(wc -c < "$work/part")
-    (( size > 0 && size <= 65536 - total )) || die 'packed source exceeds portable input limit or is empty'
+    (( size > 0 && size <= 65536 )) || die 'packed source exceeds portable input limit or is empty'
+    if (( size > limit - total )); then
+        if (( limit == 65536 )); then
+            die 'packed source exceeds portable input limit or is empty'
+        else
+            die 'packed source exceeds wide aggregate input limit'
+        fi
+    fi
     total=$((total + size))
     cat "$work/part" >> "$work/source.insi"
 done

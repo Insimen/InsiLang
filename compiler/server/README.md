@@ -49,8 +49,11 @@ ic="$work/insic-linux-x64"
 xxd -r -p compiler/seeds/insic-linux-x64.hex > "$ic"
 grep '  insic-linux-x64$' compiler/seeds/SHA256SUMS | (cd "$work" && sha256sum --check)
 chmod 700 "$ic"
-bash compiler/server/build-source linux-x64 "$ic" > "$work/server.insi"
-"$ic" < "$work/server.insi" > "$work/server0"
+bash compiler/server/build-source --wide linux-x64 "$ic" > "$work/server.insi"
+bash compiler/server/bootstrap-source linux-x64 > "$work/bootstrap.insi"
+"$ic" < "$work/bootstrap.insi" > "$work/portable-cross"
+chmod 700 "$work/portable-cross"
+"$work/portable-cross" < "$work/bootstrap.insi" > "$work/server0"
 chmod 700 "$work/server0"
 server="$work/insic-server"
 "$work/server0" < "$work/server.insi" > "$server"
@@ -59,13 +62,25 @@ chmod 700 "$server"
 cmp "$server" "$work/server2"
 ```
 
-The source assembler builds two InsiLang packing passes from the verified seed,
-packs and abbreviates internal identifiers in each source module independently,
-and enforces the 65,536-byte portable limit before emitting the combined source. The portable seed first builds a
-cross-compiler; the next two builds run with the server runtime and reproduce
-identical compiler bytes. Packing leaves the original source intact. The [target
-instructions](../targets/README.md) also describe how to bootstrap
-the seed itself from the earlier single-file InsiLang compiler.
+The source assembler builds two InsiLang packing passes from the verified seed.
+Each original and packed module remains limited to 65,536 bytes. The default
+assembler also limits the combined source to 65,536 bytes; the explicit
+`--wide` mode allows a combined source up to 1 MiB. Neither changes the portable
+compiler's input limit. Output is published only after every module passes
+admission.
+
+The portable seed builds a portable-runtime cross-compiler from the fixed,
+SHA-256-checked [bootstrap sources](bootstrap/README.md). Compiling the same
+snapshot again with the cross-compiler produces a native-runtime compiler.
+Only the latter accepts the wider current source. The resulting server reproduces its own compiler bytes.
+The wide mode raises the aggregate source assembly bound, not the compiler's
+function, type, code, or relocation capacity. New source syntax must be
+understood by the preceding bootstrap stage.
+
+On Linux x86-64, run `compiler/server/test-wide-source "$ic"` for direct
+bootstrap tests for all three target sources, including inputs above 65,536
+bytes. The [target instructions](../targets/README.md) describe bootstrapping
+the portable seed itself.
 
 ## Limits and resource management
 

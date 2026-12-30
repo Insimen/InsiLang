@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Read a fixed, checked, portable-sized InsiLang stage-zero source.
+set -euo pipefail
+export LC_ALL=C
+die() { printf 'server bootstrap: %s\n' "$*" >&2; exit 2; }
+[[ $# == 1 ]] || die 'usage: bootstrap-source linux-x64|arm64|windows-x64'
+case $1 in linux-x64|arm64|windows-x64) ;; *) die 'unsupported server target';; esac
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/bootstrap" && pwd -P)
+name=$1.insi
+[[ -f $root/$name && -f $root/SHA256SUMS ]] || die 'missing bootstrap source or manifest'
+size=$(wc -c < "$root/$name")
+(( size > 0 && size <= 65536 )) || die 'bootstrap source exceeds portable input limit or is empty'
+if command -v sha256sum >/dev/null 2>&1; then
+    hash=$(sha256sum "$root/$name")
+elif command -v shasum >/dev/null 2>&1; then
+    hash=$(shasum -a 256 "$root/$name")
+else
+    die 'SHA-256 verification unavailable'
+fi
+digest=${hash%% *}
+grep -Fxq "$digest  $name" "$root/SHA256SUMS" || die 'bootstrap source digest mismatch'
+cat "$root/$name"

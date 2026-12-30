@@ -28,7 +28,7 @@ link_command() {
     fi
     chmod 700 "$2"
 }
-bash "$root/compiler/server/build-source" "$target" "$ic" > "$work/compiler.insi"
+bash "$root/compiler/server/bootstrap-source" "$target" > "$work/compiler.insi"
 "$ic" < "$work/compiler.insi" > "$work/compiler.build"
 link_command "$work/compiler.build" "$work/compiler"
 cat "$root"/stdlib/native/{binary,io}.insi "$root"/compiler/targets/{elf-arm64,apple}.insi "$root"/compiler/server/arm-{cli,host}.insi > "$work/host.insi"

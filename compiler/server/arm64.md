@@ -74,6 +74,28 @@ by the server buffer; oversize output fails rather than returning a partial file
 The resulting server commands accept up to 1 GiB of input and keep
 checkpoint files separate.
 
+### Wider compiler sources
+
+The default commands above retain the portable aggregate limit. For a larger
+current server compiler source, assemble it with
+`compiler/server/build-source --wide arm64 "$work/portable"`. An ordinary
+portable compiler cannot consume the result once it exceeds 65,536 bytes.
+On Linux x86-64, first build the native-runtime Linux compiler as described
+in [the Linux guide](README.md#build-from-the-linux-seed). Compile the wide
+ARM64 source with that native Linux compiler to obtain a Linux-hosted ARM64
+cross-compiler.
+
+On a matching ARM64 host, start with
+`compiler/server/bootstrap-source arm64 > "$work/bootstrap.insi"`.
+Compile that source using the portable compiler, link the output on macOS,
+and run the resulting cross-compiler on the same snapshot to obtain an ARM64
+raw body. Use the native packager from `build-packagers` to wrap that body
+with the `l` (Linux) or `m` (macOS) prefix; link the macOS object as shown
+below. The resulting native-runtime compiler accepts the wider current source
+and emits a new raw body. Wrap that body in the same manner. The fixed
+bootstrap does not depend on the current aggregate source fitting a portable
+input buffer.
+
 ### Linux ARM64 and macOS
 
 Continue on the matching host. On a Mac the linker resolves the platform
