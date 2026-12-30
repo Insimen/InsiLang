@@ -26,6 +26,50 @@ Calls to the current module use the bare name. Portable built-ins keep their
 normal meaning and cannot be redefined. The resolver does not modify strings
 or trailing comments. Whole-line comments and blank lines are omitted.
 
+## Namespaced enums
+
+An `enum` belongs to the module declaring it. Use `export enum` to expose
+its type and members; a direct importer writes `module.Type` in annotations
+and `module.Type.member` in expressions. Inside the defining module, write
+the bare type and `Type.member`. Exported functions cannot expose a private
+local enum in their parameter or return types. Types from different modules
+remain nominally distinct even if named identically with identical members.
+
+```insi
+module light
+export enum State
+    off
+    on
+export fn choose(active: bool) -> State
+    if active
+        State.on
+    else
+        State.off
+
+module app
+use light
+fn identity(s: light.State) -> light.State
+    s
+fn main(n)
+    if identity(light.choose(true)) == light.State.on
+        let written = send(0, 65)
+        1
+    else
+        fail "Unexpected light state."
+```
+
+Build the complete [example](../../examples/modules/enums) with
+`compiler/modules/build -o light examples/modules/enums/{light,app}.insi`.
+The program prints `A`. All imports must be explicit and direct; an exported
+enum cannot be reached through an intermediate importer. Enum and function
+names share the declaration namespace inside a module, and the resolver
+rejects duplicate declarations. Place enums before functions using them
+because the flat compiler resolves named types in declaration order.
+The resolver emits mangled type names as well as function names; members are
+not separately mangled. The underlying compiler checks member validity,
+type identity and the 30-member limit. There is no payload variant, generic
+enum or pattern matching in this contract.
+
 ## Build in one command
 
 On **x86-64 GNU/Linux**, run this from a trusted checkout. It needs Bash, GNU coreutils and awk. No download, manual seed unpacking, intermediate files or target runtime is needed to build.
@@ -71,7 +115,7 @@ paths, parent navigation, symlinks, duplicates, shell expressions and globs
 are not accepted. Use one ASCII space after a directive; empty lines and
 full-line `#` comments are allowed. LF, CRLF, and no final newline all work.
 The manifest fits 16 KiB and 64 path rows; the resolver still applies its own
-16-module, 256-function and 64 KiB limits.
+16-module, 256-function, 16-enum and 64 KiB limits.
 
 `--write-lock` emits a lock only after a successful real build. It refuses
 to replace an existing lock. `--locked` compares the lock against the exact
@@ -139,13 +183,13 @@ implement exceptions, unwinding or catching runtime traps.
 ## Contract and diagnostics
 
 Input and generated source each fit 65,536 bytes. At most 16 modules, 256
-functions total and 44 bytes per function name leave room for deterministic
-compiler identifiers. Module and other identifiers fit the underlying 48-byte
+functions and 16 enums total, with 44 bytes per declaration name, leave room
+for deterministic compiler identifiers. Module and other identifiers fit the underlying 48-byte
 name limit. Module names and function names are case sensitive. The input is
 ASCII-syntax source; bytes inside comments/literals remain subject to native
 compiler rules. Declarations, `use` and `module` directives start at column
 zero; put qualified names together (no spaces around the dot). Directives can
-have trailing spaces or a line comment. Place imports before the first function
+have trailing spaces or a line comment. Place imports before the first function or enum
 of each module. Forward imports and cycles are rejected by dependency-first
 order. Only `app` may define `main`; it may not export it. No filesystem paths,
 re-exports, aliases, automatic topological sorting, or generic types.
@@ -160,21 +204,22 @@ byte (EOF for missing entry or exhausted output budget).
 | 11 | Malformed directive, declaration, qualified call, or literal |
 | 20 | Duplicate module, too many modules, or module follows app |
 | 21 | Unknown, repeated, later, self, or misplaced import |
-| 22 | Invalid, reserved, duplicate, or excessive function declaration |
+| 22 | Invalid, reserved, duplicate, or excessive function or enum declaration |
 | 23 | Missing application module or entry |
 | 30 | Qualified target not directly imported |
 | 31 | Qualified symbol not exported by that module |
 | 32 | Unknown unqualified function |
+| 33 | Unknown unqualified enum type |
+| 34 | Public signature exposes a private local enum |
 | 40 | Lowered source would exceed the portable source limit |
 
 The resolver indexes declarations and direct-import edges before transforming
-any function bodies. Function symbols lower to `M01_name`, `M02_name`, etc.,
+function signatures and bodies. Function and enum symbols lower to `M01_name`, `M02_name`, etc.,
 in the declared module order. `main` is retained. No resolver code or namespace
 tables are linked into the generated app; the namespace feature is not a runtime
-permission/security sandbox. On pinned Linux x64, the resolver is 11,221 bytes;
-the example is 1,671 bytes. The WASI forms are 8,588 and 2,680 bytes. These are
-file sizes, not peak RAM or speed claims. Both targets emitted byte-identical
-flat source in testing.
+permission/security sandbox. On pinned Linux x64, the resolver is 15,252 bytes; its WASI form is 10,876 bytes. These are file
+sizes, not peak RAM or speed claims. Both targets emitted byte-identical
+flat source for the enum example in testing.
 
 [CI regression checks](../../.github/workflows/module-resolver.yml) use the native
 seed. [Driver checks](test-build) also execute a cross-compiled WASI program. There is no package registry or implicit module discovery. The standalone seed still accepts flat source, not `module` directly; the driver is an integration layer, not a regenerated seed. Other host drivers and an original-column map for type errors are not yet supplied.

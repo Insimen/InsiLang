@@ -1,0 +1,17 @@
+module app
+use light
+
+enum State
+    off
+    on
+
+fn identity(state: light.State) -> light.State
+    state
+
+fn main(n)
+    let value = identity(light.choose(true))
+    if light.is_on(value) && value == light.State.on && State.on == State.on
+        let sent = send(0, 65)
+        1
+    else
+        fail "Unexpected light state."

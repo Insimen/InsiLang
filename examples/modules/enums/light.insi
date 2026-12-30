@@ -1,0 +1,19 @@
+module light
+
+export enum State
+    off
+    on
+
+enum Private
+    hidden
+    visible
+
+export fn choose(active: bool) -> State
+    let local = Private.visible
+    if active && local == Private.visible
+        State.on
+    else
+        State.off
+
+export fn is_on(state: State) -> bool
+    state == State.on

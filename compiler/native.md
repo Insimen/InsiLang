@@ -112,10 +112,10 @@ integer-to-enum conversion exists. A value is represented by one scalar
 word, so existing native calling conventions are unchanged. Enum-returning
 functions must be declared before use. The bounded flat compiler accepts
 up to 16 enum types, 30 members per type and 512 total top-level declarations.
-The optional namespace resolver currently supports functions, not enum
-declarations; use one flat source unit or concatenate enum declarations
-before their functions. Payload variants and pattern matching are not
-part of this initial enum contract.
+The [optional namespace resolver](modules/README.md#namespaced-enums) supports
+private and exported enums, qualified imported types and members. Declare enums
+before functions that use them, and use direct imports. Payload variants and
+pattern matching are not part of this initial enum contract.
 
 Portable scalar folds accept `0 <= lo <= hi <= 65536`. A fold can
 visit a full input buffer using only three local slots.
