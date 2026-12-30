@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Direct bootstrap regression on a verified native Linux host.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+[[ $# == 1 && -f $1 && -x $1 ]] || { echo 'usage: test-source VERIFIED_HOST_COMPILER' >&2; exit 2; }
+ic=$1
+case $ic in /*) ;; *) ic=$PWD/$ic;; esac
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+build=$root/compiler/server/build-source
+reject() {
+    local expected=$1 rc=0; shift
+    "$@" > "$work/rejected" 2> "$work/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$work/rejected"
+    grep -Fq "$expected" "$work/error"
+}
+for target in linux-x64 arm64 windows-x64; do
+    "$build" "$target" "$ic" > "$work/$target.insi"
+    "$build" "$target" "$ic" | cmp - "$work/$target.insi"
+    test "$(wc -c < "$work/$target.insi")" -le 65536
+    "$ic" < "$work/$target.insi" > "$work/$target-cross"
+    chmod 700 "$work/$target-cross"
+    "$work/$target-cross" < "$work/$target.insi" > "$work/$target-first"
+    "$work/$target-cross" < "$work/$target.insi" | cmp - "$work/$target-first"
+    test -s "$work/$target-first"
+done
+printf '\177ELF' | cmp - <(head -c 4 "$work/linux-x64-first")
+printf MZ | cmp - <(head -c 2 "$work/windows-x64-first")
+
+# Packing only comments must not alter a compiled program when its raw source fits.
+cat "$root"/compiler/core.insi "$root"/compiler/targets/{x64,elf-x64}.insi "$root"/compiler/server/{numeric,random,runtime,workers}.insi > "$work/raw-x64"
+cat "$root"/compiler/core.insi "$root"/compiler/targets/arm64.insi "$root"/compiler/server/arm-{numeric,runtime}.insi > "$work/raw-arm"
+if (( $(wc -c < "$work/raw-x64") <= 65536 )); then
+    "$ic" < "$work/raw-x64" | cmp - "$work/linux-x64-cross"
+fi
+if (( $(wc -c < "$work/raw-arm") <= 65536 )); then
+    "$ic" < "$work/raw-arm" | cmp - "$work/arm64-cross"
+fi
+reject 'unsupported server target' "$build" unknown "$ic"
+reject 'not an executable file' "$build" linux-x64 "$work/missing"
+
+# A deliberately padded copy exceeds the aggregate raw source limit, but
+# each module fits. The packed source must remain exactly unchanged.
+fixture=$work/fixture
+mkdir -p "$fixture/compiler"/{server,tools,targets}
+cp "$root/compiler/core.insi" "$fixture/compiler/"
+cp "$root/compiler/targets/"{x64,elf-x64}.insi "$fixture/compiler/targets/"
+cp "$root/compiler/server/"{numeric,random,runtime,workers}.insi "$fixture/compiler/server/"
+cp "$build" "$fixture/compiler/server/"
+cp "$root/compiler/tools/pack.insi" "$fixture/compiler/tools/"
+raw=$(wc -c < "$work/raw-x64")
+if (( raw <= 65536 )); then
+    padding=$((65536 - raw + 8))
+    printf '\n// %0*d\n' "$padding" 0 >> "$fixture/compiler/core.insi"
+fi
+raw_fixture=$(cat "$fixture"/compiler/core.insi "$fixture"/compiler/targets/{x64,elf-x64}.insi "$fixture"/compiler/server/{numeric,random,runtime,workers}.insi | wc -c)
+test "$raw_fixture" -gt 65536
+"$fixture/compiler/server/build-source" linux-x64 "$ic" | cmp - "$work/linux-x64.insi"
+# Failure after validating a real checkout may not publish partial output.
+head -c 65537 /dev/zero > "$fixture/compiler/core.insi"
+reject 'source exceeds portable input limit' "$fixture/compiler/server/build-source" linux-x64 "$ic"
+cat > "$work/bad-compiler" <<'MOCK'
+#!/bin/bash
+exit 2
+MOCK
+cat > "$work/over-compiler" <<'MOCK'
+#!/bin/bash
+printf '%s\n' '#!/bin/bash' 'head -c 65536 /dev/zero | tr "\000" "\n"'
+MOCK
+cat > "$work/bad-packer" <<'MOCK'
+#!/bin/bash
+printf '%s\n' '#!/bin/bash' 'printf "partial"; exit 1'
+MOCK
+chmod 700 "$work/"{bad-compiler,over-compiler,bad-packer}
+reject 'could not compile source packer' "$build" arm64 "$work/bad-compiler"
+reject 'packed source exceeds portable input limit' "$build" arm64 "$work/over-compiler"
+reject 'packing failed' "$build" arm64 "$work/bad-packer"
+printf '%s\n' 'PASS: 3 reproducible packed targets; raw/packed equivalence when admissible; padded source and fail-closed bounds.'

@@ -24,8 +24,7 @@ The shared-library packager creates a 16 KiB aligned ELF file.
 
 ```sh
 set -euo pipefail
-cat compiler/core.insi compiler/targets/arm64.insi \
-    compiler/server/arm-{numeric,runtime}.insi | "$ic" > "$work/arm-cc"
+bash compiler/server/build-source arm64 "$ic" | "$ic" > "$work/arm-cc"
 cat stdlib/native/{binary,io}.insi compiler/gpu/{product,arm}.insi |
     "$ic" > "$work/arm-link"
 cat stdlib/native/{binary,io}.insi compiler/targets/android-lib.insi \

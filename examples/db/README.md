@@ -72,9 +72,7 @@ private directory for database tools to avoid confusing models and
 catalogs. The shared runtime's filenames do not change the data format.
 
 ```sh
-cat compiler/core.insi compiler/targets/{x64,elf-x64}.insi \
-    compiler/server/{numeric,random,runtime,workers}.insi |
-    "$ic" > "$work/server"
+bash compiler/server/build-source linux-x64 "$ic" | "$ic" > "$work/server"
 chmod 700 "$work/server"
 cat stdlib/native/io.insi stdlib/web/views.insi \
     stdlib/db/{store,catalog,compact}.insi examples/db/{edit,catalog}.insi |

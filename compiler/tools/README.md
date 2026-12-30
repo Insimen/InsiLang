@@ -49,10 +49,16 @@ packer on each input separately and concatenate the output in declaration
 order. Every input and the concatenated result must each fit the portable
 65,536-byte limit. Line numbers in diagnostics refer to the packed source.
 
-The [Windows server build](../server/windows.md) uses this step to fit
-the compiler source into 60,661 bytes. Packing preserves every declaration
-and requires no support in the resulting executable. Use a current
-modular compiler to build the packer.
+All three [server compiler builds](../server/README.md) use
+`compiler/server/build-source TARGET VERIFIED_HOST_COMPILER`. It builds
+the InsiLang packer locally, packs each module separately in declaration
+order, checks the per-module and combined 65,536-byte bounds, and emits
+the completed source only if all checks pass. It accepts `linux-x64`,
+`arm64`, and `windows-x64` target source selections. Use only a verified
+host compiler from your trusted checkout. Packing preserves all declarations
+and does not require any runtime support in the resulting executable.
+The current packed source sizes are 58,460 bytes for Linux x64 and ARM64,
+and 61,688 bytes for Windows x64; these values change as source evolves.
 
 For explicit module names, direct imports and private functions, use the
 [bounded namespace resolver](../modules/README.md) on the bundled sources

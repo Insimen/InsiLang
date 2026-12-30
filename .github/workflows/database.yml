@@ -57,13 +57,13 @@ jobs:
           cat stdlib/native/io.insi stdlib/db/{store,import}.insi compiler/tests/db-state.insi | "$ic" > state
           cat stdlib/native/io.insi stdlib/web/views.insi stdlib/db/{store,catalog,compact}.insi examples/db/{edit,catalog}.insi > catalog.insi
           if test "$seed" = insic-arm64; then
-            cat compiler/core.insi compiler/targets/arm64.insi compiler/server/arm-{numeric,runtime}.insi | "$ic" > server
+            bash compiler/server/build-source arm64 "$ic" | "$ic" > server
             cat stdlib/native/{binary,io}.insi compiler/targets/{elf-arm64,apple}.insi compiler/server/arm-{cli,host}.insi | "$ic" > host
             chmod 700 server host
             ./server < catalog.insi > catalog.raw
             { printf l; cat catalog.raw; } | ./host > catalog
           else
-            cat compiler/core.insi compiler/targets/{x64,elf-x64}.insi compiler/server/{numeric,random,runtime,workers}.insi | "$ic" > server
+            bash compiler/server/build-source linux-x64 "$ic" | "$ic" > server
             chmod 700 server
             ./server < catalog.insi > catalog
           fi

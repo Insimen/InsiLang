@@ -81,10 +81,8 @@ jobs:
           printf 'fn main(n)\n    copy8(0, "// test") // retained\n' | cmp - packed.insi
           ./compiler-host < example.insi > example-full
           ./compiler-host < packed.insi | cmp - example-full
-          for unit in compiler/core.insi compiler/targets/x64.insi compiler/server/{numeric,random,windows}.insi; do
-            ./pack < "$unit"
-          done > winserver.insi
-          test "$(wc -c < winserver.insi)" -le 65536
+          bash compiler/server/build-source windows-x64 ./compiler-host > winserver.insi
+          bash compiler/server/test-source ./compiler-host
           ./compiler-host < winserver.insi > win-cross
           chmod 700 win-cross
           ./win-cross < winserver.insi > server.exe
