@@ -4,8 +4,8 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
-contract=linux-x86_64-portable-v8
-compiler=79c139fd3e602df9e2da95af069c13ef2bd85389084ec900959c3626ef54bb9c
+contract=linux-x86_64-portable-v9
+compiler=0e9b4fdbe98eaa2cd473686376d696ae0b71f66d6d06750e9e7b9a4678025df4
 die() { printf 'InsiLang selection: %s\n' "$*" >&2; exit 2; }
 usage() {
     printf '%s\n' \

@@ -402,7 +402,7 @@ fn bind_value(index)
     two(33, index - 1)
 
 fn function_start(slot, signature)
-    let arity = signature / 1099511627776
+    let arity = signature / 281474976710656
     let ordinal = get(14)
     let type_id = send(get(12) + ordinal - 3, arity + 2)
     let next = put(14, ordinal + 1)

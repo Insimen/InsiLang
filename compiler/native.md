@@ -111,10 +111,10 @@ returns the zero-based declaration ordinal; no inverse cast or implicit
 integer-to-enum conversion exists. A value is represented by one scalar
 word, so existing native calling conventions are unchanged. Enum-returning
 functions must be declared before use. The bounded flat compiler accepts
-up to 16 enum types, 30 members per type and 512 total top-level declarations.
+up to 32 enum types, 30 members per type and 512 total top-level declarations.
 The [optional namespace resolver](modules/README.md#namespaced-enums) supports
 private and exported enums, qualified imported types and members. Declare enums
-before functions that use them, and use direct imports. Payload-bearing enums are currently a flat-source feature described below.
+before functions that use them, and use direct imports. The resolver still has its own lower admission limits of 16 enums and 12 structs per source unit; wider flat metadata does not remove those limits. Payload-bearing enum rules are described below.
 Terminal exhaustive enum matching is supported as described below.
 
 ### Scalar enum payloads
@@ -227,7 +227,7 @@ Different structs do not interchange even if they have the same field
 layout. Field names must be unique within each declaration; distinct
 structs and enums share one type/declaration namespace.
 
-The flat compiler accepts up to 12 structs, each with 1–8 fields. A field
+The flat compiler accepts up to 28 structs, each with 1–8 fields. A field
 must be an `int`, `bool`, or already declared plain enum; nested structs, payload enums, views,
 methods, mutation, implicit or inverse casts, generic parameters and
 struct equality are not supported. A struct value is represented by a
@@ -347,30 +347,30 @@ scratch slots are separate from the address space of a compiled program.
 | 128–1663 | Three slots per function for name, signature and executable offset |
 | 1664–1919 | Symbol hash buckets |
 | 1920–2047 | Extension names and packed arity/address |
-| 2048 | Enum count |
-| 2049–2560 | Sixteen 32-word enum records (type, member count, member source offsets) |
 | 2688–4222 | Result kinds and bucket links at symbol offset plus 2,560 and 2,561 |
-| 4299 | Struct count |
-| 4300–4527 | Twelve 19-word struct records: name, field count, signature, field name/kind pairs |
-| 4528–4543 | Payload flags for sixteen enum types |
-| 4544–5023 | Per-member payload kind plus one (zero means nullary) |
-| 5100–47999 | Packed unresolved call fixups |
+| 4299 | Enum count |
+| 4300–5323 | 32 enum records of 32 words (type, member count, member source offsets) |
+| 5324–5355 | Payload flags for 32 enum types |
+| 5356–6315 | Per-member payload kind plus one (zero means nullary) |
+| 6316 | Struct count |
+| 6317–6848 | 28 struct records of 19 words: name, field count, signature, field name/kind pairs |
+| 6900–47999 | 41,100 packed unresolved call fixups |
 | 48000–65535 | Reserved for WASI literal spans |
 
 The modular frontend uses slot 8 for its extension count. Slots 1664–1919
 hold symbol buckets, 2688–4222 hold result kinds and bucket links, and
 1920–2047 hold up to 64 primitive names and packed arity/address records.
-It packs each unresolved call into a single slot starting at 5100 and rejects overflow before it could overlap the WASI literal pool.
+It packs each unresolved call into a single slot starting at 6900 and rejects overflow before it could overlap the WASI literal pool. The compiler retains its existing 65,536 scratch slots; the wider type metadata reduces the fixup admission bound from 42,900 to 41,100 slots.
 
-The low 40 bits of a modular signature encode up to eight five-bit argument kinds.
+The low 48 bits of a modular signature encode up to eight six-bit argument kinds.
 The high bits encode arity. Kind 0 means integer, 1 means byte view,
-2 means integer view, 3 means boolean and 4 through 19 identify declared enum types. A forward call creates an integer symbol and records
+2 means integer view, 3 means boolean and 4 through 35 identify declared enum types, and 36 through 63 identify declared struct types. A forward call creates an integer symbol and records
 its signature. The definition must agree. After parsing all functions,
 `resolve` divides the call table into halves recursively and patches each
 call. Finally `elf` and `startup` write the header and entry code.
 
 The [modular frontend](core.insi) links each symbol to the next in
-its bucket at its slot plus 1,025 and patches known calls immediately.
+its bucket at its slot plus 2,561 and patches known calls immediately.
 Native backends cache the code offsets of `dot8` and `find8` in
 compiler slots 10 and 11. On x64, slots 12 and 13 track the end
 and operand of a load that can be fused with an adjacent push. Slots

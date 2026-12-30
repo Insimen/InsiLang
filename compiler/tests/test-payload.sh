@@ -18,10 +18,12 @@ run() {
 "${compile[@]}" < "$here/payload.insi" > "$work/check"
 run "$work/check" </dev/null | cmp - <(printf A)
 {
-    for ((i=0;i<15;i++)); do printf 'enum E%d\n    zero\n    one\n' "$i"; done
-    printf 'enum E15\n'
+    for ((i=0;i<31;i++)); do printf 'enum E%d\n    zero\n    one\n' "$i"; done
+    printf 'enum E31\n'
     for ((i=0;i<29;i++)); do printf '    v%d\n' "$i"; done
-    printf '%b' '    last(E14)\nfn main(n)\n    let a = E15.last(E14.one)\n    let b = E15.v28\n    if bool(int(a) == 29) && bool(int(b) == 28) && a.last == E14.one\n        let sent = send(0,65)\n        1\n    else\n        fail "payload bounds"\n'
+    printf '%b' '    last(E30)\nfn extract(a: E31) -> E30\n    match a\n'
+    for ((i=0;i<29;i++)); do printf '        case v%d\n            E30.zero\n' "$i"; done
+    printf '%b' '        case last(value)\n            value\nfn main(n)\n    let a = E31.last(E30.one)\n    let b = E31.v28\n    if bool(int(a) == 29) && bool(int(b) == 28) && a.last == E30.one && extract(a) == E30.one && extract(b) == E30.zero\n        let sent = send(0,65)\n        1\n    else\n        fail "payload bounds"\n'
 } > "$work/bounds.insi"
 "${compile[@]}" < "$work/bounds.insi" > "$work/bounds"
 run "$work/bounds" </dev/null | cmp - <(printf A)
