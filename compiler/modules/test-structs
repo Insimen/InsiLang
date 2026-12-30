@@ -89,9 +89,15 @@ badapp 'module app\nfn f(M01_Private)\n    n\nfn main(n)\n    n\n' 'module error
 badapp 'module app\nstruct Field\n    M01_Private: int\nfn main(n)\n    n\n' 'module error 33'
 badapp 'module app\nenum Field\n    M01_Private\nfn main(n)\n    n\n' 'module error 33'
 # Aggregate caps match the native core's kind limits.
-{ printf 'module app\n'; for ((i=0;i<16;i++)); do printf 'enum E%d\n    x\n' "$i"; done; for ((i=0;i<12;i++)); do printf 'struct S%d\n    x: E15\n' "$i"; done; printf 'fn main(n)\n    let a = send(0,int(S11(E15.x).x))\n    1\n'; } > maximum.insi
+{ printf 'module app\n'; for ((i=0;i<32;i++)); do printf 'enum E%d\n    x\n' "$i"; done; for ((i=0;i<28;i++)); do printf 'struct S%d\n    x: E31\n' "$i"; done; for ((i=0;i<254;i++)); do printf 'fn f%d(n)\n    n\n' "$i"; done; printf 'fn final(v: S27) -> S27\n    v\nfn main(n)\n    let a = send(0,int(final(S27(E31.x)).x))\n    1\n'; } > maximum.insi
 "$build" -o max_struct maximum.insi
 ./max_struct </dev/null | cmp - <(printf '\000')
-{ printf 'module app\n'; for ((i=0;i<13;i++)); do printf 'struct S%d\n    x: int\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > excessive.insi
+"$build" --target wasi -o max_struct.wasm maximum.insi
+wasi_run max_struct.wasm </dev/null | cmp - <(printf '\000')
+cp maximum.insi full-functions.insi
+printf 'fn over(n)\n    n\n' >> full-functions.insi
+reject 'module error 22' full-functions.insi
+
+{ printf 'module app\n'; for ((i=0;i<29;i++)); do printf 'struct S%d\n    x: int\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > excessive.insi
 reject 'module error 22' excessive.insi
 printf '%s\n' 'PASS: module structs, typed constructors/fields, namespace visibility and deterministic native/WASI builds.'

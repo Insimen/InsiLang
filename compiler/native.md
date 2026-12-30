@@ -114,7 +114,7 @@ functions must be declared before use. The bounded flat compiler accepts
 up to 32 enum types, 30 members per type and 512 total top-level declarations.
 The [optional namespace resolver](modules/README.md#namespaced-enums) supports
 private and exported enums, qualified imported types and members. Declare enums
-before functions that use them, and use direct imports. The resolver still has its own lower admission limits of 16 enums and 12 structs per source unit; wider flat metadata does not remove those limits. Payload-bearing enum rules are described below.
+before functions that use them, and use direct imports. The resolver retains the same 32-enum and 28-struct limits plus its own module and function admission limits. Payload-bearing enum rules are described below.
 Terminal exhaustive enum matching is supported as described below.
 
 ### Scalar enum payloads

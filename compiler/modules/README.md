@@ -151,8 +151,8 @@ available and unchanged. Use `option.is_some[T]` and
 with concrete scalar type arguments at each call.
 
 Generic declaration names are limited to 37 bytes. Template expansion is
-bounded to 28 concrete nominal declarations in total, and the regular
-16-enum, 12-struct and 64 KiB source/output limits still apply. The internal
+bounded to 32 concrete enums and 28 concrete structs, and the regular
+32-enum, 28-struct and 64 KiB source/output limits still apply. The internal
 prefix `__IG` is reserved; directly spelling a generated name in source
 fails before namespace lowering. A concrete specialized name cannot be declared directly or replace a
 variable, pattern binder or module directive. Generic type
@@ -282,7 +282,7 @@ paths, parent navigation, symlinks, duplicates, shell expressions and globs
 are not accepted. Use one ASCII space after a directive; empty lines and
 full-line `#` comments are allowed. LF, CRLF, and no final newline all work.
 The manifest fits 16 KiB and 64 path rows; the resolver still applies its own
-16-module, 256-function, 16-enum, 12-struct and 64 KiB limits.
+16-module, 256-function, 32-enum, 28-struct and 64 KiB limits.
 
 `--write-lock` emits a lock only after a successful real build. It refuses
 to replace an existing lock. `--locked` compares the lock against the exact
@@ -350,7 +350,7 @@ implement exceptions, unwinding or catching runtime traps.
 ## Contract and diagnostics
 
 Input and generated source each fit 65,536 bytes. At most 16 modules, 256
-functions, 16 enums and 12 structs total, with 44 bytes per declaration name, leave room
+functions, 32 enums and 28 structs total, with 44 bytes per declaration name, leave room
 for deterministic compiler identifiers. Module and other identifiers fit the underlying 48-byte
 name limit. Module names and function names are case sensitive. The input is
 ASCII-syntax source; bytes inside comments/literals remain subject to native
