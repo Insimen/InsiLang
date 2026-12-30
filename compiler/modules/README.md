@@ -68,12 +68,12 @@ because the flat compiler resolves named types in declaration order.
 The resolver emits mangled type names as well as function names; members are
 not separately mangled. The underlying compiler checks member validity,
 type identity and the 30-member limit. Terminal exhaustive enum matching is
-supported, including a single scoped scalar payload binding per case.
+supported, including a single scoped typed payload binding per case.
 Bounded scalar generic types are described below; nested destructuring patterns are not supported.
 
 ### Scalar payloads across modules
 
-A variant can carry one integer, boolean or previously declared plain enum:
+A variant can carry one integer, boolean or previously declared nominal type:
 `ok(int)`, `ready(bool)` or `err(status.Code)`. Construct it as
 `Outcome.ok(n)` locally or `result.Outcome.ok(n)` through an explicit
 direct import. Retrieve the tag through `int(value)` and the checked payload
@@ -81,8 +81,8 @@ through `value.ok`. The native compiler rejects incompatible arguments and
 traps before buffered output drains if the active variant differs.
 
 An exported enum cannot expose a private local payload type, and an imported
-payload type must be exported by a directly imported module. Nested payload
-enums, struct payloads and views remain unsupported. If a
+payload type must be exported by a directly imported module. Previously declared payload enums and structs can be nested across direct
+imports. Recursive or forward type references and views remain unsupported. If a
 local enum constructor name collides with a directly imported callable, the
 resolver rejects the ambiguous call rather than silently choosing a target.
 Build the [example](../../examples/modules/payloads) with
@@ -210,8 +210,8 @@ the same direct-import rule as enums. Fields are accessed on values:
 `point.x` or `geo.create(1,2).x`. The resolver preserves field names;
 the flat compiler checks the type, exact constructor signature and field.
 Exported struct fields may refer to public local or directly imported
-enums, but cannot expose a private local enum. The existing flat struct
-limits and scalar-only field restrictions still apply.
+nominal types, but cannot expose a private local type. The existing flat
+struct limits and acyclic type-reference rules still apply.
 
 ```insi
 module geo
@@ -235,7 +235,8 @@ Generated identifier prefixes of the form `Mdd_` (two decimal digits)
 are reserved in module source, including when whitespace separates a
 name from a dot. They are never a way to access a private type. This is
 build-time namespace isolation, not a runtime security sandbox. The
-module resolver does not implement nested structs or mutable fields.
+module resolver supports nested immutable nominal fields and payloads, not
+mutable fields or recursive types.
 
 ## Build in one command
 

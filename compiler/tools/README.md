@@ -72,8 +72,8 @@ complete host and generated target bytes before and after shortening.
 An explicit `--wide` option increases only the aggregate limit to 1 MiB;
 compile that output with the [native stage-zero cross-compiler](../server/README.md),
 not a portable seed.
-The final packed source sizes are 61,730 bytes for Linux x64, 61,667 bytes
-for ARM64 and 64,631 bytes for Windows x64; these change as source evolves.
+The final packed source sizes are 61,690 bytes for Linux x64, 61,627 bytes
+for ARM64 and 64,591 bytes for Windows x64; these change as source evolves.
 
 For explicit module names, direct imports and private functions, use the
 [bounded namespace resolver](../modules/README.md) on the bundled sources

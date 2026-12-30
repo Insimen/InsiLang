@@ -53,12 +53,12 @@ reject 8 "${e}fn main(n)\n    put(0,R.ok(1))\n"
 reject 8 "${e}fn main(n)\n    send(0,R.ok(1))\n"
 reject 16 "${e}fn main(n)\n    let a = [R.ok(1)]\n    0\n"
 reject 16 "${e}fn main(n)\n    if R.ok(1)\n        1\n    else\n        0\n"
-reject 16 "${e}struct Box\n    value: R\nfn main(n)\n    n\n"
-reject 16 "${e}enum Nest\n    inner(R)\nfn main(n)\n    n\n"
+reject 8 "${e}struct Box\n    value: R\nfn main(n)\n    let x = Box(1)\n    n\n"
+reject 16 "${e}enum Nest\n    inner(R)\nfn main(n)\n    int(Nest.inner(1))\n"
 reject 16 'enum Recur\n    next(Recur)\nfn main(n)\n    n\n'
 reject 16 'enum Bad\n    v([byte])\nfn main(n)\n    n\n'
 reject 16 'enum Bad\n    v(text)\nfn main(n)\n    n\n'
-reject 16 'struct P\n    x: int\nenum R\n    ok(P)\nfn main(n)\n    n\n'
+reject 16 'struct P\n    x: int\nenum R\n    ok(P)\nfn main(n)\n    int(R.ok(P(1)).ok)\n'
 reject 5 'enum R\n    ok(int)\n    ok(bool)\nfn main(n)\n    n\n'
 reject 8 "${e}fn f(r: R)\n    r.ok\nfn main(n)\n    f(1)\n"
 reject 16 "${e}fn f(n) -> R\n    n\nfn main(n)\n    n\n"

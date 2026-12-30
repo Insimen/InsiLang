@@ -70,7 +70,7 @@ badapp 'module app\nstruct Hidden\n    x: int\nexport fn leak(p: Hidden)\n    p.
 badapp 'module app\nstruct Hidden\n    x: int\nexport fn leak(n) -> Hidden\n    Hidden(n)\nfn main(n)\n    n\n' 'module error 34'
 badapp 'module app\nstruct Same\n    x: int\nenum Same\n    y\nfn main(n)\n    n\n' 'module error 22'
 badapp 'module app\nstruct Same\n    x: int\nfn Same(n)\n    n\nfn main(n)\n    n\n' 'module error 22'
-badapp 'module app\nuse geo\nstruct Nested\n    p: geo.Point\nfn main(n)\n    n\n' 'bad-app.insi:4: compiler error E16'
+badapp 'module app\nuse geo\nstruct Nested\n    p: geo.Point\nfn main(n)\n    let x = Nested(n)\n    n\n' 'bad-app.insi:6: compiler error E8'
 # A bridge returning an imported struct does not re-export its constructor.
 printf '%b' 'module bridge\nuse geo\nexport fn value(n) -> geo.Point\n    geo.create(n,1)\n' > bridge.insi
 printf '%b' 'module app\nuse bridge\nfn main(n)\n    geo.Point(1,2,geo.State.yes).x\n' > transitive.insi
