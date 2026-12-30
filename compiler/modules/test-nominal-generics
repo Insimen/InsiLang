@@ -79,6 +79,10 @@ fn from_result[T,E](r: Result[T,E], fallback: T) -> T
         case err(e)
             fallback
 specialize from_result[Point,Points]
+fn forward_result[T,E](r: Result[T,E]) -> Result[T,E]
+    let value = try r
+    Result[T,E].ok(value)
+specialize forward_result[Point,Points]
 fn swap_first[T,E](v: E, unused: T) -> E
     first[E,T](v,unused)
 specialize swap_first[bool,Point]
@@ -107,8 +111,8 @@ fn unwrap(v: Option[Point])
 fn check_functions(n) -> bool
     let f = identity[Point](Point(65))
     let h = repeat[Point](4,f)
-    let m = from_result[Point,Points](Result[Point,Points].ok(h),h)
-    let k = from_result[Point,Points](Result[Point,Points].err(Points(9)),h)
+    let m = from_result[Point,Points](forward_result[Point,Points](Result[Point,Points].ok(h)),h)
+    let k = from_result[Point,Points](forward_result[Point,Points](Result[Point,Points].err(Points(9))),h)
     let z = first[Point,Points](m,Points(9))
     let y = first[int,Point](65,k)
     let g = swap_first[bool,Point](z,true)

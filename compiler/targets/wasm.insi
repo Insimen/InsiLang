@@ -96,8 +96,6 @@ fn wasm_exports(n)
     let cmd = two(0, 3)
     wasm_close(exports)
 
-// Reserve space for up to 512 declaration types. Place remaining padding in
-// a custom section so the following machine code never needs to be moved.
 fn wasm_preamble(count)
     let first = get(12)
     let size = wasm_patch(first - 6, count + 3)
@@ -154,8 +152,6 @@ fn wasm_max(i, upper)
     let max = constant(upper)
     wasm_guard(byte(86))
 
-// fd_read and fd_write use a single iovec at 0 and a transfer count at 8.
-// Retry WASI errno 27 (interrupted), with the existing loop as branch 0.
 fn wasm_transfer(index)
     let args = four(65, 0, 65, 1)
     let call = four(65, 8, 16, index)
@@ -563,8 +559,6 @@ fn branch_end(marker)
 fn return_value(n)
     byte(15)
 
-// Collect source spans above the call table and emit them once in the
-// final active data segment. The low bit requests a trailing line feed.
 fn wasm_pool(start, length, lf)
     let index = get(10)
     let base = get(11)
@@ -620,8 +614,6 @@ fn finish(size, entry)
     let done = wasm_close(data)
     get(2)
 
-// Temporary locals 23 and 24 hold an array pointer and a lane value.
-// The loop cursor occupies local 25 so lane expressions can allocate arrays.
 fn array_value(count)
     let used = wasm_use(25)
     let n = constant(count)
@@ -685,8 +677,6 @@ fn loop_end(base, fold, marker)
     let repeat = four(12, 0, 11, 11)
     load_value(base + 2)
 
-// Portable WASI loop. Check the lengths once, then walk backwards using
-// signed byte loads. Locals 2 and 3 contain remaining length and sum.
 fn wasm_dot_load(index)
     let address = four(32, index, 66, 32)
     let offset = four(136, 32, 2, 124)
@@ -717,9 +707,6 @@ fn wasm_dot_sum(n)
 fn dot8_call(op)
     two(16, 20)
 
-// Reserve each helper's ordinal when first referenced. Slot 81 and
-// slots 83..86 cache ordinals. Slot 82 is the emission queue, one digit
-// per operation. Drain it after the current function in reservation order.
 fn find8_call(op)
     byte_kernel(5)
 
@@ -762,8 +749,6 @@ fn wasm_kernel_body(op)
                 else
                     wasm_byte_sum(op)
 
-// All sequences below are emitted once at most. Use unaligned i64 loads
-// for complete groups without requiring WebAssembly SIMD or bulk memory.
 fn wasm_ops(code: [int])
     for i in 0..len(code) with end = get(2)
         byte(at(code, i))
@@ -799,9 +784,6 @@ fn wasm_tail(index, limit)
     let args = four(32, index, 32, limit)
     three(81, 13, 1)
 
-// Find a zero byte in x = word XOR broadcast(needle). The first set
-// high bit of (x - 0x0101...) AND NOT x AND 0x8080... marks the first
-// match. Any propagated borrow affects only later bytes.
 fn wasm_find(n)
     let head = wasm_scan_head(3)
     let valid = wasm_ops([32,3,66,255,1,86,4,64,32,2,15,11])
@@ -895,9 +877,6 @@ fn wasm_scan_test(op)
     else
         wasm_ops([32,3,125,32,4,86,13,1])
 
-// Compare entire equal words in one pass. If a word differs, compare
-// the remainder bytewise. ASCII case pairs differ by exactly bit 5
-// and their common lowercase value is in the range 'a' through 'z'.
 fn wasm_same(n)
     let head = wasm_begin(4)
     let length = wasm_ops([32,0,167,173,34,3,32,1,167,173])
@@ -953,8 +932,6 @@ fn wasm_move(load_op, store_op)
     let value = wasm_load(1, 4, load_op)
     three(store_op, 0, 0)
 
-// Add adjacent bytes in u16 lanes. Multiplication by 0x0001000100010001
-// reduces all four lanes into the top lane. Each group sums to <= 2040.
 fn wasm_byte_sum(n)
     let head = wasm_begin(4)
     let size = wasm_ops([32,0,167,173,33,1])

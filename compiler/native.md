@@ -160,7 +160,7 @@ enum representation and operations are unchanged. Payload-bearing enums use
 the same checked allocation arena as records. The compiler's fixed scratch
 allocation stays the same; payload flags and member type metadata are bounded.
 This provides an explicitly tagged and checked recoverable value pattern;
-the flat native compiler does not yet accept general generics, automatic error propagation or unwinding. The [module specialization pass](modules/README.md#scalar-generic-nominal-types) supplies bounded scalar Option and Result types at build time. The [module resolver](modules/README.md#scalar-payloads-across-modules)
+the flat native compiler does not yet accept general generics or exception unwinding. The [module specialization pass](modules/README.md#scalar-generic-nominal-types) supplies bounded specialized Option and Result types at build time. The [module resolver](modules/README.md#scalar-payloads-across-modules)
 supports typed payload declarations and constructors across explicit direct imports.
 
 ### Exhaustive enum matching
@@ -199,6 +199,22 @@ expression initializer; there are no wildcards, guards or nested patterns yet.
 `match` is contextual: existing identifiers remain legal,
 ordinary `match(...)` calls keep their meaning, and a match scrutinee must
 not start with an opening parenthesis.
+
+### Recoverable Result propagation
+
+In `let value = try expression`, the expression must return the same
+nominal enum as the enclosing function. Its two variants must be
+`ok(T)` and `err(E)` (either order), both payload-bearing. On success,
+the continuation receives the declared payload type. On error, the
+original enum value is returned immediately, without constructing a new
+value, and the continuation does not execute. The expression is evaluated
+once, and both the hidden scrutinee and the binding count against the
+ordinary local-slot budget. This is not runtime exception handling.
+
+The contextual spelling is followed by a space and a non-parenthesized
+expression. Existing calls such as `try(n)` and local identifiers named
+`try` retain their ordinary meaning. Incompatible result types are
+rejected before executable output. See the module guide for examples.
 
 ### Nominal scalar-field structs (flat source)
 

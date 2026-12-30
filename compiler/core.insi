@@ -629,7 +629,7 @@ fn precedence(op)
             else
                 3 - (op == 38) - 2 * (op == 124)
 
-// Kinds: int=0, bytes=1, int view=2, bool=3, enums 4..19, structs 20..31.
+// Kinds: int=0, bytes=1, int view=2, bool=3, enums 4..35, structs 36..63.
 fn expression(level, depth)
     let bounded = require(depth < 48, 9)
     let left = postfix(atom(peek(0), depth))
@@ -884,10 +884,45 @@ fn binding(width, start)
     let room = require((get(7) - get(6)) < 15, 12)
     let pos = name(get(1))
     let equals = expect(61)
-    let value = initializer(width)
-    let local = bind(pos, value)
+    if try_start(get(1))
+        let mark = identifier(get(1))
+        try_binding(width,pos,initialized(expression(1,0)))
+    else
+        let value = initializer(width)
+        let local = bind(pos, value)
+        let saved = bind_value(local)
+        body(width)
+
+fn try_start(pos)
+    if keyword(pos)==7959156
+        (char(pos+3)==32)*(char(skip(pos+3))!=40)*(find_local(pos,get(7))==0)
+    else
+        0
+
+fn try_success(kind)
+    let typed = require((kind >= 4) * (kind < 36) * (kind == get(9)),16)
+    let slot = 4300 + (kind-4)*32
+    let a = keyword(get(slot+2))
+    let b = keyword(get(slot+3))
+    let ok = a == 7500389
+    let shape = require((get(slot+1)==2) * ((a==27503)*(b==7500389)+(a==7500389)*(b==27503)),16)
+    let success = member_kind(kind,ok)
+    let valid = require((success >= 0) * (member_kind(kind,1-ok) >= 0),16)
+    ok
+
+fn try_binding(width,pos,kind)
+    let ok = try_success(kind)
+    let room = require(get(7)-get(6)<14,12)
+    let local = hide_slot(get(7))
     let saved = bind_value(local)
-    body(width)
+    let marker = match_test(kind,1-ok,local,width)
+    let propagated = return_value(kind+0*load_value(local))
+    let linked = branch_else(marker)
+    let payload = payload_read(ok+0*load_value(local))
+    let bound = bind(pos,member_kind(kind,ok))
+    let replaced = bind_value(bound)
+    let rest = body(width)
+    branch_end(marker)
 
 fn branch(width, mark)
     let kind = expression(1, 0)

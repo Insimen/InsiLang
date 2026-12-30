@@ -133,3 +133,47 @@ The call table starts at 2,048. Each forward call uses one slot.
 Calls to known functions need no table entry. Even the shortest user
 call takes at least three syntax bytes, so the two tables cannot
 overlap within the input limit.
+
+## Implementation notes
+
+The source stays within the portable compiler input limit. Detailed notes for internal routines:
+
+**`fn wasm_preamble(count)`**
+
+Reserve space for up to 512 declaration types. Place remaining padding in a custom section so the following machine code never needs to be moved.
+
+**`fn wasm_transfer(index)`**
+
+fd_read and fd_write use a single iovec at 0 and a transfer count at 8. Retry WASI errno 27 (interrupted), with the existing loop as branch 0.
+
+**`fn wasm_pool(start, length, lf)`**
+
+Collect source spans above the call table and emit them once in the final active data segment. The low bit requests a trailing line feed.
+
+**`fn array_value(count)`**
+
+Temporary locals 23 and 24 hold an array pointer and a lane value. The loop cursor occupies local 25 so lane expressions can allocate arrays.
+
+**`fn wasm_dot_load(index)`**
+
+Portable WASI loop. Check the lengths once, then walk backwards using signed byte loads. Locals 2 and 3 contain remaining length and sum.
+
+**`fn find8_call(op)`**
+
+Reserve each helper's ordinal when first referenced. Slot 81 and slots 83..86 cache ordinals. Slot 82 is the emission queue, one digit per operation. Drain it after the current function in reservation order.
+
+**`fn wasm_ops(code: [int])`**
+
+All sequences below are emitted once at most. Use unaligned i64 loads for complete groups without requiring WebAssembly SIMD or bulk memory.
+
+**`fn wasm_find(n)`**
+
+Find a zero byte in x = word XOR broadcast(needle). The first set high bit of (x - 0x0101...) AND NOT x AND 0x8080... marks the first match. Any propagated borrow affects only later bytes.
+
+**`fn wasm_same(n)`**
+
+Compare entire equal words in one pass. If a word differs, compare the remainder bytewise. ASCII case pairs differ by exactly bit 5 and their common lowercase value is in the range 'a' through 'z'.
+
+**`fn wasm_byte_sum(n)`**
+
+Add adjacent bytes in u16 lanes. Multiplication by 0x0001000100010001 reduces all four lanes into the top lane. Each group sums to <= 2040.
