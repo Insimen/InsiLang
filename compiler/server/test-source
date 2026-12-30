@@ -10,6 +10,9 @@ case $ic in /*) ;; *) ic=$PWD/$ic;; esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 build=$root/compiler/server/build-source
+bash "$root/compiler/tools/test-compact" "$ic"
+"$ic" < "$root/compiler/tools/pack.insi" > "$work/old-pack"
+chmod 700 "$work/old-pack"
 reject() {
     local expected=$1 rc=0; shift
     "$@" > "$work/rejected" 2> "$work/error" || rc=$?
@@ -26,11 +29,23 @@ for target in linux-x64 arm64 windows-x64; do
     "$work/$target-cross" < "$work/$target.insi" > "$work/$target-first"
     "$work/$target-cross" < "$work/$target.insi" | cmp - "$work/$target-first"
     test -s "$work/$target-first"
+    # If the old packed unit fits, both compilers must emit identical bytes.
+    case $target in
+        linux-x64) units=(compiler/core.insi compiler/targets/{x64,elf-x64}.insi compiler/server/{numeric,random,runtime,workers}.insi);;
+        arm64) units=(compiler/core.insi compiler/targets/arm64.insi compiler/server/arm-{numeric,runtime}.insi);;
+        windows-x64) units=(compiler/core.insi compiler/targets/x64.insi compiler/server/{numeric,random,windows}.insi);;
+    esac
+    for unit in "${units[@]}"; do "$work/old-pack" < "$root/$unit"; done > "$work/$target-old"
+    if (( $(wc -c < "$work/$target-old") <= 65536 )); then
+        "$ic" < "$work/$target-old" | cmp - "$work/$target-cross"
+        "$work/$target-cross" < "$work/$target-old" | cmp - "$work/$target-first"
+        printf 'PASS: %s legacy and compact source emit identical host and target bytes.\n' "$target"
+    fi
 done
 printf '\177ELF' | cmp - <(head -c 4 "$work/linux-x64-first")
 printf MZ | cmp - <(head -c 2 "$work/windows-x64-first")
 
-# Packing only comments must not alter a compiled program when its raw source fits.
+# Lexical packing must not alter a compiled program when its raw source fits.
 cat "$root"/compiler/core.insi "$root"/compiler/targets/{x64,elf-x64}.insi "$root"/compiler/server/{numeric,random,runtime,workers}.insi > "$work/raw-x64"
 cat "$root"/compiler/core.insi "$root"/compiler/targets/arm64.insi "$root"/compiler/server/arm-{numeric,runtime}.insi > "$work/raw-arm"
 if (( $(wc -c < "$work/raw-x64") <= 65536 )); then
@@ -50,7 +65,7 @@ cp "$root/compiler/core.insi" "$fixture/compiler/"
 cp "$root/compiler/targets/"{x64,elf-x64}.insi "$fixture/compiler/targets/"
 cp "$root/compiler/server/"{numeric,random,runtime,workers}.insi "$fixture/compiler/server/"
 cp "$build" "$fixture/compiler/server/"
-cp "$root/compiler/tools/pack.insi" "$fixture/compiler/tools/"
+cp "$root/compiler/tools/compact.insi" "$fixture/compiler/tools/"
 raw=$(wc -c < "$work/raw-x64")
 if (( raw <= 65536 )); then
     padding=$((65536 - raw + 8))
