@@ -69,8 +69,10 @@ wc -c "$work/resident"
 ```
 
 Keep the NUL at the end of the kernel image. The linker expects the
-adapter as the first function and recognizes this version's server
-layout. Feed it trusted compiler output only. Use the server profile
+adapter as the first function. On ARM64, the matching compiler supplies
+a versioned declaration offset in its raw-core header; the linker checks
+that offset and the stub before patching. Rebuild older ARM64 cores with
+the matching compiler instead of using a stale linker offset. Feed it trusted compiler output only. Use the server profile
 for the linker because combined inputs can exceed 65,536 bytes. The
 Linux x64, Linux ARM64 and Windows x64 commands built from this revision
 occupy 56,213, 72,952 and 56,832 bytes respectively.
