@@ -13,7 +13,11 @@ case $# in
 esac
 "${compile[@]}" < "$here/bool.insi" > "$work/check"
 chmod 700 "$work/check"
-"${runner[@]}" "$work/check" < /dev/null | cmp - <(printf 'OK\n')
+if [[ $# == 1 ]]; then
+    "$work/check" < /dev/null | cmp - <(printf 'OK\n')
+else
+    "${runner[@]}" "$work/check" < /dev/null | cmp - <(printf 'OK\n')
+fi
 reject() {
     local code=$1 source=$2 rc=0
     printf '%b' "$source" | "${compile[@]}" > "$work/rejected" 2> "$work/error" || rc=$?
