@@ -73,12 +73,14 @@ fn model_read(n)
     let pointers = arm_pair(0x8B000EC0,0x8B010081)
     model_copy(0)
 
-// A file and zeroed scratch share a contiguous reservation.
+// A file and zeroed scratch share a contiguous reservation. arena() uses
+// only scratch beyond the aligned file end; pread() keeps the original
+// file base, including when a damaged catalog has an unaligned length.
 fn model_region(n)
     let alloc = register("arena",1)
-    let no_file = arm_pair(0xF9400F83,0xF100007F)
-    let empty = trap_if(1)
-    let args = arm_pair(0xF94003E1,0xD2800000)
+    let prefix = arm_pair(0xF9400F86,0xB1000CC6)
+    let no_wrap = trap_if(2)
+    let args = arm_three(0x927EF4C6,0xF94003E1,0xD2800000)
     let skip = get(2)
     let next = arm(0)
     let map = register("mapf",2)
@@ -88,7 +90,8 @@ fn model_region(n)
     let permission = trap_if(8)
     let file = arm_three(0xF9400F83,0xF9400BE1,0xF240047F)
     let aligned = trap_if(1)
-    let lanes = arm(0xD342FC60)
+    // mapf includes the file in the active arena, so its prefix is zero.
+    let lanes = arm_pair(0xD342FC60,0xD2800006)
     model_capacity(skip)
 
 fn model_capacity(skip)
@@ -97,12 +100,20 @@ fn model_capacity(skip)
     let fresh = trap_if(1)
     let high = arm_three(0xAA000022,0xD36AFC42,0xF100005F)
     let bounded = trap_if(1)
-    let total = arm_four(0x8B000021,0xD37EF422,0xF9002382,0xF100005F)
+    let total = arm_three(0x8B000021,0xD37EF422,0xF100005F)
     let positive = trap_if(0)
+    let required = arm(0xAB060042)
+    let no_wrap = trap_if(2)
+    let save = arm(0xF9002382)
     let capacity = arm_pair(0xF9401383,0xEB03005F)
     let fits = trap_if(8)
+    model_arena_base(0)
+
+fn model_arena_base(n)
     let base = arm_pair(0xF9400B83,0xF100007F)
     let present = trap_if(0)
+    let offset = arm(0xAB060063)
+    let no_wrap = trap_if(2)
     arm_pair(0xA9000783,0xD65F03C0)
 
 // dump(4, start lane, count). CLI streams directly to FD 4. Embedded

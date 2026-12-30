@@ -10,6 +10,15 @@ on:
       - 'stdlib/native/io.insi'
       - 'stdlib/web/views.insi'
       - 'examples/db/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/database.yml'
+      - 'compiler/**'
+      - 'stdlib/db/**'
+      - 'stdlib/native/io.insi'
+      - 'stdlib/web/views.insi'
+      - 'examples/db/**'
   workflow_dispatch:
 
 permissions:
@@ -116,6 +125,8 @@ jobs:
           set -euo pipefail
           printf 'init\n' | ./catalog > data.idp
           printf 'check\n' | ./catalog 3<data.idp | grep -Fx '0 0 64'
+          printf 'restore 64\n' | ./catalog 3<data.idp 4>empty-restored.idp | grep -Fx 64
+          cmp data.idp empty-restored.idp
           printf 'edit 0\nput 0 demo:us 6\nAustin\nput 0 demo:eu 5\nParis\nend\n' | ./catalog 3<data.idp > segment
           cat segment >> data.idp
           first=$(wc -c < data.idp)
@@ -137,8 +148,11 @@ jobs:
           cp data.idp torn
           head -c -1 segment >> torn
           printf 'check\n' | reject torn
+          cp torn torn-original
           printf 'restore %d\n' "$first" | ./catalog 3<torn 4>restored
+          cmp torn torn-original
           printf 'get demo:us\n' | ./catalog 3<restored | grep -Fx Austin
+          printf 'check\n' | ./catalog 3<restored | grep '^1 2 '
           cp data.idp damaged
           printf '\000' | dd of=damaged bs=1 seek=$(($(wc -c < data.idp) - 592)) conv=notrunc status=none
           printf 'check\n' | reject damaged
@@ -148,6 +162,19 @@ jobs:
             printf 'edit %d\nput 0 test%d:k 4\ndata\nend\n' "$i" "$i" | ./catalog 3<data.idp > segment
             cat segment >> data.idp
           done
+          # Restore a previous commit from a torn catalog spanning several
+          # native mappings. FD 3 must stay read-only and byte-identical.
+          large_size=$(wc -c < data.idp)
+          test "$large_size" -gt 16384
+          cp data.idp large-torn.idp
+          printf x >> large-torn.idp
+          cp large-torn.idp large-original.idp
+          printf 'check\n' | reject large-torn.idp
+          printf 'restore %d\n' "$large_size" | ./catalog 3<large-torn.idp 4>large-restored.idp
+          cmp large-torn.idp large-original.idp
+          printf 'check\n' | ./catalog 3<large-restored.idp | grep '^516 515 '
+          printf 'get demo:binary\n' | ./catalog 3<large-restored.idp | cmp - body
+          printf 'get test515:k\n' | ./catalog 3<large-restored.idp | grep -Fx data
           printf 'compact\n' | ./catalog 3<data.idp 4>clean.idp
           test "$(wc -c < clean.idp)" -lt "$(wc -c < data.idp)"
           for path in data.idp clean.idp; do
