@@ -67,9 +67,26 @@ rejects duplicate declarations. Place enums before functions using them
 because the flat compiler resolves named types in declaration order.
 The resolver emits mangled type names as well as function names; members are
 not separately mangled. The underlying compiler checks member validity,
-type identity and the 30-member limit. Payload variants are supported only in flat source; module headers reject
-payload declarations until their types can be resolved across namespaces.
-Generic enums and pattern matching are not supported.
+type identity and the 30-member limit. Generic enums and pattern matching
+are not supported.
+
+### Scalar payloads across modules
+
+A variant can carry one integer, boolean or previously declared plain enum:
+`ok(int)`, `ready(bool)` or `err(status.Code)`. Construct it as
+`Outcome.ok(n)` locally or `result.Outcome.ok(n)` through an explicit
+direct import. Retrieve the tag through `int(value)` and the checked payload
+through `value.ok`. The native compiler rejects incompatible arguments and
+traps before buffered output drains if the active variant differs.
+
+An exported enum cannot expose a private local payload type, and an imported
+payload type must be exported by a directly imported module. Nested payload
+enums, struct payloads, views and generic types remain unsupported. If a
+local enum constructor name collides with a directly imported callable, the
+resolver rejects the ambiguous call rather than silently choosing a target.
+Build the [example](../../examples/modules/payloads) with
+`compiler/modules/build -o outcome examples/modules/payloads/{status,result,app}.insi`.
+It prints `A`.
 
 ## Namespaced scalar-field structs
 
@@ -246,15 +263,15 @@ byte (EOF for missing entry or exhausted output budget).
 | 30 | Qualified target not directly imported |
 | 31 | Qualified symbol not exported by that module |
 | 32 | Unknown unqualified function |
-| 33 | Unknown unqualified type or reserved generated-name prefix |
-| 34 | Public signature or field exposes a private local type |
+| 33 | Unknown unqualified type, ambiguous callable or reserved generated-name prefix |
+| 34 | Public signature, field or payload exposes a private local type |
 | 40 | Lowered source would exceed the portable source limit |
 
 The resolver indexes declarations and direct-import edges before transforming
 function signatures and bodies. Function and nominal type symbols lower to `M01_name`, `M02_name`, etc.,
 in the declared module order. `main` is retained. No resolver code or namespace
 tables are linked into the generated app; the namespace feature is not a runtime
-permission/security sandbox. On pinned Linux x64, the resolver is 16,840 bytes; its WASI form is 11,806 bytes. These are file
+permission/security sandbox. On pinned Linux x64, the resolver is 17,719 bytes; its WASI form is 12,272 bytes. These are file
 sizes, not peak RAM or speed claims. Both targets emitted byte-identical
 flat source for the enum example in testing.
 

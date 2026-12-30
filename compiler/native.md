@@ -117,7 +117,7 @@ private and exported enums, qualified imported types and members. Declare enums
 before functions that use them, and use direct imports. Payload-bearing enums are currently a flat-source feature described below.
 Pattern matching is not yet supported.
 
-### Scalar enum payloads (flat source)
+### Scalar enum payloads
 
 A variant may contain one scalar value, declared with a type in parentheses.
 If any variant carries a payload, the enum becomes a tagged immutable record.
@@ -160,8 +160,8 @@ the same checked allocation arena as records. The compiler's fixed scratch
 allocation stays the same; payload flags and member type metadata are bounded.
 This provides an explicitly tagged and checked recoverable value pattern;
 there is not yet exhaustive pattern matching, generic Option/Result,
-automatic error propagation or unwinding. The module resolver supports
-plain enums only for now and rejects declarations with payloads.
+automatic error propagation or unwinding. The [module resolver](modules/README.md#scalar-payloads-across-modules)
+supports scalar payload declarations and constructors across explicit direct imports.
 
 ### Nominal scalar-field structs (flat source)
 

@@ -368,6 +368,25 @@ fn bare(key)
         else
             emit_name(get(3), key)
 
+fn local_enum_member(first, second)
+    let resolved = local_type(first)
+    let dot = append_byte(46)
+    append(name_view(second))
+
+fn qualified_call_or_member(first, second)
+    if enum_slot(get(3), first)
+        let mod = module_id(first)
+        if mod != 0 && mod != get(3) && get(import_slot(get(3), mod))
+            let slot = function_slot(mod, second) + struct_slot(mod, second)
+            if slot != 0 && get(slot + 2)
+                stop(33, first / 64)
+            else
+                local_enum_member(first, second)
+        else
+            local_enum_member(first, second)
+    else
+        qualified(first, second)
+
 fn identifier(i, end)
     let first = name_key(i)
     let j = i + first % 64
@@ -375,7 +394,7 @@ fn identifier(i, end)
         let second = name_key(j + 1)
         let k = j + 1 + second % 64
         if ch(gap(k, end)) == 40
-            let resolved = qualified(first, second)
+            let resolved = qualified_call_or_member(first, second)
             k
         else
             if ch(k) == 46 && ch(k + 1) != 46
@@ -386,9 +405,7 @@ fn identifier(i, end)
                 k + 1 + member % 64
             else
                 if enum_slot(get(3), first)
-                    let resolved = local_type(first)
-                    let dot = append_byte(46)
-                    let copied = append(name_view(second))
+                    let resolved = local_enum_member(first, second)
                     k
                 else
                     let copied = append(bytes(i, k - i))
@@ -432,6 +449,26 @@ fn body(p, end)
     for i in p..end with next = p
         body_step(i, end, next)
 
+fn enum_member(p, q, end)
+    let member = name_key(q)
+    let j = gap(q + member % 64, end)
+    if ch(j) == 40
+        let start = gap(j + 1, end)
+        if start >= end
+            stop(11, j)
+        else
+            let copied = append(bytes(p, start - p))
+            let public = put(11, get(13))
+            let typed = type_token(start, end)
+            let reset = put(11, 0)
+            let close = gap(typed, end)
+            if close >= end || ch(close) != 41 || tail_ok(close + 1, end) == 0
+                stop(11, close)
+            else
+                append(bytes(typed, end - typed))
+    else
+        append(bytes(p, end - p))
+
 fn row(p, end)
     let q = gap(p, end)
     if q == end || match_at(q, end, "//")
@@ -443,11 +480,7 @@ fn row(p, end)
             else
                 if get(8)
                     if get(10) == 1
-                        let member = name_key(q)
-                        if ch(gap(q + member % 64, end)) == 40
-                            stop(11, q)
-                        else
-                            append(bytes(p, end - p))
+                        enum_member(p, q, end)
                     else
                         if get(10) == 2
                             let public = put(11, get(13))
