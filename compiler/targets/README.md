@@ -11,11 +11,9 @@ core with caller-provided buffers.
 
 ## What was verified
 
-All seven current seeds were built from the original single-file compiler
-on Linux x86-64. The Linux x86-64 and WASI compilers each reproduced
+All seven current seeds were regenerated from the previously verified modular compiler on Linux x86-64, then compared against independent cross-builds. The Linux x86-64 and WASI compilers each reproduced
 themselves byte for byte, including a round trip through WebAssembly back
-to Linux. The other current formats were cross-compiled. Check
-[native CI](../../.github/workflows/native.yml) for per-revision host runs.
+to Linux. The other current formats were cross-compiled. See the [native test recipe](../../.github/workflows/native.yml) for the historical host test steps; current maintenance runs tests directly on authorized hosts.
 
 The earlier native workflow (historical CI run 52005739983)
 compares two consecutive builds on Windows x64, macOS ARM64, Linux x86-64 and Linux
@@ -24,13 +22,13 @@ compares complete objects before the system linker adds its own metadata.
 
 | Output | Current bytes | Platform test coverage across revisions |
 | --- | ---: | --- |
-| Linux x86-64 ELF | 33,551 | Two native rebuilds and [benchmarks](../performance.md) |
-| [Windows x64 PE32+](windows.md) | 41,472 | Windows Server 2025 console, language, library and binary I/O checks |
-| [Linux and Android ARM64 CLI](arm64.md) | 47,452 | Two native Linux ARM64 rebuilds, language and library checks |
-| [Android ARM64 shared library](arm64.md) | 48,412 | Two native rebuilds through the Linux ARM64 loader |
-| [macOS ARM64 object](apple.md) | 49,688 | macOS 15 on Apple Silicon, language, library and binary I/O checks |
-| [iOS ARM64 device object](apple.md) | 47,304 | Full object reproduced by the ARM64 function on a Mac. Unsigned app built with the iPhoneOS SDK |
-| [WebAssembly wasm32-wasip1](wasm.md) | 27,387 | Two rebuilds in WasmEdge 0.14.1, WABT validation, library and web checks |
+| Linux x86-64 ELF | 34,406 | Two native rebuilds and [benchmarks](../performance.md) |
+| [Windows x64 PE32+](windows.md) | 42,496 | Windows Server 2025 console, language, library and binary I/O checks |
+| [Linux and Android ARM64 CLI](arm64.md) | 48,808 | Two native Linux ARM64 rebuilds, language and library checks |
+| [Android ARM64 shared library](arm64.md) | 49,768 | Two native rebuilds through the Linux ARM64 loader |
+| [macOS ARM64 object](apple.md) | 51,040 | macOS 15 on Apple Silicon, language, library and binary I/O checks |
+| [iOS ARM64 device object](apple.md) | 48,664 | Full object reproduced by the ARM64 function on a Mac. Unsigned app built with the iPhoneOS SDK |
+| [WebAssembly wasm32-wasip1](wasm.md) | 27,826 | Two rebuilds in WasmEdge 0.14.1, WABT validation, library and web checks |
 
 The [device tests](../device/README.md) cover Android's system loader
 and a development-signed iOS app. Both still need physical devices. A

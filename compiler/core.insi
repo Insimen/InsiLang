@@ -2,7 +2,6 @@
 // Slots 0..9 hold input size, cursor, code size, symbol end, relocation end,
 // entry address, parameter count, bound names, extension count and result type.
 // Names and kinds use 16..38 and 48..70. Function records start at 128.
-
 fn low(value)
     let remainder = value - ((value / 256) * 256)
     if remainder < 0
@@ -122,7 +121,7 @@ fn char(pos)
 fn peek(offset)
     char(get(1) + offset)
 
-// Scan long whitespace and comments in chunks to bound call depth.
+// Chunk whitespace/comments for bounded recursion.
 fn run_end(pos, comment, left)
     let c = char(pos)
     if (left == 0) + (c < 0) + (c == 10) + (c == 13)
@@ -230,7 +229,7 @@ fn identifier(pos)
     let next = put(1, skip(end))
     pos
 
-// Pack keywords exactly. User names always compare their complete bytes.
+// Keywords packed exactly; identifiers compare full spelling.
 fn key(pos, remaining)
     let c = char(pos)
     if (letter(c) + digit(c)) == 0
@@ -249,7 +248,7 @@ fn name(pos)
     let token = keyword(start)
     let loop = (token == 7499622) + (token == 1752459639) + (token == 28265)
     let binding = (token == 28262) + (token == 26217) + (token == 7628140)
-    if loop + binding + (token == 1702063205) + (token == 1818845542)
+    if loop + binding + (token == 1702063205) + (token == 1818845542) + (token == 1702195828) + (token == 435728179558)
         reject(4)
     else
         start
@@ -287,9 +286,7 @@ fn variable(pos)
     let load = load_value(index)
     get(47 + index)
 
-// Each symbol stores name offset, argument signature and emitted address.
-// Slots 896..1151 are lookup buckets. Check the full spelling even on a hit.
-// Result kind and next symbol in the bucket live at slot + 1024 and + 1025.
+// Buckets 896..1151; kind/link +1024/+1025.
 fn symbol_bucket(pos, code)
     let c = char(pos)
     if digit(c) + letter(c)
@@ -335,7 +332,7 @@ fn primitive(code)
 
 fn declare(pos, signature, kind)
     let code = keyword(pos)
-    let free = require(primitive(code) == 0, 5)
+    let free = require((primitive(code) == 0) * (code != 1819242338) * (code != 7630441), 5)
     let available = require(view_op(code) + extension(code, get(8)) == 0, 5)
     let slot = function_slot(pos, signature, kind)
     let fresh = require(get(slot + 2) == 0, 5)
@@ -357,8 +354,7 @@ fn record_entry(code, signature, kind, address)
 fn parameter_count(address)
     1 + (address == 448) + (address == 480)
 
-// Targets may register scalar-only routines before parsing. Each pair in
-// slots 1920..2047 stores a packed name and an arity plus a 20-bit address.
+// Extension slots 1920..2047: arity/address.
 fn extension(code, count)
     if count == 0
         0
@@ -377,7 +373,6 @@ fn external_or_user(pos, signature, address)
         let check = require(signature == count * 65536, 8)
         scalar(patch_call_at(user_call(0, signature), address - count * 1048576))
 
-// Primitive IDs are stable across targets. User calls use symbolic fixups.
 fn normal_call(pos, signature, code)
     let id = primitive(code)
     if id == 0
@@ -388,6 +383,7 @@ fn normal_call(pos, signature, code)
         else
             reject(8)
 
+// Only forward scalar results may be unresolved.
 fn pending(slot, signature)
     let site = user_call(slot, signature)
     let address = get(slot + 2)
@@ -395,14 +391,11 @@ fn pending(slot, signature)
         let patched = patch_call_at(site, address)
         get(slot + 1024)
     else
-        // A compiler output has at most 2^20 bytes. Only forward calls
-        // need storage, and their result must be scalar.
         let index = get(4)
         let saved = put(index, slot * 1048576 + site)
         let next = put(4, index + 1)
         0
 
-// Split the fixup range in half each time to keep recursion logarithmic.
 fn resolve(first, last)
     if first == last
         0
@@ -453,7 +446,7 @@ fn precedence(op)
             else
                 3 - (op == 38) - 2 * (op == 124)
 
-// 0 = signed integer, 1 = bytes, 2 = immutable integers.
+// Kinds: int=0, bytes=1, int view=2, bool=3.
 fn expression(level, depth)
     let bounded = require(depth < 48, 9)
     let left = atom(peek(0), depth)
@@ -465,18 +458,18 @@ fn more(level, depth, count, kind)
     if rank < level
         kind
     else
-        if kind == 0
-            infix(level, depth, count, op, rank)
+        if (kind == 0) + (kind == 3) * ((op == 61) + (op == 33) + (rank < 3))
+            infix(level, depth, count, op, rank, kind)
         else
             reject(16)
 
-fn infix(level, depth, count, op, rank)
+fn infix(level, depth, count, op, rank, kind)
     let bounded = require(count < 128, 9)
     let right = advance(1 + (rank < 3) + (rank == 3) * (peek(1) == 61))
     let left = infix_start(op, rank)
-    let operand = require(expression(rank + 1, depth + 1) == 0, 16)
+    let operand = require(expression(rank + 1, depth + 1) == kind, 16)
     let result = infix_end(op, rank, left)
-    more(level, depth, count + 1, 0)
+    more(level, depth, count + 1, kind)
 
 fn infix_start(op, rank)
     if rank < 3
@@ -506,7 +499,7 @@ fn atom(c, depth)
                     if digit(c)
                         numeric_atom(get(1))
                     else
-                        named(name(get(1)), depth)
+                        name_atom(get(1), depth)
 
 fn text_literal(start)
     let stop = message_end(start, start + 96)
@@ -551,6 +544,15 @@ fn literal(end, value, minus)
 fn scalar(position)
     0
 
+fn name_atom(pos, depth)
+    let code = keyword(pos)
+    if (code == 1702195828) + (code == 435728179558)
+        let token = identifier(pos)
+        let value = constant(code == 1702195828)
+        3
+    else
+        named(name(pos), depth)
+
 fn named(pos, depth)
     if peek(0) == 40
         call(pos, depth, advance(1))
@@ -559,6 +561,24 @@ fn named(pos, depth)
 
 fn call(pos, depth, start)
     let code = keyword(pos)
+    if (code == 1819242338) + (code == 7630441)
+        cast(code,depth)
+    else
+        slot_call(pos,depth,start,code)
+
+fn cast(code,depth)
+    let kind = expression(1,depth + 1)
+    let valid = require((kind == 0) + (kind == 3),16)
+    let close = expect(41)
+    if (code == 1819242338) * (kind == 0)
+        let save = push_value(0)
+        let zero = constant(0)
+        let compare = binary(33)
+        3
+    else
+        3 * (code == 1819242338)
+
+fn slot_call(pos,depth,start,code)
     if ((code == 7628135) + (code == 7632240)) * digit(char(start))
         let store = code == 7632240
         let index = slot_number(start,5,0,41 + store * 3)
@@ -575,8 +595,7 @@ fn call(pos, depth, start)
     else
         generic_call(pos,depth,code)
 
-// Consume only complete, in-range decimal arguments. All other expressions
-// retain their original evaluation order and runtime bounds checks.
+// Optimize only complete in-range decimal indices.
 fn slot_number(pos,left,value,mark)
     let c = char(pos)
     if digit(c) * (left > 0)
@@ -663,7 +682,8 @@ fn binding(width, start)
     body(width)
 
 fn branch(width, mark)
-    let test = require(expression(1, 0) == 0, 16)
+    let kind = expression(1, 0)
+    let test = require((kind == 0) + (kind == 3),16)
     let line = end_line(get(1))
     let marker = branch_start(width)
     let locals = get(7)
@@ -713,7 +733,6 @@ fn message_end(pos, limit)
             else
                 message_end(pos + 1, limit)
 
-// Do not retain the parser stack of every preceding function.
 fn next_declaration(pos)
     if pos < get(0)
         let compiled = declaration(pos)
@@ -747,7 +766,7 @@ fn four(a, b, c, d)
 
 fn annotation(c)
     if c == 58
-        view_type(advance(1))
+        output_type(advance(1))
     else
         0
 
@@ -759,8 +778,10 @@ fn return_type(c)
         0
 
 fn output_type(pos)
-    if keyword(pos) == 1954047348
-        1 + 0 * identifier(pos)
+    let code = keyword(pos)
+    let kind = (code == 1954047348) + 3 * (code == 1819242338)
+    if kind + (code == 7630441)
+        kind + 0 * identifier(pos)
     else
         view_type(pos)
 
@@ -790,7 +811,7 @@ fn view_op(code)
                 let scan = 7 * (code == 242370048115) + 8 * (code == 242219835763)
                 basic + scan + 9 * (code == 242555580259) + 10 * (code == 946697587)
 
-// Check view signatures before dispatch. No target accepts forged views.
+// Reject forged views before target dispatch.
 fn typed_view(op, signature)
     if op > 6
         let scan = 327936 * (op == 7) + 196628 * (op == 8)
@@ -858,7 +879,6 @@ fn take_keyword(expected)
     require(keyword(start) == expected, 18)
 
 // The loop stack holds index, exclusive limit and accumulator or vector address.
-// Bounds execute once, before the loop variables enter scope.
 fn loop(width, mark)
     let locals = get(7)
     let space = require(locals - get(6) < 13, 12)
@@ -913,8 +933,6 @@ fn hide_slot(count)
     let hidden = put(16 + count, get(0))
     put(7, count + 1)
 
-// Unsigned hexadecimal notation for nonnegative signed 64-bit constants.
-// The previous compiler can still read this front end to build the new one.
 fn numeric_atom(start)
     if (char(start) == 48) * ((char(start + 1) == 120) + (char(start + 1) == 88))
         hex_literal(start + 2, 0, 0)
