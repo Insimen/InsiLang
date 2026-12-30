@@ -19,9 +19,9 @@ run() {
 run "$work/check" </dev/null | cmp - <(printf A)
 # Exercise the complete kind table, 8-field signature packing, last field, and two independent records.
 {
-    for ((i=0;i<16;i++)); do printf 'enum E%d\n    zero\n    one\n' "$i"; done
-    for ((i=0;i<11;i++)); do printf 'struct S%d\n    value: int\n' "$i"; done
-    printf '%b' 'struct S11\n    a: E0\n    b: E15\n    c: int\n    d: bool\n    e: E9\n    f: E6\n    g: int\n    h: E15\nfn pass(p: S11) -> S11\n    p\nfn main(n)\n    let p = pass(S11(E0.one,E15.one,62,true,E9.one,E6.zero,2,E15.one))\n    let q = S11(E0.zero,E15.zero,0,false,E9.zero,E6.one,9,E15.zero)\n    if p.d && p.h == E15.one && q.h == E15.zero && p.a == E0.one && p.e == E9.one\n        let a = send(0,p.c + p.g + int(p.h))\n        1\n    else\n        fail "record signature"\n'
+    for ((i=0;i<32;i++)); do printf 'enum E%d\n    zero\n    one\n' "$i"; done
+    for ((i=0;i<27;i++)); do printf 'struct S%d\n    value: int\n' "$i"; done
+    printf '%b' 'struct S27\n    a: E0\n    b: E31\n    c: int\n    d: bool\n    e: E9\n    f: E6\n    g: int\n    h: E31\nfn pass(p: S27) -> S27\n    p\nfn signature(a: S27, b: E31, c: S27, d: bool, e: [byte], f: [int], g: E31, h: S27)\n    a.c + int(b) + c.g + int(d) + at(e,0) + at(f,0) + int(g) + h.g\nfn main(n)\n    let p = pass(S27(E0.one,E31.one,62,true,E9.one,E6.zero,2,E31.one))\n    let q = S27(E0.zero,E31.zero,0,false,E9.zero,E6.one,9,E31.zero)\n    let actual = signature(p,E31.one,p,true,"A",[3],E31.one,q)\n    if p.d && p.h == E31.one && q.h == E31.zero && p.a == E0.one && p.e == E9.one && bool(actual == 144)\n        let a = send(0,p.c + p.g + int(p.h))\n        1\n    else\n        fail "record signature"\n'
 } > "$work/maximum.insi"
 "${compile[@]}" < "$work/maximum.insi" > "$work/maximum"
 run "$work/maximum" </dev/null | cmp - <(printf A)
@@ -74,8 +74,16 @@ fields='struct TooWide\n'
 for ((i=0;i<9;i++)); do fields+="    f$i: int\\n"; done
 reject 21 "${fields}fn main(n)\n    n\n"
 many=''
-for ((i=0;i<13;i++)); do many+="struct S$i\\n    x: int\\n"; done
+for ((i=0;i<29;i++)); do many+="struct S$i\\n    x: int\\n"; done
 reject 21 "${many}fn main(n)\n    n\n"
+# Last kind 63 shares the low five bits of enum kind 31 (E27).
+sed 's/signature(p,E31.one,p,true,"A",\[3\],E31.one,q)/signature(E27.one,E31.one,p,true,"A",[3],E31.one,q)/' "$work/maximum.insi" > "$work/wrong-kind.insi"
+rc=0
+"${compile[@]}" < "$work/wrong-kind.insi" > "$work/rejected" 2> "$work/error" || rc=$?
+test "$rc" -eq 2
+test ! -s "$work/rejected"
+grep -Eq '^Insi E8 at byte [0-9]+:' "$work/error"
+
 # The portable arena is bounded; exhaustion must withhold already buffered output.
 cat > "$work/exhaust.insi" <<'INSI'
 struct Wide
@@ -101,4 +109,4 @@ run "$work/exhaust" </dev/null > "$work/overflow" 2> "$work/error" || rc=$?
 test "$rc" -eq 2
 test ! -s "$work/overflow"
 printf '%s\n' 'PASS: portable struct allocation exhaustion withholds output.'
-printf '%s\n' 'PASS: nominal scalar-field structs, full kind/signature bounds, alias stability, and 38 typed/limit rejection cases.'
+printf '%s\n' 'PASS: nominal scalar-field structs, full kind/signature bounds, alias stability, and 39 typed/limit rejection cases.'

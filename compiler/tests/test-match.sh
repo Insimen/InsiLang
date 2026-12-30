@@ -61,9 +61,11 @@ local_fixture() {
 local_fixture 13 '(value)' > "$work/local-bound.insi"
 "${compile[@]}" < "$work/local-bound.insi" > "$work/local-bound"
 run "$work/local-bound" </dev/null | cmp - <(printf A)
-local_fixture 14 '' > "$work/local-bound.insi"
-"${compile[@]}" < "$work/local-bound.insi" > "$work/local-bound"
-run "$work/local-bound" </dev/null | cmp - <(printf A)
+# Do not overwrite an already executed Mach-O: macOS can cache its
+# previous code signature by file identity and kill a later execution.
+local_fixture 14 '' > "$work/local-nullary-bound.insi"
+"${compile[@]}" < "$work/local-nullary-bound.insi" > "$work/local-nullary-bound"
+run "$work/local-nullary-bound" </dev/null | cmp - <(printf A)
 reject 12 "$(local_fixture 14 '(value)')"
 # A case selecting the wrong active payload still traps without flushing stdout.
 printf '%b' "${e}fn main(n)\n    let r = R.err(3)\n    let s = send(0,65)\n    match r\n        case ok\n            r.ok\n        case err\n            r.ok\n" > "$work/wrong.insi"

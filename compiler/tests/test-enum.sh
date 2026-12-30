@@ -22,13 +22,13 @@ run "$work/check" < /dev/null | cmp - <(printf 'OK\n')
 {
     printf 'enum T0\n'
     for ((i=0;i<30;i++)); do printf '    v%d\n' "$i"; done
-    for ((i=1;i<16;i++)); do printf 'enum T%d\n    first\n    second\n' "$i"; done
+    for ((i=1;i<32;i++)); do printf 'enum T%d\n    first\n    second\n' "$i"; done
     cat <<'INSI'
-fn sum(a: T0, b: T15, c: int, d: bool, e: [byte], f: [int], g: T9, h: T15)
+fn sum(a: T0, b: T31, c: int, d: bool, e: [byte], f: [int], g: T9, h: T31)
     int(a) + int(b) + c + int(d) + at(e, 0) + at(f, 0) + int(g) + int(h)
 
 fn main(n)
-    let value = sum(T0.v29, T15.second, 5, true, "A", [7], T9.second, T15.first)
+    let value = sum(T0.v29, T31.second, 5, true, "A", [7], T9.second, T31.first)
     if value == 109
         let a = send(0,79)
         let b = send(1,75)
@@ -75,7 +75,7 @@ reject 5 'enum Foo\n    a\nfn Foo(n)\n    n\nfn main(n)\n    n\n'
 reject 5 'fn Foo(n)\n    n\nenum Foo\n    a\nfn main(n)\n    n\n'
 reject 16 "${e}fn main(n)\n    int(f(n))\nfn f(n) -> Color\n    Color.red\n"
 reject 19 "$(printf 'enum Foo\n'; for i in $(seq 0 30); do printf '    m%d\n' "$i"; done; printf 'fn main(n)\n    n\n')"
-reject 19 "$(for i in $(seq 0 16); do printf 'enum T%d\n    one\n' "$i"; done; printf 'fn main(n)\n    n\n')"
+reject 19 "$(for i in $(seq 0 32); do printf 'enum T%d\n    one\n' "$i"; done; printf 'fn main(n)\n    n\n')"
 reject 8 "${e}fn main(n: Color)\n    int(n)\n"
 reject 8 "${e}fn main(n) -> Color\n    Color.red\n"
 printf '%s\n' 'PASS: nominal enum runtime, maximum enum/signature bounds, and 29 typed rejection cases.'

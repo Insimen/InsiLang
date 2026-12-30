@@ -77,7 +77,7 @@ fn function_start(slot, signature)
     let address = get(2)
     // TLS and CUDA linkers may replace the first declaration (slot 128)
     // with a native adapter. Its callers must still pop their arguments.
-    let drop = put(80,(slot > 128) * (signature / 1099511627776))
+    let drop = put(80,(slot > 128) * (signature / 281474976710656))
     let stack = arm_pair(0x910003E9,0xEB1A013F)
     let floor = trap_if(3)
     let fuel = arm_call_limit(get(8))
@@ -155,7 +155,7 @@ fn user_call(slot, signature)
         site
     else
         // Server extensions and native adapters use caller cleanup.
-        let cleanup = arm(0x910003FF + 16384 * (signature / 1099511627776))
+        let cleanup = arm(0x910003FF + 16384 * (signature / 281474976710656))
         site
 
 fn branch_start(width)

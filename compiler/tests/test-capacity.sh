@@ -44,13 +44,14 @@ printf 'fn extra(n)\n    n\n' >> "$work/over.insi"
 reject 7 "$work/over.insi"
 # Exercise the final symbol records with distinct nominal type metadata.
 {
-    for ((i=0;i<16;i++)); do printf 'enum E%d\n    x\n    y\n' "$i"; done
-    for ((i=0;i<494;i++)); do printf 'fn g%d(n)\n    n\n' "$i"; done
-    printf 'fn typed(v: E15) -> E15\n    v\n'
-    printf 'fn main(n)\n    if typed(E15.y) == E15.y\n        let a = send(0,65)\n        1\n    else\n        fail "enum metadata"\n'
+    for ((i=0;i<32;i++)); do printf 'enum E%d\n    x\n    y\n' "$i"; done
+    for ((i=0;i<28;i++)); do printf 'struct S%d\n    value: E31\n' "$i"; done
+    for ((i=0;i<450;i++)); do printf 'fn g%d(n)\n    n\n' "$i"; done
+    printf 'fn typed(v: S27) -> S27\n    v\n'
+    printf 'fn main(n)\n    if typed(S27(E31.y)).value == E31.y\n        let a = send(0,65)\n        1\n    else\n        fail "enum metadata"\n'
 } > "$work/typed.insi"
 "${compile[@]}" < "$work/typed.insi" > "$work/typed"
 run "$work/typed" < /dev/null | cmp - <(printf A)
-sed 's/typed(E15.y)/typed(E14.y)/' "$work/typed.insi" > "$work/mixed.insi"
+sed 's/typed(S27(E31.y))/typed(S26(E31.y))/' "$work/typed.insi" > "$work/mixed.insi"
 reject 8 "$work/mixed.insi"
 printf '%s\n' 'PASS: 512 declarations, colliding forward and backward calls, typed final slots, overflow and mismatch rejection.'
