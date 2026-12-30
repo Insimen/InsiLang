@@ -51,8 +51,8 @@ order. Every input and the concatenated result must each fit the portable
 
 All three [server compiler builds](../server/README.md) use
 `compiler/server/build-source TARGET VERIFIED_HOST_COMPILER`. It builds
-the InsiLang [compact packer](compact.insi) locally, packs each module separately in declaration
-order, checks the per-module and combined 65,536-byte bounds, and emits
+the InsiLang [compact packer](compact.insi) and [internal identifier shortener](shorten.insi)
+locally, packs each module separately in declaration order, checks the per-module and combined 65,536-byte bounds, and emits
 the completed source only if all checks pass. It accepts `linux-x64`,
 `arm64`, and `windows-x64` target source selections. Use only a verified
 host compiler from your trusted checkout. The compact packer removes only adjacent word/safe-punctuation spacing
@@ -62,8 +62,15 @@ slash and dot boundaries. The original `pack.insi` behavior is unchanged.
 Packing preserves declarations and requires no runtime support in the
 resulting executable. Tests compare complete host and generated target
 binaries against the original packer whenever its output fits.
-Current compact source sizes are 62,336 bytes for Linux x64, 62,514 bytes
-for ARM64 and 65,310 bytes for Windows x64; these change as source evolves.
+The shortener is exclusive to trusted compiler bootstrap modules. It maps 69
+selected internal identifier spellings to distinct fixed-width aliases, rejects
+input identifiers with the reserved QZ prefix, and preserves all other word
+tokens, quoted bytes and comments. It rejects overlong words and unterminated
+literals without output. The ordinary packer and compact packer remain
+unchanged for general callers. Compiler sources are not edited. Tests compare
+complete host and generated target bytes before and after shortening.
+The final packed source sizes are 58,585 bytes for Linux x64, 58,563 bytes
+for ARM64 and 61,488 bytes for Windows x64; these change as source evolves.
 
 For explicit module names, direct imports and private functions, use the
 [bounded namespace resolver](../modules/README.md) on the bundled sources

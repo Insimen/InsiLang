@@ -26,30 +26,33 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-case $(uname -s) in
-    Darwin)
-        "$ic" < "$root/compiler/tools/compact.insi" > "$work/pack.o" || die 'could not compile source packer'
-        sdk=$(xcrun --sdk macosx --show-sdk-path)
-        version=$(xcrun --sdk macosx --show-sdk-version)
-        xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start "$work/pack.o" -lSystem -o "$work/pack" || die 'could not link source packer'
-        pack=$work/pack
-        ;;
-    MINGW*|MSYS*|CYGWIN*)
-        pack=$work/pack.exe
-        "$ic" < "$root/compiler/tools/compact.insi" > "$pack" || die 'could not compile source packer'
-        ;;
-    Linux)
-        pack=$work/pack
-        "$ic" < "$root/compiler/tools/compact.insi" > "$pack" || die 'could not compile source packer'
-        ;;
-    *) die 'unsupported host';;
-esac
-[[ -s $pack ]] || die 'compiler produced no packer'
-chmod 700 "$pack"
+suffix=
+case $(uname -s) in MINGW*|MSYS*|CYGWIN*) suffix=.exe;; esac
+build_tool() {
+    local name=$1
+    case $(uname -s) in
+        Darwin)
+            "$ic" < "$root/compiler/tools/$name.insi" > "$work/$name.o" || die "could not compile source packer: $name"
+            sdk=$(xcrun --sdk macosx --show-sdk-path)
+            version=$(xcrun --sdk macosx --show-sdk-version)
+            xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start "$work/$name.o" -lSystem -o "$work/$name" || die "could not link source packer: $name"
+            ;;
+        MINGW*|MSYS*|CYGWIN*|Linux)
+            "$ic" < "$root/compiler/tools/$name.insi" > "$work/$name$suffix" || die "could not compile source packer: $name"
+            ;;
+        *) die 'unsupported host';;
+    esac
+    [[ -s $work/$name$suffix ]] || die "compiler produced no packer: $name"
+    chmod 700 "$work/$name$suffix"
+}
+build_tool compact
+build_tool shorten
 : > "$work/source.insi"
 total=0
 for unit in "${units[@]}"; do
-    "$pack" < "$root/$unit" > "$work/part" || die "packing failed: $unit"
+    "$work/compact$suffix" < "$root/$unit" > "$work/packed" || die "packing failed: $unit"
+    (( $(wc -c < "$work/packed") <= 65536 )) || die "packed source exceeds portable input limit"
+    "$work/shorten$suffix" < "$work/packed" > "$work/part" || die "identifier packing failed: $unit"
     size=$(wc -c < "$work/part")
     (( size > 0 && size <= 65536 - total )) || die 'packed source exceeds portable input limit or is empty'
     total=$((total + size))

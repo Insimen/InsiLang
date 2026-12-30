@@ -1,0 +1,84 @@
+// Internal server bootstrap identifiers only. Each fixed alias is injective.
+// The QZ prefix is reserved for this pass; input using it is rejected.
+// No syntax, keyword, builtin, numeric literal, quoted byte or comment changes.
+fn word(c)
+    c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+
+fn token_end(data: [byte], i, remaining)
+    if i == len(data) || word(at(data,i)) == 0
+        i
+    else
+        if remaining == 0
+            fail "oversized bootstrap word"
+        else
+            token_end(data,i+1,remaining-1)
+
+fn alias_id(t: [byte])
+    let part0 = 1 * same8(t,"x64_bytes",0) + 2 * same8(t,"arm_pair",0) + 3 * same8(t,"arm_three",0) + 4 * same8(t,"jump_on",0) + 5 * same8(t,"trap_if",0) + 6 * same8(t,"require",0) + 7 * same8(t,"register",0) + 8 * same8(t,"signature",0)
+    let part1 = 9 * same8(t,"server_branch",0) + 10 * same8(t,"count",0) + 11 * same8(t,"arm_four",0) + 12 * same8(t,"value",0) + 13 * same8(t,"start",0) + 14 * same8(t,"address",0) + 15 * same8(t,"target",0) + 16 * same8(t,"index",0)
+    let part2 = 17 * same8(t,"write_le",0) + 18 * same8(t,"identifier",0) + 19 * same8(t,"advance",0) + 20 * same8(t,"three",0) + 21 * same8(t,"push_value",0) + 22 * same8(t,"expression",0) + 23 * same8(t,"valid",0) + 24 * same8(t,"checked",0)
+    let part3 = 25 * same8(t,"accumulator",0) + 26 * same8(t,"offset",0) + 27 * same8(t,"target_offset",0) + 28 * same8(t,"pe_u32",0) + 29 * same8(t,"pe_import",0) + 30 * same8(t,"depth",0) + 31 * same8(t,"width",0) + 32 * same8(t,"arm_words",0)
+    let part4 = 33 * same8(t,"extended",0) + 34 * same8(t,"pe_code",0) + 35 * same8(t,"condition",0) + 36 * same8(t,"length",0) + 37 * same8(t,"first",0) + 38 * same8(t,"keyword",0) + 39 * same8(t,"enum_lookup",0) + 40 * same8(t,"remaining",0)
+    let part5 = 41 * same8(t,"scalar",0) + 42 * same8(t,"constant",0) + 43 * same8(t,"payload_flag",0) + 44 * same8(t,"reject",0) + 45 * same8(t,"end_line",0) + 46 * same8(t,"packed",0) + 47 * same8(t,"previous",0) + 48 * same8(t,"an_double",0)
+    let part6 = 49 * same8(t,"num_element",0) + 50 * same8(t,"runtime_offset",0) + 51 * same8(t,"rand_broadcast",0) + 52 * same8(t,"expect",0) + 53 * same8(t,"result",0) + 54 * same8(t,"copy_message",0) + 55 * same8(t,"label",0) + 56 * same8(t,"symbol_bucket",0)
+    let part7 = 57 * same8(t,"find_function",0) + 58 * same8(t,"patch_call_at",0) + 59 * same8(t,"arm_view_base",0) + 60 * same8(t,"num_return",0) + 61 * same8(t,"compare",0) + 62 * same8(t,"entry",0) + 63 * same8(t,"an_result",0) + 64 * same8(t,"limit",0)
+    let part8 = 65 * same8(t,"nominal_kind",0) + 66 * same8(t,"output",0) + 67 * same8(t,"arm_view_limit",0) + 68 * same8(t,"empty",0) + 69 * same8(t,"delta",0)
+    part0 + part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8
+
+fn carry(next,out)
+    next * 1048576 + out
+
+fn emit_alias(id,out)
+    let a = send(out,81)
+    let b = send(out+1,90)
+    let c = send(out+2,48+id/10)
+    let d = send(out+3,48+id%10)
+    out+4
+
+fn replace_word(data: [byte], i, out)
+    let end = token_end(data,i,64)
+    let token = slice(data,i,end-i)
+    if len(token) >= 2 && at(token,0) == 81 && at(token,1) == 90
+        fail "reserved bootstrap alias"
+    else
+        let id = alias_id(token)
+        if id == 0
+            carry(end,copy8(out,token))
+        else
+            if id > 99
+                fail "bootstrap alias overflow"
+            else
+                carry(end,emit_alias(id,out))
+
+fn step(data: [byte], i, out)
+    let c = at(data,i)
+    let n = len(data)
+    if c == 34
+        let end = find8(data,i+1,n,34)
+        let line = find8(data,i+1,n,10)
+        if end == n || end >= line
+            fail "unterminated bootstrap literal"
+        else
+            carry(end+1,copy8(out,slice(data,i,end+1-i)))
+    else
+        if c == 47 && i+1 < n && at(data,i+1) == 47
+            let end = find8(data,i,n,10)
+            carry(end,copy8(out,slice(data,i,end-i)))
+        else
+            if word(c)
+                replace_word(data,i,out)
+            else
+                let sent = send(out,c)
+                carry(i+1,out+1)
+
+fn advance(data: [byte], i, state)
+    if state/1048576 == i
+        step(data,i,state%1048576)
+    else
+        state
+
+fn main(n)
+    let data = bytes(0,n)
+    let cursor = for i in 0..n with state = 0
+        advance(data,i,state)
+    cursor%1048576
