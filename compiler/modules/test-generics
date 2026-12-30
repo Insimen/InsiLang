@@ -71,7 +71,7 @@ badapp 'module app\nuse types\nfn main(n)\n    int(types.__IGi_Hidden.some(1))\n
 badapp 'module app\nuse types\nfn main(n)\n    int(types.Option[text].some("a"))\n' 'generic error 12'
 badapp 'module app\nuse types\nfn main(n)\n    int(types.Result[int,bool,int].ok(1))\n' 'generic error 11'
 badapp 'module app\nuse types\nfn main(n)\n    int(types.Option[int,int].some(1))\n' 'module error 31'
-badapp 'module app\nfn identity[T](n: T) -> T\n    n\nfn main(n)\n    n\n' 'generic error 12'
+badapp 'module app\nfn identity[U](n: U) -> U\n    n\nfn main(n)\n    n\n' 'generic error 12'
 badapp 'module app\nfn fake[int](n)\n    n\nfn main(n)\n    n\n' 'generic error 12'
 badapp 'module app\nfn main(n)\n    let x[int] = 1\n    n\n' 'generic error 11'
 badapp 'module app\nenum Fake[T]\n    x[int](T)\nfn main(n)\n    n\n' 'generic error 11'
@@ -105,9 +105,14 @@ fn recover(r: typed_result.Result[int,bool])
             int(active)
 fn main(n)
     let x = option.Option[int].some(65)
-    let a = recover(typed_result.Result[int,bool].ok(x.some))
-    let s = send(0,a)
-    1
+    let v = option.value_or[int](x,0)
+    let y = typed_result.Result[int,bool].ok(v)
+    let a = recover(y)
+    if option.is_some[int](x) && typed_result.is_ok[int,bool](y) && bool(typed_result.value_or[int,bool](typed_result.Result[int,bool].err(true),a) == 65)
+        let s = send(0,a)
+        1
+    else
+        fail "library result"
 INSI
 "$build" -o library "$root/compiler/modules/option.insi" "$root/compiler/modules/typed_result.insi" library.insi
 ./library </dev/null | cmp - <(printf A)

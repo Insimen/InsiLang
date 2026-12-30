@@ -2,3 +2,17 @@ module typed_result
 export enum Result[T,E]
     ok(T)
     err(E)
+
+export fn is_ok[T,E](value: Result[T,E]) -> bool
+    match value
+        case ok
+            true
+        case err
+            false
+
+export fn value_or[T,E](value: Result[T,E], fallback: T) -> T
+    match value
+        case ok(actual)
+            actual
+        case err
+            fallback

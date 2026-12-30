@@ -2,3 +2,17 @@ module option
 export enum Option[T]
     some(T)
     none
+
+export fn is_some[T](value: Option[T]) -> bool
+    match value
+        case some
+            true
+        case none
+            false
+
+export fn value_or[T](value: Option[T], fallback: T) -> T
+    match value
+        case some(actual)
+            actual
+        case none
+            fallback
