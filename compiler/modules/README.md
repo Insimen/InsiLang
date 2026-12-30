@@ -204,7 +204,7 @@ arguments or higher-order generic parameters are implemented here.
 
 ### Explicit local nominal specialization
 
-A private enum or struct template with one or two parameters can also be
+A private enum, struct, or function template with one or two parameters can also be
 instantiated with previously declared local nominal types using a top-level `specialize`
 directive. Declare the concrete type and template first, then specialize
 before referring to the instance. No extra scalar instances are introduced
@@ -221,22 +221,28 @@ enum Option[T]
     some(T)
     none
 specialize Option[Point]
+fn identity[T](v: T) -> T
+    v
+specialize identity[Point]
 fn main(n)
-    let p = Option[Point].some(Point(65))
+    let p = Option[Point].some(identity[Point](Point(65)))
     let sent = send(0,p.some.x)
     1
 ```
 
 Each explicit instance is private to its declaring module, checked
 independently from scalar instances and from other nominal arguments. It
-consumes one of the existing 32 enum or 28 struct slots and uses the same
-immutable arena as other native nominal types. The build rejects duplicates,
+consumes one of the existing 32 enum, 28 struct, or 256 function slots.
+Nominal values use the same immutable arena as other native types.
+A specialized function can call itself or another already specialized local
+function with its concrete type arguments, including generic results. The build rejects duplicates,
 unknown or forward types, qualified arguments, generated identifiers, and
 incorrect argument arity or scalar-only duplication. Exporting the specialized type in a
 public signature is not supported. Scalar generic functions and exported
-scalar templates retain their previous behavior; nominal function
-specializations, cross-module generic arguments and recursive expansion
-remain outside this bounded contract. Native and WASI lower the same
+scalar templates retain their previous behavior. Function bodies must still
+compile for the original scalar variants, and only explicitly admitted nominal
+instances are available; cross-module generic arguments, unbounded recursive
+instantiation, and arbitrary type inference remain outside this contract. Native and WASI lower the same
 source and source-location map. Run `compiler/modules/test-nominal-generics`
 for the conformance fixture and negative cases.
 

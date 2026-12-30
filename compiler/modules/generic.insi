@@ -5,8 +5,8 @@
 // 7=function template context, 8=generated function count, 9=generated struct count.
 // 11=ordinary type count in current module, 12=private template count,
 // 13=global explicit specialization count, 14=first specialization in module.
-// 100..159 ordinary type names; 200..379 template name, declaration offset and arity;
-// 400..579 specialization template and two argument keys; -1=int, -2=bool, 0=absent.
+// 100..159 ordinary type names; 200..763 template name, declaration offset and arity;
+// 800..979 specialization template and two argument keys; -1=int, -2=bool, 0=absent.
 fn gen_error(code,pos)
     let a = write_int(copy8(0,"GEN "),code)
     let b = write_int(write_byte(a,32),pos)
@@ -175,7 +175,7 @@ fn gen_arg_same(a,b)
         gen_same(a,b)
 
 fn gen_spec_step(template,a,b,i,found)
-    if gen_same(template,get(400+3*i)) && gen_arg_same(a,get(401+3*i)) && gen_arg_same(b,get(402+3*i))
+    if gen_same(template,get(800+3*i)) && gen_arg_same(a,get(801+3*i)) && gen_arg_same(b,get(802+3*i))
         i+7
     else
         found
@@ -192,7 +192,10 @@ fn gen_arg_key(key,instance)
             0-gen_scalar(key,instance)
         else
             if instance>=7 && (gen_eq(key,"T") || gen_eq(key,"E"))
-                gen_error(12,key/64)
+                if get(7) && (gen_eq(key,"T") || gen_has_second(instance))
+                    get(801+3*(instance-7)+int(gen_eq(key,"E")))
+                else
+                    gen_error(12,key/64)
             else
                 gen_guard(key)
 
@@ -292,7 +295,7 @@ fn gen_reference(key,next,end,first,code)
 
 fn gen_has_second(code)
     if code>=7
-        get(402+3*(code-7))!=0
+        get(802+3*(code-7))!=0
     else
         code>=3
 
@@ -308,13 +311,16 @@ fn gen_parameter(key,code,first)
         if get(7)
             let prior = gen_before(key/64,first)
             if gen_ch(prior)==58 || gen_ch(prior)==62
-                gen_scalar_text(gen_scalar(key,code)-1)
+                if code>=7
+                    gen_arg_text(get(801+3*(code-7)+int(gen_eq(key,"E"))))
+                else
+                    gen_scalar_text(gen_scalar(key,code)-1)
             else
                 gen_error(12,key/64)
         else
             if key/64!=first
                 if code>=7
-                    gen_arg_text(get(401+3*(code-7)+int(gen_eq(key,"E"))))
+                    gen_arg_text(get(801+3*(code-7)+int(gen_eq(key,"E"))))
                 else
                     gen_scalar_text(gen_scalar(key,code)-1)
             else
@@ -533,8 +539,10 @@ fn gen_ordinary(p,e,end)
             if gen_eq(key,"main")
                 gen_error(12,q)
             else
+                let arity = gen_header_arity(j,end,1)
+                let remembered = gen_remember_template(p,key,arity)
                 let active = put(7,1)
-                gen_expand(p,key,j,e,gen_header_arity(j,end,1))
+                gen_expand(p,key,j,e,arity)
         else
             gen_plain_row(p,e)
     else
@@ -573,9 +581,9 @@ fn gen_remember_type(key)
         put(11,n+1)
 
 fn gen_remember_template(p,key,arity)
-    if gen_at(p,get(0),"struct ") || gen_at(p,get(0),"enum ")
+    if gen_at(p,get(0),"struct ") || gen_at(p,get(0),"enum ") || gen_at(p,get(0),"fn ")
         let n = get(12)
-        if n>=60
+        if n>=188
             gen_error(20,p)
         else
             let stored = put(200+3*n,key)
@@ -590,20 +598,25 @@ fn gen_expand_local(p,key,a,b,template,arity)
     if n>=60 || gen_spec_find(key,a,b)
         gen_error(20,p)
     else
-        let t = put(400+3*n,key)
-        let first = put(401+3*n,a)
-        let second = put(402+3*n,b)
+        let t = put(800+3*n,key)
+        let first = put(801+3*n,a)
+        let second = put(802+3*n,b)
         let count = put(13,n+1)
-        let decl = get(201+3*(template-1))
-        let e = gen_line_end(decl)
-        let head = gen_limit(decl,e)
-        let body = e+(e<get(0))
-        let end = gen_block(body)
-        let intro = gen_decl(decl,head)
-        let original = gen_key(gen_gap(intro,head))
-        let bounded = gen_admit(1,decl)
-        let type_context = put(5,1)
-        gen_instance(decl,original,original/64+original%64,head,body,end,arity,n+7)
+        gen_emit_local(get(201+3*(template-1)),arity,n+7)
+
+fn gen_emit_local(decl,arity,code)
+    let e = gen_line_end(decl)
+    let head = gen_limit(decl,e)
+    let body = e+(e<get(0))
+    let end = gen_block(body)
+    let function = gen_function_decl(decl,head)
+    let intro = gen_decl(decl,head)+(decl+3)*int(function)
+    let original = gen_key(gen_gap(intro,head))
+    let active = put(7,int(function))
+    let bounded = gen_admit(1,decl)
+    let type_context = put(5,int(function==0))
+    let emitted = gen_instance(decl,original,original/64+original%64,head,body,end,arity,code)
+    put(7,0)
 
 fn gen_admit_arg(key)
     let arg = gen_arg_key(key,0)
