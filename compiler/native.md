@@ -77,6 +77,46 @@ boolean-returning functions before their first use; only integer-returning
 functions can be forward-referenced. The entry function still takes and
 returns an integer. No new representation is exposed across host ABIs.
 
+### Nominal enum values (modular compiler, flat source)
+
+An `enum` names a finite set of values. Declare it before using the type
+and write one distinct member per four-space-indented line. Use qualified
+members, explicit parameter/result types and inferred local bindings.
+
+```insi
+enum Mode
+    idle
+    running
+    stopped
+
+fn choose(active: bool) -> Mode
+    if active
+        Mode.running
+    else
+        Mode.idle
+
+fn main(n)
+    let mode = choose(bool(n))
+    if mode == Mode.running
+        1
+    else
+        0
+```
+
+Every enum is a different type, even when two names contain identical
+members. Equality and inequality require two values of the same enum
+and return `bool`. Other arithmetic, ordering, integer-array, primitive
+and conditional operations reject enum values. Explicit `int(value)`
+returns the zero-based declaration ordinal; no inverse cast or implicit
+integer-to-enum conversion exists. A value is represented by one scalar
+word, so existing native calling conventions are unchanged. Enum-returning
+functions must be declared before use. The bounded flat compiler accepts
+up to 16 enum types, 30 members per type and 256 total top-level declarations.
+The optional namespace resolver currently supports functions, not enum
+declarations; use one flat source unit or concatenate enum declarations
+before their functions. Payload variants and pattern matching are not
+part of this initial enum contract.
+
 Portable scalar folds accept `0 <= lo <= hi <= 65536`. A fold can
 visit a full input buffer using only three local slots.
 
@@ -99,12 +139,12 @@ checked accessors before compilation. See the
   Blank lines and `//` comments are allowed. Identifiers use ASCII letters,
   digits and underscores, begin with a letter or underscore and contain
   at most 48 bytes.
-- Declare up to 256 functions, including exactly one `fn main(n)` taking
+- Declare up to 256 top-level functions or enums, including exactly one `fn main(n)` taking
   a scalar and returning a scalar. The parameter name can vary. Each
   function takes 1–8 parameters. Scalars are signed 64-bit integers.
   Use `data: [byte]` or `values: [int]` for an immutable view. A result
   defaults to a signed integer. The modular compiler accepts explicit `: int` and `-> int`, and `: bool` or `-> bool`. Use `-> [int]`, `-> [byte]` or `-> text` for
-  views. Text is a byte view. Declare any view- or boolean-returning function before
+  views. A declared enum name is valid as a parameter or result type. Text is a byte view. Declare any view-, boolean- or enum-returning function before
   its first use. Integer-returning calls allow forward references and mutual recursion.
 - Bind a value with `let`. A block ends with an expression, a loop,
   `fail "message"`, or `if` and a mandatory `else` with nested blocks.
@@ -183,16 +223,19 @@ scratch slots are separate from the address space of a compiled program.
 | 16–38, 48–70 | Name offsets and kinds for parameters and locals |
 | 128–895 | Three slots per function for name, signature and executable offset |
 | 1152–1919 | Result kinds at the corresponding symbol offset plus 1,024 |
-| 2048–65535 | Pairs of function slot and relative call displacement location |
+| 2048 | Enum count |
+| 2049–2560 | Sixteen 32-word enum records (type, member count, member source offsets) |
+| 2600–47999 | Packed unresolved call fixups |
+| 48000–65535 | Reserved for WASI literal spans |
 
 The modular frontend uses slot 8 for its extension count. Slots 896–1151
 hold symbol buckets, 1152–1919 hold result kinds and bucket links, and
 1920–2047 hold up to 64 primitive names and packed arity/address records.
-It packs each unresolved call into a single slot starting at 2048.
+It packs each unresolved call into a single slot starting at 2600 and rejects overflow before it could overlap the WASI literal pool.
 
-The low 16 bits of a signature encode up to eight two-bit argument kinds.
-The high bits encode arity. Kind 0 means scalar, 1 means byte view and
-2 means integer view, and 3 means boolean. A forward call creates an integer symbol and records
+The low 40 bits of a modular signature encode up to eight five-bit argument kinds.
+The high bits encode arity. Kind 0 means integer, 1 means byte view,
+2 means integer view, 3 means boolean and 4 through 19 identify declared enum types. A forward call creates an integer symbol and records
 its signature. The definition must agree. After parsing all functions,
 `resolve` divides the call table into halves recursively and patches each
 call. Finally `elf` and `startup` write the header and entry code.

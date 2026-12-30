@@ -102,6 +102,7 @@ for target in "${targets[@]}"; do
         "$work/native-test" < /dev/null > "$work/native.stdout"
         cmp -- "$work/native.stdout" "$work/expected.stdout"
         bash "$root/compiler/tests/test-bool.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-enum.sh" "$work/bundle/$target"
         printf 'RAN %s self-rebuild and native language check\n' "$target"
     elif [[ $target == insic.wasm && -n $runner ]]; then
         "$runner" "$work/bundle/$target" < "$work/unit" > "$work/self.wasm"
@@ -110,6 +111,7 @@ for target in "${targets[@]}"; do
         "$runner" "$work/test.wasm" < /dev/null > "$work/wasi.stdout"
         cmp -- "$work/wasi.stdout" "$work/expected.stdout"
         bash "$root/compiler/tests/test-bool.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-enum.sh" "$runner" "$work/bundle/$target"
         printf 'RAN WASI Preview 1 self-rebuild and guest language check\n'
     fi
 done

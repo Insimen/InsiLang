@@ -68,7 +68,7 @@ fn import_slot(m, dep)
     64 + 16 * (m - 1) + dep - 1
 
 fn reserve(key)
-    eq(key, "if") || eq(key, "else") || eq(key, "for") || eq(key, "in") || eq(key, "with") || eq(key, "let") || eq(key, "fn") || eq(key, "fail") || eq(key, "true") || eq(key, "false")
+    eq(key, "if") || eq(key, "else") || eq(key, "for") || eq(key, "in") || eq(key, "with") || eq(key, "let") || eq(key, "fn") || eq(key, "fail") || eq(key, "true") || eq(key, "false") || eq(key, "enum")
 
 fn primitive(key)
     eq(key, "len") || eq(key, "at") || eq(key, "get") || eq(key, "put") || eq(key, "read") || eq(key, "send") || eq(key, "bytes") || eq(key, "slice") || eq(key, "find8") || eq(key, "span8") || eq(key, "same8") || eq(key, "copy8") || eq(key, "sum8") || eq(key, "dot8") || eq(key, "error") || eq(key, "bool") || eq(key, "int")

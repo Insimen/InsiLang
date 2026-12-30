@@ -57,8 +57,8 @@ the completed source only if all checks pass. It accepts `linux-x64`,
 `arm64`, and `windows-x64` target source selections. Use only a verified
 host compiler from your trusted checkout. Packing preserves all declarations
 and does not require any runtime support in the resulting executable.
-The current packed source sizes are 58,460 bytes for Linux x64 and ARM64,
-and 61,688 bytes for Windows x64; these values change as source evolves.
+The current packed source sizes are 61,142 bytes for Linux x64, 61,126 bytes for ARM64,
+and 64,362 bytes for Windows x64; these values change as source evolves.
 
 For explicit module names, direct imports and private functions, use the
 [bounded namespace resolver](../modules/README.md) on the bundled sources
