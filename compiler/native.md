@@ -173,22 +173,29 @@ Payload projections still perform runtime active-variant checks.
 ```insi
 fn recover(r: Outcome)
     match r
-        case ok
-            r.ok
-        case err
-            r.err
+        case ok(value)
+            value
+        case err(code)
+            code
         case pending
             0
 ```
 
+The optional single binding has the declared scalar payload type and exists
+only in that case body. The compiler reads it only after confirming the active
+variant, and rejects bindings on nullary or plain enum variants, duplicate
+local names, and references outside the case. A case may also omit a binding
+and use an explicit projection.
+
 This syntax also works for plain enums and namespaced enum values. Duplicate,
 missing, extra or unknown cases produce E22. A case can contain local
 bindings, terminal conditionals or another match; case-local bindings do not
-escape. The scrutinee consumes one hidden local slot and is not copied into
-a mutable variable. An invalid runtime tag fails closed. This is terminal
-matching, not a general expression initializer; there are no case bindings,
-wildcards, guards or general destructuring yet. Use explicit payload
-projection. `match` is contextual: existing identifiers remain legal,
+escape. The once-evaluated scrutinee consumes one hidden local slot; an
+optional payload binding consumes one additional ordinary local slot. Direct
+checked tag loading and immediate comparison keep branch admission bounded.
+An invalid runtime tag fails closed. This is terminal matching, not a general
+expression initializer; there are no wildcards, guards or nested patterns yet.
+`match` is contextual: existing identifiers remain legal,
 ordinary `match(...)` calls keep their meaning, and a match scrutinee must
 not start with an opening parenthesis.
 

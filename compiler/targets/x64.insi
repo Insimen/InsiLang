@@ -271,6 +271,16 @@ fn int_at(pos)
     scalar(byte(8))
 
 // The pointer is a nominal two-lane record. Check the tag before reading.
+fn payload_tag(unused)
+    let length = four(72,131,56,2)
+    let checked = jump_on(133)
+    four(72,139,64,8)
+
+fn match_compare(tag)
+    let cmp = four(72,131,248,tag)
+    let flag = three(15,148,192)
+    three(15,182,192)
+
 fn payload_read(tag)
     let length = four(72,131,56,2)
     let checked = jump_on(133)

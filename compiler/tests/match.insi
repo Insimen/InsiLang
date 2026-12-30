@@ -15,11 +15,9 @@ fn evaluate(r: Outcome)
     match r
         case pending
             0
-        case err
-            let copy = r.err
+        case err(copy)
             copy
-        case ok
-            let copy = r.ok
+        case ok(copy)
             copy
 fn nested(s: State, r: Outcome) -> bool
     match s
@@ -27,24 +25,24 @@ fn nested(s: State, r: Outcome) -> bool
             false
         case on
             match r
-                case ok
-                    bool(r.ok)
+                case ok(value)
+                    bool(value)
                 case err
                     false
                 case pending
                     false
 fn again(r: Outcome) -> Outcome
     match r
-        case ok
-            Outcome.ok(r.ok)
-        case err
-            Outcome.err(r.err)
+        case ok(value)
+            Outcome.ok(value)
+        case err(value)
+            Outcome.err(value)
         case pending
             Outcome.pending
 fn single(n)
     match choose(n)
-        case ok
-            1
+        case ok(value)
+            int(bool(value))
         case err
             2
         case pending
@@ -54,6 +52,22 @@ fn match(n)
 fn compatibility(n)
     let match = n
     match
+enum Typed
+    flag(bool)
+    state(State)
+    nothing
+fn typed(t: Typed)
+    match t
+        case flag(active)
+            int(active)
+        case state(code)
+            int(code)
+        case nothing
+            0
+fn case(n)
+    n
+fn call_case(n)
+    case (n)
 fn main(n)
     let clear = put(100,0)
     let a = evaluate(again(Outcome.ok(65)))
@@ -61,7 +75,7 @@ fn main(n)
     let c = evaluate(Outcome.pending)
     let d = single(65)
     let e = single(0)
-    if bool(a == 65) && bool(b == 66) && bool(c == 0) && bool(d == 1) && bool(e == 3) && bool(get(100) == 2) && nested(State.on,Outcome.ok(1)) && nested(State.off,Outcome.ok(1)) == false && bool(match(1) == compatibility(1))
+    if bool(a == 65) && bool(b == 66) && bool(c == 0) && bool(d == 1) && bool(e == 3) && bool(get(100) == 2) && nested(State.on,Outcome.ok(1)) && nested(State.off,Outcome.ok(1)) == false && bool(match(1) == compatibility(1)) && bool(typed(Typed.flag(true)) == 1) && bool(typed(Typed.state(State.on)) == 1) && bool(call_case(65) == 65)
         let sent = send(0,a)
         1
     else

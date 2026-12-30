@@ -44,7 +44,27 @@ reject 16 "${e}fn main(n)\n    match n\n        case ok\n            1\n        
 reject 16 "${a}        case ok\n            true\n        case err\n            0\n"
 reject 16 "${a}        case ok\n            r\n        case err\n            0\n"
 reject 6 "${a}        case ok\n            let local = 1\n            local\n        case err\n            local\n"
-reject 2 "${a}        case ok(n)\n            n\n        case err\n            0\n"
+reject 5 "${a}        case ok(n)\n            n\n        case err\n            0\n"
+reject 6 "${a}        case ok(value)\n            value\n        case err\n            value\n"
+reject 16 "${a}        case ok(value)\n            bool(value)\n        case err\n            0\n"
+reject 1 "${a}        case ok(x,y)\n            1\n        case err\n            0\n"
+reject 4 "${a}        case ok()\n            1\n        case err\n            0\n"
+reject 16 'enum State\n    yes\nfn main(n)\n    match State.yes\n        case yes(value)\n            value\n'
+reject 16 'enum R\n    ok(int)\n    pending\nfn main(n)\n    match R.pending\n        case pending(value)\n            value\n        case ok\n            0\n'
+# Hidden scrutinee and optional payload each count against the local limit.
+local_fixture() {
+    local count=$1 pattern=$2
+    printf '%b' 'enum R\n    ok(int)\n    err\nfn check(r: R)\n'
+    for ((i=0;i<count;i++)); do printf '    let a%d = 0\n' "$i"; done
+    printf '    match r\n        case ok%s\n            65\n        case err\n            0\nfn main(n)\n    let sent = send(0,check(R.ok(1)))\n    1\n' "$pattern"
+}
+local_fixture 13 '(value)' > "$work/local-bound.insi"
+"${compile[@]}" < "$work/local-bound.insi" > "$work/local-bound"
+run "$work/local-bound" </dev/null | cmp - <(printf A)
+local_fixture 14 '' > "$work/local-bound.insi"
+"${compile[@]}" < "$work/local-bound.insi" > "$work/local-bound"
+run "$work/local-bound" </dev/null | cmp - <(printf A)
+reject 12 "$(local_fixture 14 '(value)')"
 # A case selecting the wrong active payload still traps without flushing stdout.
 printf '%b' "${e}fn main(n)\n    let r = R.err(3)\n    let s = send(0,65)\n    match r\n        case ok\n            r.ok\n        case err\n            r.ok\n" > "$work/wrong.insi"
 "${compile[@]}" < "$work/wrong.insi" > "$work/wrong"
@@ -52,4 +72,4 @@ rc=0
 run "$work/wrong" </dev/null > "$work/stdout" 2> "$work/error" || rc=$?
 test "$rc" -eq 2
 test ! -s "$work/stdout"
-printf '%s\n' 'PASS: exhaustive enum matching, 30 branches, once evaluation, typed returns, scoped locals and checked payload traps.'
+printf '%s\n' 'PASS: exhaustive enum matching, 30 branches, once evaluation, typed returns, scoped payload binding and checked payload traps.'

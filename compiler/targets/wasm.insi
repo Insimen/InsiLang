@@ -463,6 +463,18 @@ fn wasm_payload_lane(offset)
     let address = byte(167)
     three(41,3,offset)
 
+fn payload_tag(unused)
+    let used = wasm_use(25)
+    let saved = two(33,23)
+    let size = wasm_payload_lane(0)
+    let two_lanes = constant(2)
+    let checked = wasm_guard(byte(82))
+    wasm_payload_lane(8)
+
+fn match_compare(tag)
+    let expected = constant(tag)
+    two(81,173)
+
 fn payload_read(tag)
     let used = wasm_use(25)
     let saved = two(33,23)

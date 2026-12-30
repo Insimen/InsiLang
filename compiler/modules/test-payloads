@@ -65,6 +65,9 @@ badapp 'module app\nenum Wrong\n    value()\nfn main(n)\n    n\n' 'module error 
 badapp 'module app\nenum Wrong\n    value(int) bool\nfn main(n)\n    n\n' 'module error 11'
 # Distinct nominal types cannot be mixed across functions, even with equal payload shapes.
 badapp 'module app\nuse result\nenum Outcome\n    ok(int)\nfn consume(v: result.Outcome)\n    v.ok\nfn main(n)\n    consume(Outcome.ok(1))\n' 'compiler error E8'
+badapp 'module app\nuse result\nfn main(n)\n    match result.make(1)\n        case ok(M01_Hidden)\n            1\n        case err\n            0\n        case pending\n            0\n        case ready\n            0\n' 'module error 33'
+badapp 'module app\nuse result\nfn main(n)\n    match result.make(1)\n        case ok(v)\n            v\n        case err\n            v\n        case pending\n            0\n        case ready\n            0\n' 'compiler error E6'
+badapp 'module app\nuse result\nfn main(n)\n    match result.make(1)\n        case ok(v,w)\n            v\n        case err\n            0\n        case pending\n            0\n        case ready\n            0\n' 'module error 11'
 # A local enum and an imported callable of the same spelling are ambiguous.
 badapp 'module app\nuse result\nenum result\n    make(int)\nfn main(n)\n    int(result.make(1))\n' 'module error 33'
 # Private variant payloads are usable inside their declaring module.
