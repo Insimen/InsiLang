@@ -187,7 +187,7 @@ location() {
         return 0
     done
 }
-# Specialize bounded scalar nominal types before namespace lowering.
+# Specialize bounded scalar and explicitly admitted local nominal types before namespace lowering.
 # The companion mapping is generated only on diagnostic paths.
 build_generic() {
     local mode=$1 dest=$2

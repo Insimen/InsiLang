@@ -156,3 +156,5 @@ wasi_run library.wasm </dev/null | cmp - <(printf A)
 { printf 'module app\nenum TooBig[T]\n    v(T) //'; printf '%040000d\n' 0; printf 'fn main(n)\n    n\n'; } > oversized.insi
 reject 'generic error 40' oversized.insi
 printf '%s\n' 'PASS: scalar generic enum/struct specialization, native/WASI identity, typed isolation, mapped diagnostics and bounded expansion.'
+
+"$root/compiler/modules/test-nominal-generics"

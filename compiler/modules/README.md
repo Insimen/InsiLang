@@ -93,8 +93,9 @@ It prints `A`.
 
 The module build driver specializes generic enum and struct declarations at
 build time, before namespace and native type checking. A declaration has
-one parameter `[T]` or two parameters `[T,E]`. The supported type arguments
-are `int` and `bool`; spell them explicitly with no space before the
+one parameter `[T]` or two parameters `[T,E]`. The default type arguments
+are `int` and `bool`; explicitly declared local nominal instances are described
+below. Spell arguments with no space before the
 opening bracket. Each concrete specialization is nominally distinct.
 
 ```insi
@@ -125,7 +126,7 @@ fn main(n)
     1
 ```
 
-Each template produces two or four concrete declarations. There is no runtime
+Each template produces two or four concrete scalar declarations. There is no runtime
 lookup or erasure; the existing native type checker enforces construction,
 arguments, return types, visibility, exhaustive matching and checked
 projection. Explicit type arguments are mandatory. Different argument lists
@@ -143,7 +144,7 @@ compiler/modules/build -o generic examples/modules/generics/{types,app}.insi
 ```
 
 It prints `A`. The same source builds for WASI. Arbitrary type arguments,
-nested generic payloads/fields, inference and generic constraints are not
+recursive generic instantiation, inference and generic constraints are not
 supported by this contract. The existing integer-result module remains
 available and unchanged. Use `option.is_some[T]` and
 `option.value_or[T]` to inspect or recover an option and
@@ -200,6 +201,41 @@ compiler/modules/build -o generic-fn examples/modules/generic_functions/{lib,app
 
 It prints `A`. No inference, general type constraints, arbitrary type
 arguments or higher-order generic parameters are implemented here.
+
+### Explicit local nominal specialization
+
+A private unary enum or struct template can also be instantiated with a
+previously declared local nominal type using a top-level `specialize`
+directive. Declare the concrete type and template first, then specialize
+before referring to the instance. No extra scalar instances are introduced
+by this directive.
+
+```insi
+module app
+struct Point
+    x: int
+enum Option[T]
+    some(T)
+    none
+specialize Option[Point]
+fn main(n)
+    let p = Option[Point].some(Point(65))
+    let sent = send(0,p.some.x)
+    1
+```
+
+Each explicit instance is private to its declaring module, checked
+independently from scalar instances and from other nominal arguments. It
+consumes one of the existing 32 enum or 28 struct slots and uses the same
+immutable arena as other native nominal types. The build rejects duplicates,
+unknown or forward types, qualified arguments, generated identifiers, and
+two-argument nominal specialization. Exporting the specialized type in a
+public signature is not supported. Scalar generic functions and exported
+scalar templates retain their previous behavior; nominal function
+specializations, cross-module generic arguments and recursive expansion
+remain outside this bounded contract. Native and WASI lower the same
+source and source-location map. Run `compiler/modules/test-nominal-generics`
+for the conformance fixture and negative cases.
 
 ## Namespaced scalar-field structs
 
