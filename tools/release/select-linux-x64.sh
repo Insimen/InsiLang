@@ -5,7 +5,7 @@ export LC_ALL=C
 umask 077
 
 contract=linux-x86_64-portable-v4
-compiler=5d74d4037206a10bd339a96e032514a5e0569466373cebb0cff5d1c853557e25
+compiler=f654bb66da6d398f17f64c5afdbdccabcfc78e25d70bd9d0163db9cc4421ea0d
 die() { printf 'InsiLang selection: %s\n' "$*" >&2; exit 2; }
 usage() {
     printf '%s\n' \

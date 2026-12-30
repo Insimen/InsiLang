@@ -813,7 +813,10 @@ fn main(n)
     let output = put(2, origin(n))
     let names = put(3, 128)
     let patches = put(4, 4300)
-    let end = for i in 0..512 with cursor = new_line(0)
+    // Two bounded passes preserve the original bootstrap fold limit.
+    let first = for i in 0..256 with cursor = new_line(0)
+        next_declaration(cursor)
+    let end = for i in 0..256 with cursor = first
         next_declaration(cursor)
     let complete = require(end == n, 7)
     finalize(get(5))

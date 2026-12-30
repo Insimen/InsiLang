@@ -6,7 +6,7 @@ umask 077
 
 contract=linux-x86_64-portable-v4
 seed_name=insic-linux-x64
-pinned_digest=5d74d4037206a10bd339a96e032514a5e0569466373cebb0cff5d1c853557e25
+pinned_digest=f654bb66da6d398f17f64c5afdbdccabcfc78e25d70bd9d0163db9cc4421ea0d
 script_path=tools/release/install-linux-x64.sh
 usage() {
     printf '%s\n' 'Usage: bash tools/release/install-linux-x64.sh --commit COMMIT --prefix NEW_DIRECTORY' \
