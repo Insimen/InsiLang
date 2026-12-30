@@ -42,9 +42,10 @@ security vulnerabilities in public issues; see [SECURITY.md](SECURITY.md).
 
 ## License
 
-By submitting a contribution, you confirm that you have the right to
-submit it and agree that your contribution is licensed under the
-[Apache License 2.0](LICENSE), unless an existing file explicitly uses a
-compatible third-party license. Include attribution and provenance for
-third-party material. Do not submit proprietary or confidential code
-without permission.
+By submitting an original contribution, you confirm that you have the right to
+submit it and agree to license it under both the [MIT License](LICENSE-MIT)
+and the [Apache License 2.0](LICENSE), so recipients may choose either.
+
+Third-party material retains its applicable license. Include its attribution
+and provenance, and do not relicense material without the right to do so.
+Do not submit proprietary or confidential code without permission.
