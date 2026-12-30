@@ -1,0 +1,16 @@
+module app
+use geo
+struct Point
+    x: int
+    y: int
+    state: bool
+fn passthrough(p: geo.Point) -> geo.Point
+    p
+fn main(n)
+    let q = Point(1,2,true)
+    let p = passthrough(geo.Point(30,35,geo.State.yes))
+    if bool(geo.sum(p) == 65) && p.state == geo.State.yes && q.state && bool(geo.create(1,2).y == 2)
+        let sent = send(0,p.x + p.y)
+        1
+    else
+        fail "module structs"

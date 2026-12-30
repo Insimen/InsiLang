@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Module-level scalar-field struct constructors, projections and visibility.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+build=$root/compiler/modules/build
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+cp "$root/examples/modules/structs/"{geo,app}.insi .
+"$build" -o app geo.insi app.insi
+./app < /dev/null | cmp - <(printf A)
+"$build" -o app_again geo.insi app.insi
+cmp app app_again
+"$build" --target wasi -o app.wasm geo.insi app.insi
+wasi_run() {
+    node --no-warnings -e '
+const { WASI }=require("node:wasi"),fs=require("node:fs");
+(async()=>{const w=new WASI({version:"preview1",returnOnExit:true});
+const m=await WebAssembly.compile(fs.readFileSync(process.argv[1]));
+const i=await WebAssembly.instantiate(m,{wasi_snapshot_preview1:w.wasiImport});
+process.exitCode=w.start(i);})().catch(e=>{console.error(e);process.exitCode=1;});' "$1"
+}
+wasi_run app.wasm < /dev/null | cmp - <(printf A)
+# Same flat bytes from native and WASI resolver.
+tr a-f A-F < "$root/compiler/seeds/insic-linux-x64.hex" | basenc --base16 --decode > seed
+grep -F '  insic-linux-x64' "$root/compiler/seeds/SHA256SUMS" | sed 's/  insic-linux-x64$/  seed/' | sha256sum -c
+chmod 700 seed
+cat "$root/stdlib/native/io.insi" "$root/compiler/modules/modules.insi" > resolver.insi
+./seed < resolver.insi > resolve
+chmod 700 resolve
+cat "$root/compiler/core.insi" "$root/compiler/targets/wasm.insi" | ./seed > cross
+chmod 700 cross
+./cross < resolver.insi > resolve.wasm
+cat geo.insi app.insi | ./resolve > flat.insi
+cat geo.insi app.insi | wasi_run resolve.wasm | cmp - flat.insi
+grep -Fx 'struct M01_Point' flat.insi
+grep -Fx 'struct M02_Point' flat.insi
+grep -Fx '    state: M01_State' flat.insi
+grep -Fx '    p.x + p.y' flat.insi
+sed 's/$/\r/' geo.insi > geo-crlf.insi
+sed 's/ -> geo.Point/ - > geo.Point/;s/$/\r/' app.insi > app-crlf.insi
+"$build" -o app_crlf geo-crlf.insi app-crlf.insi
+cmp app app_crlf
+reject() {
+    local token=$1 rc=0; shift
+    "$build" -o none "$@" >stdout 2>stderr || rc=$?
+    [[ $rc -eq 2 && ! -s stdout && ! -e none ]]
+    grep -Fq -- "$token" stderr
+}
+badapp() {
+    printf '%b' "$1" > bad-app.insi
+    reject "$2" geo.insi bad-app.insi
+}
+badapp 'module app\nfn main(n)\n    geo.Point(1,2,geo.State.yes).x\n' 'module error 30'
+badapp 'module app\nuse geo\nfn main(n)\n    geo.Hidden(1).a\n' 'module error 31'
+badapp 'module app\nuse geo\nfn f(p: geo.Hidden)\n    p.a\nfn main(n)\n    n\n' 'module error 31'
+badapp 'module app\nuse geo\nfn main(n)\n    M01_Hidden(1).a\n' 'module error 33'
+badapp 'module app\nuse geo\nfn main(n)\n    M01_Hidden (1).a\n' 'module error 33'
+badapp 'module app\nuse geo\nfn main(n)\n    int(M01_HiddenState.on)\n' 'module error 33'
+# Prior resolver admitted the spelling with a space before the dot. It must fail.
+badapp 'module app\nuse geo\nfn main(n)\n    int(M01_HiddenState . on)\n' 'module error 33'
+badapp 'module app\nuse geo\nfn f(p: M01_Hidden)\n    p.a\nfn main(n)\n    n\n' 'module error 33'
+badapp 'module app\nuse geo\nfn main(n)\n    geo.Point(1,true,geo.State.yes).x\n' 'bad-app.insi:4: compiler error E8'
+badapp 'module app\nuse geo\nfn main(n)\n    geo.Point(1,2,geo.State.yes).missing\n' 'bad-app.insi:4: compiler error E6'
+badapp 'module app\nuse geo\nstruct Point\n    x: int\n    y: int\n    state: geo.State\nfn main(n)\n    geo.sum(Point(1,2,geo.State.yes))\n' 'bad-app.insi:8: compiler error E8'
+badapp 'module app\nenum Hidden\n    x\nexport struct Public\n    field: Hidden\nfn main(n)\n    n\n' 'module error 34'
+badapp 'module app\nstruct Hidden\n    x: int\nexport fn leak(p: Hidden)\n    p.x\nfn main(n)\n    n\n' 'module error 34'
+badapp 'module app\nstruct Hidden\n    x: int\nexport fn leak(n) -> Hidden\n    Hidden(n)\nfn main(n)\n    n\n' 'module error 34'
+badapp 'module app\nstruct Same\n    x: int\nenum Same\n    y\nfn main(n)\n    n\n' 'module error 22'
+badapp 'module app\nstruct Same\n    x: int\nfn Same(n)\n    n\nfn main(n)\n    n\n' 'module error 22'
+badapp 'module app\nuse geo\nstruct Nested\n    p: geo.Point\nfn main(n)\n    n\n' 'bad-app.insi:4: compiler error E16'
+# A bridge returning an imported struct does not re-export its constructor.
+printf '%b' 'module bridge\nuse geo\nexport fn value(n) -> geo.Point\n    geo.create(n,1)\n' > bridge.insi
+printf '%b' 'module app\nuse bridge\nfn main(n)\n    geo.Point(1,2,geo.State.yes).x\n' > transitive.insi
+reject 'module error 30' geo.insi bridge.insi transitive.insi
+# A field access on an inferred returned value does not name or import its type.
+printf '%b' 'module app\nuse bridge\nfn main(n)\n    let sent = send(0,bridge.value(65).x)\n    1\n' > inferred.insi
+"$build" -o inferred geo.insi bridge.insi inferred.insi
+./inferred </dev/null | cmp - <(printf A)
+# The exported field type itself may come from a direct imported enum.
+printf '%b' 'module shade\nexport enum Tone\n    light\n    dark\n' > shade.insi
+printf '%b' 'module color\nuse shade\nexport struct Swatch\n    tone: shade.Tone\n' > color.insi
+printf '%b' 'module app\nuse shade\nuse color\nfn main(n)\n    let p = color.Swatch(shade.Tone.dark)\n    let sent = send(0,int(p.tone))\n    1\n' > field.insi
+"$build" -o imported_field shade.insi color.insi field.insi
+./imported_field </dev/null | cmp - <(printf '\001')
+badapp 'module app\nfn f(M01_Private)\n    n\nfn main(n)\n    n\n' 'module error 33'
+badapp 'module app\nstruct Field\n    M01_Private: int\nfn main(n)\n    n\n' 'module error 33'
+badapp 'module app\nenum Field\n    M01_Private\nfn main(n)\n    n\n' 'module error 33'
+# Aggregate caps match the native core's kind limits.
+{ printf 'module app\n'; for ((i=0;i<16;i++)); do printf 'enum E%d\n    x\n' "$i"; done; for ((i=0;i<12;i++)); do printf 'struct S%d\n    x: E15\n' "$i"; done; printf 'fn main(n)\n    let a = send(0,int(S11(E15.x).x))\n    1\n'; } > maximum.insi
+"$build" -o max_struct maximum.insi
+./max_struct </dev/null | cmp - <(printf '\000')
+{ printf 'module app\n'; for ((i=0;i<13;i++)); do printf 'struct S%d\n    x: int\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > excessive.insi
+reject 'module error 22' excessive.insi
+printf '%s\n' 'PASS: module structs, typed constructors/fields, namespace visibility and deterministic native/WASI builds.'

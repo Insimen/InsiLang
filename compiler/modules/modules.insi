@@ -1,8 +1,8 @@
 // Optional two-pass, build-time resolver. The resulting program has no module runtime.
 // 0 input length, 1 module count, 2 function count, 3 active module, 4 app id,
 // 5 main seen, 6 emission cursor, 7 definitions started, 8 pass (0 index / 1 emit).
-// 9 enum count, 10 current declaration is enum, 11 public signature flag.
-// Enum records at 1100+3*i.
+// 9 enum count, 10 declaration kind (0 fn, 1 enum, 2 struct), 11 public signature flag.
+// 12 struct count, 13 current type export flag. Enum records 1100+3*i, structs 1160+3*i.
 // Module names at 32+id, imports at 64+16*(id-1)+(dep-1), functions at 320+3*i.
 fn stop(code, pos)
     let a = write_int(copy8(0, "MOD "), code)
@@ -28,11 +28,20 @@ fn name_end(p, i)
     else
         i
 
+fn digit(c)
+    c >= 48 && c <= 57
+
+fn mangled(p)
+    ch(p) == 77 && digit(ch(p + 1)) && digit(ch(p + 2)) && ch(p + 3) == 95
+
 fn name_key(p)
-    if ishead(ch(p))
-        p * 64 + name_end(p, p + 1) - p
+    if mangled(p)
+        stop(33, p)
     else
-        stop(10, p)
+        if ishead(ch(p))
+            p * 64 + name_end(p, p + 1) - p
+        else
+            stop(10, p)
 
 fn name_view(key) -> [byte]
     bytes(key / 64, key % 64)
@@ -66,15 +75,23 @@ fn function_slot(m, key)
     for i in 0..get(2) with found = 0
         lookup_fn(i, m, key, found)
 
-fn lookup_enum(i, m, key, found)
-    if found != 0 || get(1100 + 3 * i) != m || same8(name_view(get(1101 + 3 * i)), name_view(key), 0) == 0
+fn lookup_type(i, m, key, found, base)
+    let slot = base + 3 * i
+    if found != 0 || get(slot) != m || same8(name_view(get(slot + 1)), name_view(key), 0) == 0
         found
     else
-        1100 + 3 * i
+        slot
 
 fn enum_slot(m, key)
     for i in 0..get(9) with found = 0
-        lookup_enum(i, m, key, found)
+        lookup_type(i, m, key, found, 1100)
+
+fn struct_slot(m, key)
+    for i in 0..get(12) with found = 0
+        lookup_type(i, m, key, found, 1160)
+
+fn nominal_slot(m, key)
+    enum_slot(m, key) + struct_slot(m, key)
 
 fn import_slot(m, dep)
     64 + 16 * (m - 1) + dep - 1
@@ -166,7 +183,7 @@ fn declare(key, exposed)
     if m == 0 || key % 64 > 44 || reserve(key) || primitive(key)
         stop(22, p)
     else
-        if function_slot(m, key) != 0 || enum_slot(m, key) != 0 || get(2) >= 256
+        if function_slot(m, key) != 0 || nominal_slot(m, key) != 0 || get(2) >= 256
             stop(22, p)
         else
             let loc = 320 + 3 * get(2)
@@ -182,37 +199,47 @@ fn declare(key, exposed)
             else
                 0
 
-fn declare_enum(key, exposed)
+fn declare_type(key, exposed, kind)
     let m = get(3)
     let p = key / 64
     let seen = put(7, 1)
     if m == 0 || key % 64 > 44 || reserve(key) || primitive(key) || eq(key, "text") || eq(key, "main")
         stop(22, p)
     else
-        if enum_slot(m, key) != 0 || function_slot(m, key) != 0 || get(9) >= 16
+        let count_slot = 9 + 3 * (kind == 2)
+        let count = get(count_slot)
+        let cap = 16 - 4 * (kind == 2)
+        if nominal_slot(m, key) != 0 || function_slot(m, key) != 0 || count >= cap
             stop(22, p)
         else
-            let loc = 1100 + 3 * get(9)
+            let loc = 1100 + 60 * (kind == 2) + 3 * count
             let owner = put(loc, m)
             let nm = put(loc + 1, key)
             let pub = put(loc + 2, exposed)
-            put(9, get(9) + 1)
+            put(count_slot, count + 1)
 
-fn enum_definition(p, end, width, exposed)
+fn type_definition(p, end, width, exposed, kind)
     let i = gap(p + width, end)
     let key = name_key(i)
     let j = i + key % 64
-    let active = put(10, 1)
+    let active = put(10, kind)
+    let export_flag = put(13, exposed)
     if tail_ok(j, end) == 0
         stop(11, j)
     else
         if get(8)
             let defined = put(7, 1)
-            let intro = append("enum ")
+            let intro = type_intro(kind)
             let emitted = emit_name(get(3), key)
             append(bytes(j, end - j))
         else
-            declare_enum(key, exposed)
+            declare_type(key, exposed, kind)
+
+fn type_intro(kind)
+    if kind == 1
+        append("enum ")
+    else
+        append("struct ")
 
 fn imported_module(first)
     let mod = module_id(first)
@@ -229,8 +256,16 @@ fn qualified_enum(first, second)
     else
         emit_name(mod, second)
 
-fn local_enum(key)
-    let slot = enum_slot(get(3), key)
+fn qualified_type(first, second)
+    let mod = imported_module(first)
+    let slot = nominal_slot(mod, second)
+    if slot == 0 || get(slot + 2) == 0
+        stop(31, second / 64)
+    else
+        emit_name(mod, second)
+
+fn local_type(key)
+    let slot = nominal_slot(get(3), key)
     if slot == 0
         stop(33, key / 64)
     else
@@ -248,14 +283,14 @@ fn type_token(i, end)
         let j = i + first % 64
         if ch(j) == 46 && ch(j + 1) != 46
             let second = name_key(j + 1)
-            let emitted = qualified_enum(first, second)
+            let emitted = qualified_type(first, second)
             j + 1 + second % 64
         else
             if eq(first, "int") || eq(first, "bool") || eq(first, "text")
                 let copied = append(name_view(first))
                 j
             else
-                let emitted = local_enum(first)
+                let emitted = local_type(first)
                 j
 
 fn header_type(i, p, end)
@@ -280,8 +315,13 @@ fn header_token(i, end)
                     let copied = append_byte(c)
                     i + 1
             else
-                let copied = append_byte(c)
-                i + 1
+                if ishead(c)
+                    let key = name_key(i)
+                    let copied = append(name_view(key))
+                    i + key % 64
+                else
+                    let copied = append_byte(c)
+                    i + 1
 
 fn header_step(i, end, next)
     if i == next
@@ -313,7 +353,7 @@ fn definition(p, end, width, exposed)
 
 fn qualified(first, second)
     let mod = imported_module(first)
-    let slot = function_slot(mod, second)
+    let slot = function_slot(mod, second) + struct_slot(mod, second)
     if slot == 0 || get(slot + 2) == 0
         stop(31, second / 64)
     else
@@ -323,7 +363,7 @@ fn bare(key)
     if reserve(key) || primitive(key)
         append(name_view(key))
     else
-        if function_slot(get(3), key) == 0
+        if function_slot(get(3), key) + struct_slot(get(3), key) == 0
             stop(32, key / 64)
         else
             emit_name(get(3), key)
@@ -345,10 +385,14 @@ fn identifier(i, end)
                 let copied = append(name_view(member))
                 k + 1 + member % 64
             else
-                let resolved = local_enum(first)
-                let dot = append_byte(46)
-                let copied = append(name_view(second))
-                k
+                if enum_slot(get(3), first)
+                    let resolved = local_type(first)
+                    let dot = append_byte(46)
+                    let copied = append(name_view(second))
+                    k
+                else
+                    let copied = append(bytes(i, k - i))
+                    k
     else
         let call = ch(gap(j, end)) == 40
         if call
@@ -398,10 +442,16 @@ fn row(p, end)
                 stop(11, p)
             else
                 if get(8)
-                    if get(10)
+                    if get(10) == 1
+                        let member = name_key(q)
                         append(bytes(p, end - p))
                     else
-                        body(p, end)
+                        if get(10) == 2
+                            let public = put(11, get(13))
+                            let field = header(p, end)
+                            put(11, 0)
+                        else
+                            body(p, end)
                 else
                     0
         else
@@ -418,12 +468,18 @@ fn row(p, end)
                             definition(p, end, 10, 1)
                         else
                             if match_at(p, end, "enum ")
-                                enum_definition(p, end, 5, 0)
+                                type_definition(p, end, 5, 0, 1)
                             else
                                 if match_at(p, end, "export enum ")
-                                    enum_definition(p, end, 12, 1)
+                                    type_definition(p, end, 12, 1, 1)
                                 else
-                                    stop(11, p)
+                                    if match_at(p, end, "struct ")
+                                        type_definition(p, end, 7, 0, 2)
+                                    else
+                                        if match_at(p, end, "export struct ")
+                                            type_definition(p, end, 14, 1, 2)
+                                        else
+                                            stop(11, p)
 
 fn line_at(p)
     let e = find8(bytes(0, get(0)), p, get(0), 10)
