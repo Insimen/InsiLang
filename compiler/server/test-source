@@ -11,6 +11,9 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 build=$root/compiler/server/build-source
 bash "$root/compiler/tools/test-compact" "$ic"
+bash "$root/compiler/tools/test-shorten" "$ic"
+"$ic" < "$root/compiler/tools/compact.insi" > "$work/compact"
+chmod 700 "$work/compact"
 "$ic" < "$root/compiler/tools/pack.insi" > "$work/old-pack"
 chmod 700 "$work/old-pack"
 reject() {
@@ -35,6 +38,12 @@ for target in linux-x64 arm64 windows-x64; do
         arm64) units=(compiler/core.insi compiler/targets/arm64.insi compiler/server/arm-{numeric,runtime}.insi);;
         windows-x64) units=(compiler/core.insi compiler/targets/x64.insi compiler/server/{numeric,random,windows}.insi);;
     esac
+    for unit in "${units[@]}"; do "$work/compact" < "$root/$unit"; done > "$work/$target-compact"
+    if (( $(wc -c < "$work/$target-compact") <= 65536 )); then
+        "$ic" < "$work/$target-compact" | cmp - "$work/$target-cross"
+        "$work/$target-cross" < "$work/$target-compact" | cmp - "$work/$target-first"
+        printf 'PASS: %s compact and abbreviated source emit identical host and target bytes.\n' "$target"
+    fi
     for unit in "${units[@]}"; do "$work/old-pack" < "$root/$unit"; done > "$work/$target-old"
     if (( $(wc -c < "$work/$target-old") <= 65536 )); then
         "$ic" < "$work/$target-old" | cmp - "$work/$target-cross"
@@ -65,7 +74,7 @@ cp "$root/compiler/core.insi" "$fixture/compiler/"
 cp "$root/compiler/targets/"{x64,elf-x64}.insi "$fixture/compiler/targets/"
 cp "$root/compiler/server/"{numeric,random,runtime,workers}.insi "$fixture/compiler/server/"
 cp "$build" "$fixture/compiler/server/"
-cp "$root/compiler/tools/compact.insi" "$fixture/compiler/tools/"
+cp "$root/compiler/tools/"{compact,shorten}.insi "$fixture/compiler/tools/"
 raw=$(wc -c < "$work/raw-x64")
 if (( raw <= 65536 )); then
     padding=$((65536 - raw + 8))
@@ -75,6 +84,8 @@ raw_fixture=$(cat "$fixture"/compiler/core.insi "$fixture"/compiler/targets/{x64
 test "$raw_fixture" -gt 65536
 "$fixture/compiler/server/build-source" linux-x64 "$ic" | cmp - "$work/linux-x64.insi"
 # Failure after validating a real checkout may not publish partial output.
+printf '\nfn QZ01(n)\n    n\n' >> "$fixture/compiler/core.insi"
+reject 'identifier packing failed' "$fixture/compiler/server/build-source" linux-x64 "$ic"
 head -c 65537 /dev/zero > "$fixture/compiler/core.insi"
 reject 'source exceeds portable input limit' "$fixture/compiler/server/build-source" linux-x64 "$ic"
 cat > "$work/bad-compiler" <<'MOCK'

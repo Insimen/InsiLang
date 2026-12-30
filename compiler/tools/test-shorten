@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Test the bootstrap-specific fixed identifier aliases using a verified compiler.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+[[ $# == 1 && -f $1 && -x $1 ]] || { echo 'usage: test-shorten VERIFIED_COMPILER' >&2; exit 2; }
+ic=$1
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+"$ic" < "$root/compiler/tools/shorten.insi" > "$work/shorten"
+chmod 700 "$work/shorten"
+# Every entry must have a distinct spelling and expected two-digit alias.
+grep -Eo '[0-9]+ \* same8\(t,"[A-Za-z_][A-Za-z0-9_]*",0\)' "$root/compiler/tools/shorten.insi" |
+    sed -E 's/^([0-9]+) \* same8\(t,"([^"]+)",0\)$/\1 \2/' > "$work/table"
+awk '
+    $1 != NR || $1 > 99 || length($2) <= 4 || seen[$2]++ {exit 1}
+    END {if (NR < 1) exit 1}
+' "$work/table"
+awk '{print $2}' "$work/table" > "$work/words"
+awk '{printf "QZ%02d\n",$1}' "$work/table" > "$work/aliases"
+"$work/shorten" < "$work/words" | cmp - "$work/aliases"
+cat > "$work/source" <<'INSI'
+fn x64_bytes(value)
+    value + 1
+fn main(n)
+    let value = x64_bytes(4)
+    let values = value + 60 // QZ12 x64_bytes value
+    let text = "value QZ12 x64_bytes"
+    let out = copy8(0,text)
+    let written = send(out,values)
+    out + 1
+INSI
+cat > "$work/expected" <<'INSI'
+fn QZ01(QZ12)
+    QZ12 + 1
+fn main(n)
+    let QZ12 = QZ01(4)
+    let values = QZ12 + 60 // QZ12 x64_bytes value
+    let text = "value QZ12 x64_bytes"
+    let out = copy8(0,text)
+    let written = send(out,values)
+    out + 1
+INSI
+"$work/shorten" < "$work/source" | cmp - "$work/expected"
+"$ic" < "$work/source" > "$work/raw"
+"$ic" < "$work/expected" | cmp - "$work/raw"
+chmod 700 "$work/raw"
+"$work/raw" </dev/null | cmp - <(printf 'value QZ12 x64_bytesA')
+sed 's/$/\r/' "$work/source" | "$work/shorten" | cmp - <(sed 's/$/\r/' "$work/expected")
+printf '0xDEADBEEF 12345 x64_bytesX value2 value' | "$work/shorten" | cmp - <(printf '0xDEADBEEF 12345 x64_bytesX value2 QZ12')
+reject() {
+    local rc=0
+    printf '%b' "$1" | "$work/shorten" > "$work/rejected" 2> "$work/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$work/rejected"
+}
+reject 'let value = 1\nlet QZ12 = 2\n'
+reject 'let QZOther = 1\n'
+reject 'let value = "unterminated\n'
+reject "$(printf 'a%.0s' {1..65})"
+printf '%s\n' 'PASS: injective aliases, reserved namespace, literal/comment bytes, numeric words, CRLF, bounds and withholding.'

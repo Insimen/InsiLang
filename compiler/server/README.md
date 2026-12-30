@@ -59,9 +59,9 @@ chmod 700 "$server"
 cmp "$server" "$work/server2"
 ```
 
-The source assembler builds the InsiLang packer from the verified seed,
-packs each source module independently and enforces the 65,536-byte portable
-limit before emitting the combined source. The portable seed first builds a
+The source assembler builds two InsiLang packing passes from the verified seed,
+packs and abbreviates internal identifiers in each source module independently,
+and enforces the 65,536-byte portable limit before emitting the combined source. The portable seed first builds a
 cross-compiler; the next two builds run with the server runtime and reproduce
 identical compiler bytes. Packing leaves the original source intact. The [target
 instructions](../targets/README.md) also describe how to bootstrap
