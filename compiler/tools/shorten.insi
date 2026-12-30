@@ -23,7 +23,9 @@ fn alias_id(t: [byte])
     let part6 = 49 * same8(t,"num_element",0) + 50 * same8(t,"runtime_offset",0) + 51 * same8(t,"rand_broadcast",0) + 52 * same8(t,"expect",0) + 53 * same8(t,"result",0) + 54 * same8(t,"copy_message",0) + 55 * same8(t,"label",0) + 56 * same8(t,"symbol_bucket",0)
     let part7 = 57 * same8(t,"find_function",0) + 58 * same8(t,"patch_call_at",0) + 59 * same8(t,"arm_view_base",0) + 60 * same8(t,"num_return",0) + 61 * same8(t,"compare",0) + 62 * same8(t,"entry",0) + 63 * same8(t,"an_result",0) + 64 * same8(t,"limit",0)
     let part8 = 65 * same8(t,"nominal_kind",0) + 66 * same8(t,"output",0) + 67 * same8(t,"arm_view_limit",0) + 68 * same8(t,"empty",0) + 69 * same8(t,"delta",0)
-    part0 + part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8
+    let part9 = 70 * same8(t,"member_kind",0) + 71 * same8(t,"load_value",0) + 72 * same8(t,"bind_value",0) + 73 * same8(t,"branch_start",0) + 74 * same8(t,"branch_else",0) + 75 * same8(t,"branch_end",0) + 76 * same8(t,"return_value",0) + 77 * same8(t,"payload_read",0)
+    let part10 = 78 * same8(t,"match_compare",0) + 79 * same8(t,"payload_tag",0)
+    part0 + part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8 + part9 + part10
 
 fn carry(next,out)
     next * 1048576 + out

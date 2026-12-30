@@ -1,0 +1,81 @@
+enum R
+    ok(int)
+    err(int)
+struct Point
+    x: int
+struct Problem
+    code: int
+enum S
+    err(Problem)
+    ok(Point)
+enum B
+    ok(bool)
+    err(bool)
+fn step(n) -> R
+    let counted = put(1,get(1)+1)
+    if n
+        R.ok(n)
+    else
+        R.err(9)
+fn chain(n) -> R
+    let a = try step(n)
+    let b = try step(a-1)
+    let complete = put(2,get(2)+1)
+    R.ok(a+b)
+fn read_r(r: R)
+    match r
+        case ok(v)
+            v
+        case err(e)
+            0-e
+fn point(n) -> S
+    if n
+        S.ok(Point(n))
+    else
+        S.err(Problem(7))
+fn twice(n) -> S
+    if n<0
+        S.err(Problem(8))
+    else
+        let p = try point(n)
+        S.ok(Point(p.x*2))
+fn read_s(s: S)
+    match s
+        case ok(p)
+            p.x
+        case err(e)
+            0-e.code
+fn flag(v: bool) -> B
+    if v
+        B.ok(v)
+    else
+        B.err(v)
+fn flip(v: bool) -> B
+    let a = try flag(v)
+    B.ok(a==false)
+fn read_b(b: B)
+    match b
+        case ok(v)
+            int(v)+1
+        case err(e)
+            int(e)-1
+fn try(n)
+    n+1
+fn old(n)
+    let x = try(n)
+    let try = x
+    let y = try + 1
+    y
+fn main(n)
+    let one = read_r(chain(0))
+    let calls1 = get(1)
+    let two = read_r(chain(1))
+    let calls2 = get(1)
+    let three = read_r(chain(2))
+    let calls3 = get(1)
+    let success = bool(one==0-9) && bool(two==0-9) && bool(three==3) && bool(calls1==1) && bool(calls2==3) && bool(calls3==5) && bool(get(2)==1)
+    if success && bool(read_s(twice(3))==6) && bool(read_s(twice(0))==0-7) && bool(read_s(twice(0-1))==0-8) && bool(read_b(flip(true))==1) && bool(read_b(flip(false))==0-1) && bool(old(63)==65)
+        let out = send(0,65)
+        1
+    else
+        fail "result"

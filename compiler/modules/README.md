@@ -246,6 +246,38 @@ instantiation, and arbitrary type inference remain outside this contract. Native
 source and source-location map. Run `compiler/modules/test-nominal-generics`
 for the conformance fixture and negative cases.
 
+### Recoverable result propagation
+
+Use `let value = try expression` inside a function returning the same exact
+nominal enum as the expression. The enum must have exactly two payload
+variants named `ok` and `err`, in either declaration order. The expression
+runs once. An `err` immediately returns its original enum value and skips the
+rest of the function; an `ok` binds its payload with the declared type.
+
+```insi
+module app
+enum Result[T,E]
+    ok(T)
+    err(E)
+fn double(r: Result[int,int]) -> Result[int,int]
+    let value = try r
+    Result[int,int].ok(value * 2)
+fn main(n)
+    match double(Result[int,int].ok(32))
+        case ok(v)
+            v
+        case err(e)
+            0
+```
+
+The same rule works for explicitly specialized nominal generic functions,
+including mixed scalar and nominal payloads. No automatic conversion between
+different result types or implicit catching of runtime traps occurs. The
+binding consumes two local slots (hidden scrutinee and payload); it can be
+used in a function body or terminal branch. The contextual `try` form
+requires a space and a non-parenthesized expression; existing `try(...)`
+calls and local variables named `try` are unchanged.
+
 ## Namespaced scalar-field structs
 
 Use `struct` for a private type or `export struct` for an imported type
