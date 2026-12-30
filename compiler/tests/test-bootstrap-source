@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Direct local check of the seven portable source assemblies.
+set -euo pipefail
+export LC_ALL=C
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+[[ $# == 1 && -f $1 && -x $1 ]] || { echo 'usage: test-bootstrap-source VERIFIED_HOST_COMPILER' >&2; exit 2; }
+ic=$1
+case $ic in /*) ;; *) ic=$PWD/$ic;; esac
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+build=$root/compiler/build-source
+reject() {
+    local expected=$1 rc=0; shift
+    "$@" > "$work/rejected" 2> "$work/error" || rc=$?
+    [[ $rc == 2 && ! -s $work/rejected ]]
+    grep -Fq "$expected" "$work/error"
+}
+for target in insic-linux-x64 insic-arm64 insic.wasm insic.exe libinsi.so insic-macos.o insic-ios.o; do
+    case $target in
+        insic-linux-x64) names=(x64 elf-x64 linux-x64);;
+        insic-arm64) names=(arm64 elf-arm64 linux-android);;
+        insic.wasm) names=(wasm);;
+        insic.exe) names=(x64 windows);;
+        libinsi.so) names=(arm64 android-lib);;
+        insic-macos.o) names=(arm64 apple macos);;
+        insic-ios.o) names=(arm64 apple ios);;
+    esac
+    { cat "$root/compiler/core.insi"; for n in "${names[@]}"; do cat "$root/compiler/targets/$n.insi"; done; } > "$work/raw"
+    "$build" "$target" "$ic" > "$work/unit"
+    "$build" "$target" "$ic" | cmp - "$work/unit"
+    bytes=$(wc -c < "$work/unit")
+    (( bytes > 0 && bytes <= 65536 ))
+    "$ic" < "$work/unit" > "$work/cross"
+    chmod 700 "$work/cross"
+    "$work/cross" < "$work/unit" > "$work/$target"
+    "$work/cross" < "$work/unit" | cmp - "$work/$target"
+    if (( $(wc -c < "$work/raw") <= 65536 )); then
+        "$ic" < "$work/raw" | cmp - "$work/cross"
+        "$work/cross" < "$work/raw" | cmp - "$work/$target"
+    fi
+    grep -F "  $target" "$root/compiler/seeds/SHA256SUMS" | (cd "$work" && sha256sum --check --strict)
+    printf '%s: raw=%s packed=%s headroom=%s\n' "$target" "$(wc -c < "$work/raw")" "$bytes" "$((65536-bytes))"
+done
+reject 'unsupported portable target' "$build" unknown "$ic"
+reject 'unsupported portable target' "$build" linux-x64 "$ic"
+reject 'not an executable file' "$build" insic.wasm "$work/missing"
+reject 'wide input is reserved' "$root/compiler/server/build-source" --portable --wide insic.wasm "$ic"
+fixture=$work/fixture
+mkdir -p "$fixture/compiler/"{server,tools,targets}
+cp "$build" "$root/compiler/core.insi" "$fixture/compiler/"
+cp "$root/compiler/server/build-source" "$fixture/compiler/server/"
+cp "$root/compiler/tools/"{compact,shorten}.insi "$fixture/compiler/tools/"
+cp "$root/compiler/targets/wasm.insi" "$fixture/compiler/targets/"
+"$build" insic.wasm "$ic" > "$work/wasm"
+# Add a long comment to the backend rather than the nearly full frontend.
+raw=$(cat "$fixture/compiler/core.insi" "$fixture/compiler/targets/wasm.insi" | wc -c)
+padding=$((65536 - raw + 32))
+if (( padding > 0 )); then
+    printf '\n// %0*d\n' "$padding" 0 >> "$fixture/compiler/targets/wasm.insi"
+fi
+test "$(cat "$fixture/compiler/core.insi" "$fixture/compiler/targets/wasm.insi" | wc -c)" -gt 65536
+"$fixture/compiler/build-source" insic.wasm "$ic" | cmp - "$work/wasm"
+printf '\nfn QZ01(n)\n    n\n' >> "$fixture/compiler/targets/wasm.insi"
+reject 'identifier packing failed' "$fixture/compiler/build-source" insic.wasm "$ic"
+head -c 65537 /dev/zero > "$fixture/compiler/targets/wasm.insi"
+reject 'source exceeds portable input limit' "$fixture/compiler/build-source" insic.wasm "$ic"
+head -c 65537 /dev/zero > "$fixture/compiler/tools/compact.insi"
+cp "$root/compiler/targets/wasm.insi" "$fixture/compiler/targets/"
+reject 'source exceeds portable input limit' "$fixture/compiler/build-source" insic.wasm "$ic"
+printf '%s\n' 'PASS: seven pinned portable artifacts, bounded snapshots, deterministic packing, and no partial output on refusal.'

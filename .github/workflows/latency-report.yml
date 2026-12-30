@@ -6,6 +6,9 @@ on:
       - compiler/modules/**
       - compiler/seeds/**
       - compiler/core.insi
+      - compiler/build-source
+      - compiler/server/build-source
+      - compiler/tools/**
       - compiler/targets/wasm.insi
       - stdlib/native/io.insi
       - .github/workflows/latency-report.yml
@@ -16,6 +19,9 @@ on:
       - compiler/modules/**
       - compiler/seeds/**
       - compiler/core.insi
+      - compiler/build-source
+      - compiler/server/build-source
+      - compiler/tools/**
       - compiler/targets/wasm.insi
       - stdlib/native/io.insi
       - .github/workflows/latency-report.yml

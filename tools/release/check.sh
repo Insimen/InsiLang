@@ -66,25 +66,9 @@ tr 'a-f' 'A-F' < "$seed_dir/$host.hex" | basenc --base16 --decode > "$work/seed"
 match_digest "$host" "$work/seed"
 chmod 700 "$work/seed"
 targets=(insic-linux-x64 insic-arm64 insic.wasm insic.exe libinsi.so insic-macos.o insic-ios.o)
-source_for() {
-    local -a names
-    case "$1" in
-        insic-linux-x64) names=(x64 elf-x64 linux-x64) ;;
-        insic-arm64) names=(arm64 elf-arm64 linux-android) ;;
-        insic.wasm) names=(wasm) ;;
-        insic.exe) names=(x64 windows) ;;
-        libinsi.so) names=(arm64 android-lib) ;;
-        insic-macos.o) names=(arm64 apple macos) ;;
-        insic-ios.o) names=(arm64 apple ios) ;;
-        *) die "unexpected target: $1" ;;
-    esac
-    cat -- "$root/compiler/core.insi"
-    local name
-    for name in "${names[@]}"; do cat -- "$root/compiler/targets/$name.insi"; done
-}
 printf 'OK\n' > "$work/expected.stdout"
 for target in "${targets[@]}"; do
-    source_for "$target" > "$work/unit"
+    "$root/compiler/build-source" "$target" "$work/seed" > "$work/unit"
     # Each compiler below runs on this host and emits its chosen target.
     "$work/seed" < "$work/unit" > "$work/cross"
     chmod 700 "$work/cross"
@@ -137,6 +121,7 @@ for target in "${targets[@]}"; do
         printf 'RAN WASI Preview 1 self-rebuild and guest language check\n'
     fi
 done
+bash "$root/compiler/tests/test-bootstrap-source" "$work/seed"
 bash "$root/compiler/device/test-packagers" "$work/seed"
 if [[ -z $runner ]]; then printf '%s\n' 'SKIP WASI execution (cross-build verified)' ; fi
 printf '%s\n' 'NOT TESTED HERE: other native hosts, Android/iOS device loading, signing, GUI and production readiness.'

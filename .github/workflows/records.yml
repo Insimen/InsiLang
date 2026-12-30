@@ -95,16 +95,16 @@ jobs:
             *) exit 1 ;;
           esac
           cross_compile() {
-            cat compiler/core.insi "$@" | "./$seed" > cross
+            compiler/build-source "$1" "./$seed" | "./$seed" > cross
             chmod 700 cross
             ./cross < generator.insi > gen.bin
             ./cross < inventory.insi > app.bin
             test -s gen.bin && test -s app.bin
           }
-          cross_compile compiler/targets/{x64,elf-x64,linux-x64}.insi
-          cross_compile compiler/targets/{x64,windows}.insi
-          cross_compile compiler/targets/{arm64,elf-arm64,linux-android}.insi
-          cross_compile compiler/targets/{arm64,android-lib}.insi
-          cross_compile compiler/targets/{arm64,apple,macos}.insi
-          cross_compile compiler/targets/{arm64,apple,ios}.insi
-          cross_compile compiler/targets/wasm.insi
+          cross_compile insic-linux-x64
+          cross_compile insic.exe
+          cross_compile insic-arm64
+          cross_compile libinsi.so
+          cross_compile insic-macos.o
+          cross_compile insic-ios.o
+          cross_compile insic.wasm

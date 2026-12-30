@@ -26,7 +26,7 @@ wasi_run app.wasm </dev/null | cmp - <(printf A)
 tr a-f A-F < "$root/compiler/seeds/insic-linux-x64.hex" | basenc --base16 --decode > seed
 grep -F '  insic-linux-x64' "$root/compiler/seeds/SHA256SUMS" | sed 's/  insic-linux-x64$/  seed/' | sha256sum -c
 chmod 700 seed
-cat "$root/compiler/core.insi" "$root/compiler/targets/wasm.insi" | ./seed > cross; chmod 700 cross
+"$root/compiler/build-source" insic.wasm ./seed | ./seed > cross; chmod 700 cross
 for mode in 0 1; do
     { cat "$root/stdlib/native/io.insi" "$root/compiler/modules/generic.insi"; printf '\nfn map_mode(n)\n    %s\n' "$mode"; } > gen"$mode".insi
     ./seed < gen"$mode".insi > gen"$mode"

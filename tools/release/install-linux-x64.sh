@@ -84,12 +84,13 @@ tr a-f A-F < "$work/seed.hex" | basenc --base16 --decode > "$work/seed" || die '
 check_digest "$work/seed"
 chmod 700 "$work/seed"
 
-{
-    for file in compiler/core.insi compiler/targets/x64.insi compiler/targets/elf-x64.insi compiler/targets/linux-x64.insi; do
-        blob "$file" "$work/part"
-        cat -- "$work/part"
-    done
-} > "$work/portable.insi"
+# Assemble only from immutable pinned objects, including the packer recipe.
+for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/core.insi compiler/targets/{x64,elf-x64,linux-x64}.insi; do
+    mkdir -p "$work/snapshot/$(dirname "$file")"
+    blob "$file" "$work/snapshot/$file"
+done
+chmod 700 "$work/snapshot/compiler/"{build-source,server/build-source}
+"$work/snapshot/compiler/build-source" "$seed_name" "$work/seed" > "$work/portable.insi" || die 'could not assemble pinned portable compiler'
 "$work/seed" < "$work/portable.insi" > "$work/first" || die 'could not rebuild the portable compiler'
 check_digest "$work/first"
 chmod 700 "$work/first"

@@ -8,21 +8,21 @@ integer operations, views, arrays, loops, function calls and I/O.
 
 ## Build a first module
 
-Use the repository root and the [verified Linux compiler](../README.md#reproduce-the-compiler)
+Use the repository root and the [current verified Linux compiler](README.md#build-all-formats-from-the-earlier-linux-compiler)
 from the same terminal session. If you already have a trusted
-`insic.wasm` and the matching source, you can go straight to rebuilding
+`insic.wasm` and the matching assembled source, you can go straight to rebuilding
 with a WASI runtime.
 
 ```sh
 set -euo pipefail
-cat compiler/core.insi compiler/targets/wasm.insi > "$work/wasm.insi"
+compiler/build-source insic.wasm "$work/insic" > "$work/wasm.insi"
 "$work/insic" < "$work/wasm.insi" > "$work/to-wasm"
 chmod 700 "$work/to-wasm"
 "$work/to-wasm" < "$work/wasm.insi" > "$work/insic.wasm"
 ```
 
 The intermediate `to-wasm` runs on Linux. Its output `insic.wasm` runs
-on a WebAssembly host. Transfer that module and the two source files
+on a WebAssembly host. Transfer that module and the assembled source unit
 to another WASI host to rebuild there.
 
 ## Rebuild inside WebAssembly
@@ -76,7 +76,7 @@ emits another target. To repeat the round trip on Linux x86-64, use
 the [x64 backend](x64.insi) and [Linux runtime](linux-x64.insi).
 
 ```sh
-cat compiler/core.insi compiler/targets/x64.insi compiler/targets/elf-x64.insi compiler/targets/linux-x64.insi > "$work/linux.insi"
+compiler/build-source insic-linux-x64 "$work/insic" > "$work/linux.insi"
 wasmedge "$work/stage2.wasm" < "$work/linux.insi" > "$work/to-linux.wasm"
 wasmedge "$work/to-linux.wasm" < "$work/linux.insi" > "$work/linux-from-wasm"
 "$work/insic" < "$work/linux.insi" > "$work/to-linux"
