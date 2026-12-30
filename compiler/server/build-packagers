@@ -4,11 +4,20 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 die() { printf 'ARM64 packagers: %s\n' "$*" >&2; exit 2; }
-[[ $# == 2 && -x $1 && -f $1 && -d $2 ]] || die 'usage: build-packagers VERIFIED_HOST_COMPILER OUTPUT_DIRECTORY'
+device=0
+if [[ ${1:-} == --device ]]; then
+    device=1
+    shift
+fi
+[[ $# == 2 && -x $1 && -f $1 && -d $2 ]] || die 'usage: build-packagers [--device] VERIFIED_HOST_COMPILER OUTPUT_DIRECTORY'
 ic=$1
 case $ic in /*) ;; *) ic=$PWD/$ic;; esac
 out=$(cd "$2" && pwd -P)
-[[ ! -e $out/host && ! -e $out/shared-host ]] || die 'output files already exist'
+programs=(host shared-host)
+if (( device )); then programs=(build-check build-probe); fi
+for program in "${programs[@]}"; do
+    [[ ! -e $out/$program && ! -L $out/$program ]] || die 'output files already exist'
+done
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 work=$(mktemp -d "$out/.packagers.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -33,11 +42,15 @@ bash "$root/compiler/server/bootstrap-source" "$target" > "$work/compiler.insi"
 link_command "$work/compiler.build" "$work/compiler"
 cat "$root"/stdlib/native/{binary,io}.insi "$root"/compiler/targets/{elf-arm64,apple}.insi "$root"/compiler/server/arm-{cli,host}.insi > "$work/host.insi"
 cat "$root"/stdlib/native/{binary,io}.insi "$root"/compiler/targets/android-lib.insi "$root"/compiler/server/arm-android.insi > "$work/shared-host.insi"
+if (( device )); then
+    cat "$root"/stdlib/native/{binary,io}.insi "$root"/compiler/device/ios-check.insi > "$work/build-check.insi"
+    cat "$root"/stdlib/native/{binary,io}.insi "$root"/compiler/targets/apple.insi "$root"/compiler/device/apple-probe.insi > "$work/build-probe.insi"
+fi
 if [[ $target == arm64 ]]; then
     "$ic" < "$work/host.insi" > "$work/bootstrap.build"
     link_command "$work/bootstrap.build" "$work/bootstrap"
 fi
-for program in host shared-host; do
+for program in "${programs[@]}"; do
     "$work/compiler" < "$work/$program.insi" > "$work/$program.raw"
     test -s "$work/$program.raw" || die 'empty native packager'
     if [[ $target == arm64 ]]; then
@@ -50,8 +63,10 @@ for program in host shared-host; do
     link_command "$work/$program.build" "$work/$program"
 done
 # Verify both outputs before publishing either; refuse clobbering concurrent builds.
-ln "$work/host" "$out/host" 2>/dev/null || die 'could not publish host without clobbering'
-if ! ln "$work/shared-host" "$out/shared-host" 2>/dev/null; then
-    rm -f "$out/host"
-    die 'could not publish shared-host without clobbering'
+first=${programs[0]}
+second=${programs[1]}
+ln "$work/$first" "$out/$first" 2>/dev/null || die 'could not publish first packager without clobbering'
+if ! ln "$work/$second" "$out/$second" 2>/dev/null; then
+    rm -f "$out/$first"
+    die 'could not publish second packager without clobbering'
 fi

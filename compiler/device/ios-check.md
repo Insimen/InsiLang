@@ -18,14 +18,17 @@ a modular InsiLang compiler running on any native host can compile the
 generator. Its output format is always iOS ARM64.
 
 ```sh
-cat stdlib/native/binary.insi stdlib/native/io.insi compiler/device/ios-check.insi |
-    "$work/insic-linux-x64" > "$work/ios-check"
-chmod 700 "$work/ios-check"
-"$work/ios-check" < "$work/ios.insi" > "$work/runner.o"
-"$work/ios-check" < "$work/insic-ios.o" > "$work/reference.o"
+bash compiler/server/build-packagers --device "$work/insic-linux-x64" "$work"
+"$work/build-check" < "$work/ios.insi" > "$work/runner.o"
+"$work/build-check" < "$work/insic-ios.o" > "$work/reference.o"
 ```
 
-The two invocations keep each input under the 65,536-byte limit.
+Only compiler source is bounded to 65,536 bytes. The native host packager
+accepts trusted reference objects up to 1 MiB, and the probe accepts the
+same object plus bounded fixture overhead (4 KiB). These are host tools;
+the device compiler input limit and workspace are unchanged. Run
+`compiler/device/test-packagers VERIFIED_HOST_COMPILER` to check
+reference payloads, platform tags and oversize rejection.
 The runner's source starts at file offset 656. The complete reference
 object starts at file offset 408 of `reference.o`. Each payload has a
 little-endian 64-bit length immediately before it. Check both inputs

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Native wide host packagers; device language input remains 64 KiB.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+[[ $# == 1 && -x $1 ]] || { echo 'usage: test-packagers VERIFIED_HOST_COMPILER' >&2; exit 2; }
+ic=$1
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+bash "$root/compiler/server/build-packagers" --device "$ic" "$work"
+reject() {
+    local rc=0
+    "$work/$1" < "$2" > "$work/rejected" 2> "$work/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$work/rejected"
+}
+# Match each exact seed reference, including objects crossing the old input limit.
+for name in insic-ios.o insic-arm64 libinsi.so; do
+    if command -v basenc >/dev/null 2>&1; then
+        tr 'a-f' 'A-F' < "$root/compiler/seeds/$name.hex" | basenc --base16 --decode > "$work/$name"
+    else
+        xxd -r -p "$root/compiler/seeds/$name.hex" > "$work/$name"
+    fi
+    "$work/build-check" < "$work/$name" > "$work/reference"
+    "$work/build-probe" < "$work/reference" > "$work/probe"
+    cp "$work/reference" "$work/expected"
+    printf '\001\000\000\000\000\000\015\000' | dd of="$work/expected" bs=1 seek=192 conv=notrunc 2>/dev/null
+    cmp "$work/expected" "$work/probe"
+    dd if="$work/reference" bs=1 skip=408 count="$(wc -c < "$work/$name")" 2>/dev/null | cmp - "$work/$name"
+    "$work/build-probe" < "$work/$name" > "$work/mac.o"
+    test -s "$work/mac.o"
+done
+# A 64 KiB source stays admissible; the next byte must fail without publishing.
+dd if=/dev/zero of="$work/limit" bs=65536 count=1 2>/dev/null
+"$work/build-check" < "$work/limit" > "$work/runner"
+test -s "$work/runner"
+printf '\000' >> "$work/limit"
+reject build-check "$work/limit"
+dd if=/dev/zero of="$work/large" bs=1048576 count=1 2>/dev/null
+printf '\000' >> "$work/large"
+reject build-check "$work/large"
+dd if=/dev/zero of="$work/large" bs=1052673 count=1 2>/dev/null
+reject build-probe "$work/large"
+# Never clobber existing packagers.
+if bash "$root/compiler/server/build-packagers" --device "$ic" "$work" > "$work/again" 2>&1; then exit 1; fi
+printf '%s\n' 'PASS: bounded wide device packagers, exact reference bytes/platform changes, 64 KiB source limit and non-clobbering output.'

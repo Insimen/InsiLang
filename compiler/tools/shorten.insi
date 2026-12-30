@@ -35,7 +35,19 @@ fn alias_extra(t: [byte])
     let part1 = 108 * same8(t,"hide_slot",0) + 109 * same8(t,"hex_value",0) + 110 * same8(t,"take_keyword",0) + 111 * same8(t,"struct_construct",0) + 112 * same8(t,"reject_value",0) + 113 * same8(t,"readonly",0) + 114 * same8(t,"num_loop_end",0) + 115 * same8(t,"generic_call",0)
     let part2 = 116 * same8(t,"external_or_user",0) + 117 * same8(t,"bind_accumulator",0) + 118 * same8(t,"pe_u16",0) + 119 * same8(t,"definition_kind",0) + 120 * same8(t,"win_ptr",0) + 121 * same8(t,"struct_kind",0) + 122 * same8(t,"slot_number",0) + 123 * same8(t,"record_lane",0)
     let part3 = 124 * same8(t,"rand_values",0) + 125 * same8(t,"match_cases",0) + 126 * same8(t,"infix_phase",0) + 127 * same8(t,"hex_literal",0) + 128 * same8(t,"enum_values",0) + 129 * same8(t,"byte_kernel",0) + 130 * same8(t,"scope_borrow",0) + 131 * same8(t,"body_result",0)
-    part0 + part1 + part2 + part3
+    part0 + part1 + part2 + part3 + alias_more(t)
+
+fn alias_more(t: [byte])
+    let part0 = 132 * same8(t,"reference_kind",0) + 133 * same8(t,"local",0) + 134 * same8(t,"builtin",0) + 135 * same8(t,"bounded",0) + 136 * same8(t,"win_open",0) + 137 * same8(t,"vector_initial",0) + 138 * same8(t,"user_call",0) + 139 * same8(t,"remainder",0)
+    let part1 = 140 * same8(t,"num_math",0) + 141 * same8(t,"name_end",0) + 142 * same8(t,"letter",0) + 143 * same8(t,"increment",0) + 144 * same8(t,"function_start",0) + 145 * same8(t,"expected",0) + 146 * same8(t,"enum_kind",0) + 147 * same8(t,"enum_construct",0)
+    let part2 = 148 * same8(t,"condition_code",0) + 149 * same8(t,"arguments",0) + 150 * same8(t,"token",0) + 151 * same8(t,"win_arguments",0) + 152 * same8(t,"syntax_reason",0) + 153 * same8(t,"standard_view",0) + 154 * same8(t,"repeat",0) + 155 * same8(t,"pe_primitives",0)
+    let part3 = 156 * same8(t,"parameters",0) + 157 * same8(t,"num_transcend",0) + 158 * same8(t,"match_test",0) + 159 * same8(t,"match_pattern",0) + 160 * same8(t,"line_group",0) + 161 * same8(t,"fixed_slot",0) + 162 * same8(t,"comment",0) + 163 * same8(t,"arena_restore",0)
+    let part4 = 164 * same8(t,"win_ok",0) + 165 * same8(t,"vector_width",0) + 166 * same8(t,"text_literal",0) + 167 * same8(t,"struct_field",0) + 168 * same8(t,"record_entry",0) + 169 * same8(t,"payload_decl",0) + 170 * same8(t,"numeric_init",0) + 171 * same8(t,"numeric_atom",0)
+    let part5 = 172 * same8(t,"new_function",0) + 173 * same8(t,"match_member",0) + 174 * same8(t,"loop_initial",0) + 175 * same8(t,"limit_reason",0) + 176 * same8(t,"function_end",0) + 177 * same8(t,"fold_initial",0) + 178 * same8(t,"exponent",0) + 179 * same8(t,"enum_payload",0)
+    let part6 = 180 * same8(t,"dot8_address",0) + 181 * same8(t,"checked_view",0) + 182 * same8(t,"checked_loop",0) + 183 * same8(t,"builtin_call",0) + 184 * same8(t,"win_fresh",0) + 185 * same8(t,"view_op",0) + 186 * same8(t,"rand_step",0) + 187 * same8(t,"path_tail",0)
+    let part7 = 188 * same8(t,"num_check",0) + 189 * same8(t,"bf_ranges",0) + 190 * same8(t,"win_measure",0) + 191 * same8(t,"win_mapping",0) + 192 * same8(t,"view_length",0) + 193 * same8(t,"update_loop",0) + 194 * same8(t,"type_reason",0) + 195 * same8(t,"try_success",0)
+    let part8 = 196 * same8(t,"try_binding",0) + 197 * same8(t,"struct_type",0) + 198 * same8(t,"scope_begin",0) + 199 * same8(t,"saved",0) + 200 * same8(t,"handle",0)
+    part0 + part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8
 
 fn carry(next,out)
     next * 1048576 + out

@@ -155,3 +155,5 @@ head -c 1073741824 /dev/zero | tr '\000' '\200' | "$work/scale"
 The expected sum is 17,592,186,044,416. One additional byte fails with
 status 2. This limit applies to stdin. Checkpoint mapping uses separate
 64-bit offsets.
+
+Use `compiler/server/build-packagers --device VERIFIED_HOST_COMPILER OUTPUT_DIRECTORY` for the two bounded wide host device verification tools, `build-check` and `build-probe`. Their fixture input limits do not change the portable device compiler source limit. See [device verification](../device/ios-check.md).
