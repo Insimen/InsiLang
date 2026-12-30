@@ -3,7 +3,7 @@
 InsiLang native compiler. One process compiles one source buffer.
 Slots 0..9 hold input size, cursor, code size, symbol end, relocation end,
 entry address, parameter count, bound names, extension count and result type.
-Names/kinds 16..38 and 48..70; scoped flag 71, borrowed origin 87; proven caller-owned locals 88..110; current expression provenance 111.
+Names/kinds 16..38 and 48..70; scoped flag 71, borrowed origin 87; local ownership/provenance states 88..110; current expression provenance 111.
 Target kernel slots 72..86; functions start at 128.
 Function records 128..1663, buckets 1664..1919, result-kind plus 64 times the scoped origin parameter index plus 1024 times the scoped declaration flag at slot+2560, links at slot+2561.
 Extension records 1920..2047; kinds and links end at 4222.
@@ -26,7 +26,7 @@ Reject forged views before target dispatch.
 The loop stack holds index, exclusive limit and accumulator or vector address.
 
 Provenance is compiler-only metadata. Expression entry clears slot 111;
-a local load establishes the local's proof, immutable projection preserves
+a local load establishes the local's proof only when its state is 1, immutable projection preserves
 it, and non-reference result kinds clear it. Infix operations, grouping,
 constructors, arrays, vector loops and casts cannot establish a proof.
 Function metadata encodes the declared origin parameter index (zero means
@@ -53,3 +53,14 @@ region: x64 private vectors occupy 0x6a0000..0x700000 (output begins at
 The ARM64 embedding ABI requires disjoint host buffers. Mark/restore uses
 the hidden stack slot; checked typed vectors cannot be cast or stored as
 scalar pointers. Checked scalar I/O and scratch slots are not purity claims.
+
+Local metadata states: 0 ordinary immutable value (unproven origin),
+1 caller-rooted reference, 2 fresh unaliased integer vector eligible for
+transfer, 3 consumed binding. State 2 is assigned only by direct array or
+vector-loop initialization or a checked move. Every ordinary variable use
+clears state 2 conservatively, even a read; it never becomes origin proof.
+A contextual top-level `let dst = move src` checks state 2 and integer-vector
+kind, emits a normal pointer load, sets src to state 3 and dst to state 2.
+A state-3 local cannot be loaded; neither branches nor match cases can move
+values in this version. The transfer uses no runtime copy or deallocation.
+The hidden scope mark and caller-origin checks remain independent.

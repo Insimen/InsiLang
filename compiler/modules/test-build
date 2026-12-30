@@ -46,6 +46,15 @@ printf '%b' 'module app\r\nuse lib\r\n\r\n// keep this location\r\nfn main(n)\r\
 reject '-app.insi:6:9: module error 31' -o none -- 'my lib.insi' -app.insi
 grep -Eq '^MOD 31 [0-9]+$' stderr; [[ ! -e none ]]
 
+# The contextual move remains intact after namespacing and source mapping.
+printf '%s\n' 'module local' 'export fn move(n)' '    n+1' > local-move-lib.insi
+printf '%s\n' 'module app' 'use local' 'fn main(n)' '    let a=[local.move(64)]' '    let b=move a' '    let sent=send(0,at(b,0))' '    1' > local-move-app.insi
+"$build" -o local-move -- local-move-lib.insi local-move-app.insi
+./local-move </dev/null | cmp - <(printf A)
+printf '%s\n' 'module app' 'fn main(n)' '    let a=[65]' '    let b=move a' '    at(a,0)' > local-move-bad.insi
+reject 'local-move-bad.insi:5: compiler error E23' -o invalid-move -- local-move-bad.insi
+[[ ! -e invalid-move ]]
+
 # Original source LINE for a compiler type error, not a guessed column.
 printf '%b' 'module lib\r\n// comment\r\n\r\nexport fn value(n)\r\n    // body comment\r\n    "abc" + n' > 'my lib.insi'
 printf '%b' 'module app\nuse lib\nfn main(n)\n    lib.value(n)' > ./-app.insi

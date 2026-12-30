@@ -47,7 +47,17 @@ fn alias_more(t: [byte])
     let part6 = 180 * same8(t,"dot8_address",0) + 181 * same8(t,"checked_view",0) + 182 * same8(t,"checked_loop",0) + 183 * same8(t,"builtin_call",0) + 184 * same8(t,"win_fresh",0) + 185 * same8(t,"view_op",0) + 186 * same8(t,"rand_step",0) + 187 * same8(t,"path_tail",0)
     let part7 = 188 * same8(t,"num_check",0) + 189 * same8(t,"bf_ranges",0) + 190 * same8(t,"win_measure",0) + 191 * same8(t,"win_mapping",0) + 192 * same8(t,"view_length",0) + 193 * same8(t,"update_loop",0) + 194 * same8(t,"type_reason",0) + 195 * same8(t,"try_success",0)
     let part8 = 196 * same8(t,"try_binding",0) + 197 * same8(t,"struct_type",0) + 198 * same8(t,"scope_begin",0) + 199 * same8(t,"saved",0) + 200 * same8(t,"handle",0)
-    part0 + part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8
+    part0 + part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8 + alias_final(t)
+
+fn alias_final(t: [byte])
+    let part0 = 201 * same8(t,"unproven",0) + 202 * same8(t,"origin",0) + 203 * same8(t,"scoped",0) + 204 * same8(t,"move_start",0) + 205 * same8(t,"normal_call",0) + 206 * same8(t,"logic_start",0) + 207 * same8(t,"call_origin",0) + 208 * same8(t,"declaration",0)
+    let part1 = 209 * same8(t,"return_type",0) + 210 * same8(t,"initializer",0) + 211 * same8(t,"check_start",0) + 212 * same8(t,"dot8_blocks",0) + 213 * same8(t,"append_lane",0) + 214 * same8(t,"rand_groups",0) + 215 * same8(t,"random_init",0) + 216 * same8(t,"rand_finish",0)
+    let part2 = 217 * same8(t,"pe_optional",0) + 218 * same8(t,"pe_sections",0) + 219 * same8(t,"minus",0) + 220 * same8(t,"position",0) + 221 * same8(t,"decimal",0) + 222 * same8(t,"diagnostic",0) + 223 * same8(t,"stored",0) + 224 * same8(t,"new_line",0)
+    let part3 = 225 * same8(t,"indent",0) + 226 * same8(t,"digit",0) + 227 * same8(t,"variable",0) + 228 * same8(t,"bucket",0) + 229 * same8(t,"postfix",0) + 230 * same8(t,"resolve",0) + 231 * same8(t,"patch_call",0) + 232 * same8(t,"precedence",0)
+    let part4 = 233 * same8(t,"text_value",0) + 234 * same8(t,"next_digit",0) + 235 * same8(t,"contract",0) + 236 * same8(t,"typed_view",0) + 237 * same8(t,"selected",0) + 238 * same8(t,"annotation",0) + 239 * same8(t,"scope_kind",0) + 240 * same8(t,"arena_mark",0)
+    let part5 = 241 * same8(t,"branch",0) + 242 * same8(t,"unused",0) + 243 * same8(t,"restore",0) + 244 * same8(t,"match_bind",0) + 245 * same8(t,"quotient",0) + 246 * same8(t,"match_rest",0) + 247 * same8(t,"move_value",0) + 248 * same8(t,"loop_lower",0)
+    let part6 = 249 * same8(t,"loop_start",0) + 250 * same8(t,"loop_scope",0)
+    part0 + part1 + part2 + part3 + part4 + part5 + part6
 
 fn carry(next,out)
     next * 1048576 + out

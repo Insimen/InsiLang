@@ -1,4 +1,3 @@
-// Portable compiler; metadata and parser invariants in core-layout.md.
 fn low(value)
     let remainder = value - ((value / 256) * 256)
     if remainder < 0
@@ -84,7 +83,10 @@ fn type_reason(code) -> text
                                     if code == 21
                                         "too many struct types or fields"
                                     else
-                                        "incomplete, duplicate or invalid match case"
+                                        if code==22
+                                            "incomplete, duplicate or invalid match case"
+                                        else
+                                            "invalid move or use after move"
 
 fn reason(code) -> text
     if code < 7
@@ -291,8 +293,11 @@ fn bind(pos, kind)
 fn variable(pos)
     let index = find_local(pos, get(7))
     let known = require(index, 6)
+    let state = get(87+index)
+    let live = require(state!=3,23)
+    let clear = put(87+index,state==1)
     let load = load_value(index)
-    let proof = put(111,get(87+index))
+    let proof = put(111,state==1)
     get(47 + index)
 
 fn symbol_bucket(pos, code)
@@ -921,7 +926,7 @@ fn body_result(pos)
     let origin = require((get(87)==0)+get(111),16)
     result(kind)
 
-fn binding(width, start)
+fn binding(width, unused)
     let room = require((get(7) - get(6)) < 15, 12)
     let pos = name(get(1))
     let equals = expect(61)
@@ -930,9 +935,11 @@ fn binding(width, start)
         let mark = identifier(get(1))
         try_binding(width,pos,initialized(expression(1,0)))
     else
+        let start = get(1)
         let value = initializer(width)
         let local = bind(pos, value)
-        let source = put(87+local,get(111))
+        let fresh = (char(start)==91)+(keyword(start)==7499622)+move_start(start)
+        let source = put(87+local,get(111)+2*(value==2)*fresh)
         let saved = bind_value(local)
         body(width)
 
@@ -1139,7 +1146,6 @@ fn main(n)
     let output = put(2, origin(n))
     let names = put(3, 128)
     let patches = put(4, 6900)
-    // Two bounded passes preserve the original bootstrap fold limit.
     let first = for i in 0..256 with cursor = new_line(0)
         next_declaration(cursor)
     let end = for i in 0..256 with cursor = first
@@ -1258,11 +1264,26 @@ fn elements(depth, count)
     else
         count
 
+fn move_start(pos)
+    (keyword(pos)==1702260589)*(char(pos+4)==32)*letter(char(skip(pos+4)))
+
+fn move_value(width)
+    let top = require(width==4,23)
+    let token = identifier(get(1))
+    let index = find_local(name(get(1)),get(7))
+    let valid = require(index*(get(87+index)==2)*(get(47+index)==2),23)
+    let load = load_value(index)
+    let moved = put(87+index,3)
+    initialized(unproven(2))
+
 fn initializer(width)
-    if keyword(get(1)) == 7499622
-        initialized(unproven(loop(width, identifier(get(1)))))
+    if move_start(get(1))
+        move_value(width)
     else
-        initialized(expression(1, 0))
+        if keyword(get(1)) == 7499622
+            initialized(unproven(loop(width, identifier(get(1)))))
+        else
+            initialized(expression(1, 0))
 
 fn initialized(kind)
     let end = end_line(get(1))
