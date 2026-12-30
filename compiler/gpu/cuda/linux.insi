@@ -133,9 +133,17 @@ fn cu_arm_bridge(site)
 
 fn cu_arm(image: [byte])
     let entry = read_i64_le(image,24)
-    let site = 512 + 3540
-    if (entry < site + 64) + (entry >= len(image)) + (read_i64_le(image,96) != len(image)) + (read_u32_le(image,site) != 0x910003E9) + (read_u32_le(image,site + 12) != 0xA9BF7BFD)
-        fail "Expected a Linux ARM64 server command with CUDA stub first."
+    // The matching ARM64 compiler stamps its first declaration in the
+    // reserved raw-core header. No instruction-offset guess or pattern scan.
+    let site = 512 + read_u32_le(image,512 + 236)
+    if (read_u32_le(image,512 + 232) != 0x314D5241) + (site < 512 + 256) + (site / 4 * 4 != site) + (entry < site + 68) + (entry >= len(image)) + (read_i64_le(image,96) != len(image))
+        fail "Expected a matching Linux ARM64 server command."
+    else
+        cu_arm_stub(image,site,entry)
+
+fn cu_arm_stub(image: [byte],site,entry)
+    if (read_u32_le(image,site) != 0x910003E9) + (read_u32_le(image,site + 12) != 0xA9BF7BFD)
+        fail "Expected CUDA stub as the first ARM64 declaration."
     else
         let signature = cu_verify(image,site + 32)
         let bridge = cu_arm_bridge(get(12) + site)

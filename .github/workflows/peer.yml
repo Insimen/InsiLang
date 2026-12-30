@@ -9,6 +9,14 @@ on:
       - 'stdlib/native/**'
       - 'stdlib/llm/**'
       - 'examples/llm/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/peer.yml'
+      - 'compiler/**'
+      - 'stdlib/native/**'
+      - 'stdlib/llm/**'
+      - 'examples/llm/**'
   workflow_dispatch:
 
 permissions:
@@ -88,6 +96,24 @@ jobs:
           cat resident.ptx resident | ./link-linux > invalid || status=$?
           test "$status" = 2
           test ! -s invalid
+          if test -s arch; then
+            # The compiler-supplied declaration offset is bounded and
+            # the matching ABI marker is required. Reject malformed metadata.
+            for offset in 744 748; do
+              cp unlinked corrupt-core
+              printf '\377\377\377\377' | dd of=corrupt-core bs=1 seek="$offset" conv=notrunc status=none
+              status=0
+              cat resident.ptx corrupt-core | ./link-linux > invalid || status=$?
+              test "$status" = 2
+              test ! -s invalid
+            done
+            cp unlinked corrupt-core
+            printf '\000\001\000\000' | dd of=corrupt-core bs=1 seek=748 conv=notrunc status=none
+            status=0
+            cat resident.ptx corrupt-core | ./link-linux > invalid || status=$?
+            test "$status" = 2
+            test ! -s invalid
+          fi
       - name: Compare the CPU reference schedule to independent SGD workers
         if: runner.arch == 'X64'
         run: |

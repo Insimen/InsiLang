@@ -73,9 +73,7 @@ fn model_read(n)
     let pointers = arm_pair(0x8B000EC0,0x8B010081)
     model_copy(0)
 
-// A file and zeroed scratch share a contiguous reservation. arena() uses
-// only scratch beyond the aligned file end; pread() keeps the original
-// file base, including when a damaged catalog has an unaligned length.
+// arena uses aligned scratch after the file; pread retains its base.
 fn model_region(n)
     let alloc = register("arena",1)
     let prefix = arm_pair(0xF9400F86,0xB1000CC6)
@@ -90,7 +88,6 @@ fn model_region(n)
     let permission = trap_if(8)
     let file = arm_three(0xF9400F83,0xF9400BE1,0xF240047F)
     let aligned = trap_if(1)
-    // mapf includes the file in the active arena, so its prefix is zero.
     let lanes = arm_pair(0xD342FC60,0xD2800006)
     model_capacity(skip)
 
@@ -149,7 +146,11 @@ fn origin(n)
     let input = model_read(n)
     let alloc = model_region(n)
     let stream = model_dump(n)
-    model_gpu(0)
+    let first = model_gpu(0)
+    // Raw header: ARM1 and first declaration offset (232..239).
+    let marker = write_le(232,0x314D5241,4)
+    let address = write_le(236,first,4)
+    first
 
 fn finish(size, entry)
     let boot = model_entry(entry)
