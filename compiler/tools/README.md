@@ -62,7 +62,7 @@ slash and dot boundaries. The original `pack.insi` behavior is unchanged.
 Packing preserves declarations and requires no runtime support in the
 resulting executable. Tests compare complete host and generated target
 binaries against the original packer whenever its output fits.
-The shortener is exclusive to trusted compiler bootstrap modules. It maps 200
+The shortener is exclusive to trusted compiler bootstrap modules. It maps 250
 selected internal identifier spellings to distinct fixed-width aliases
 (`QZ01` through `QZ99`, then `QZA0` through `QZZ9`), rejects
 input identifiers with the reserved QZ prefix, and preserves all other word
@@ -73,8 +73,8 @@ complete host and generated target bytes before and after shortening.
 An explicit `--wide` option increases only the aggregate limit to 1 MiB;
 compile that output with the [native stage-zero cross-compiler](../server/README.md),
 not a portable seed.
-The final packed source sizes are 62,521 bytes for Linux x64, 62,943 bytes
-for ARM64 and 65,105 bytes for Windows x64; these change as source evolves.
+The final packed source sizes are 62,682 bytes for Linux x64, 63,188 bytes
+for ARM64 and 65,230 bytes for Windows x64; these change as source evolves.
 
 For explicit module names, direct imports and private functions, use the
 [bounded namespace resolver](../modules/README.md) on the bundled sources

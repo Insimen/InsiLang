@@ -312,6 +312,30 @@ not a general effect system or a promise of thread safety.
 See [core compiler internals](core-layout.md) for the provenance metadata
 and source parser invariants.
 
+### Local vector moves
+
+Transfer an untouched, freshly allocated integer vector to another local:
+
+```insi
+fn score(n) -> int scoped
+    let original = [n, n + 1]
+    let owned = move original
+    at(owned, 1)
+```
+
+The compiler permits a move only from a local created directly by an array
+literal, vector loop, or a prior move. After transfer, the previous name is
+consumed: using it or moving it again is a compile-time E23 error.
+A normal reference to a fresh vector, even a read such as `at`, relinquishes
+eligibility conservatively; aliased values, parameters, ordinary function
+results, and grouped expressions cannot establish ownership. Move is
+contextual syntax in a top-level function binding, not a reserved name.
+Branch-local moves and mutable/vector-element updates are not supported yet.
+No runtime copy or individual allocator release occurs on a move, and the
+existing scoped arena/borrowed-return contract still applies. This is a
+bounded affine local-binding rule, not a general borrow checker.
+
+
 ### Nominal scalar-field structs (flat source)
 
 ```insi
