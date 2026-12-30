@@ -21,10 +21,8 @@ work=$(mktemp -d "$PWD/win-llm.XXXXXXXX")
 xxd -r -p compiler/seeds/insic.exe.hex > "$work/insic.exe"
 grep '  insic.exe$' compiler/seeds/SHA256SUMS | (cd "$work" && sha256sum --check)
 bash compiler/server/build-source --wide windows-x64 "$work/insic.exe" > "$work/server.insi"
-bash compiler/server/bootstrap-source windows-x64 > "$work/bootstrap.insi"
-"$work/insic.exe" < "$work/bootstrap.insi" > "$work/portable-cross.exe"
-"$work/portable-cross.exe" < "$work/bootstrap.insi" > "$work/server0.exe"
-"$work/server0.exe" < "$work/server.insi" > "$work/insic-server.exe"
+bash compiler/server/build-cross windows-x64 "$work/insic.exe" > "$work/insic-server.exe"
+chmod 700 "$work/insic-server.exe"
 "$work/insic-server.exe" < "$work/server.insi" > "$work/server2.exe"
 cmp "$work/insic-server.exe" "$work/server2.exe"
 
@@ -43,10 +41,9 @@ The [source packer](../tools/README.md#pack-source-modules) removes blank
 and comment-only lines before concatenation to fit the portable input.
 To cross-build on Linux x86-64, compile and run the packer with the
 [verified Linux compiler](README.md#build-from-the-linux-seed), then
-build a native-runtime Linux host compiler as described in that guide.
-Use it to compile the wider Windows source into a Linux-hosted cross-compiler;
-mark it executable and use it to compile the application sources above into
-Windows executables. A resulting
+call `compiler/server/build-cross windows-x64 "$ic"` to produce a
+Linux-hosted cross-compiler. Mark its output executable and use it to
+compile the application sources above into Windows executables. A resulting
 Windows executable is not a Linux host compiler.
 
 ## Train, resume and generate

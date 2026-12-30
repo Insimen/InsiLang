@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Direct Linux x64 verification of host/target separation and real wide source.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+[[ $# == 1 && -x $1 && -f $1 ]] || { echo 'usage: test-cross VERIFIED_HOST_COMPILER' >&2; exit 2; }
+ic=$1
+case $ic in /*) ;; *) ic=$PWD/$ic;; esac
+[[ $(uname -s)-$(uname -m) == Linux-x86_64 ]] || { echo 'test-cross requires Linux x86-64' >&2; exit 2; }
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+build=$root/compiler/server/build-cross
+assemble=$root/compiler/server/build-source
+reject() {
+    local expected=$1 rc=0; shift
+    "$@" > "$work/rejected" 2> "$work/error" || rc=$?
+    test "$rc" -eq 2 && test ! -s "$work/rejected"
+    grep -Fq "$expected" "$work/error"
+}
+for target in linux-x64 arm64 windows-x64; do
+    "$build" "$target" "$ic" > "$work/$target.cross"
+    chmod 700 "$work/$target.cross"
+    "$build" "$target" "$ic" | cmp - "$work/$target.cross"
+    "$assemble" --wide "$target" "$ic" > "$work/$target.insi"
+    "$work/$target.cross" < "$work/$target.insi" > "$work/$target.native"
+    if (( $(wc -c < "$work/$target.insi") <= 65536 )); then
+        "$ic" < "$work/$target.insi" > "$work/$target.portable"
+        chmod 700 "$work/$target.portable"
+        "$work/$target.portable" < "$work/$target.insi" | cmp - "$work/$target.native"
+    fi
+    test -s "$work/$target.native"
+    printf 'PASS: %s deterministic host generator and target artifact.\n' "$target"
+done
+chmod 700 "$work/linux-x64.native"
+"$work/linux-x64.native" < "$work/linux-x64.insi" | cmp - "$work/linux-x64.native"
+# Add real declarations, not only padding. Each unit remains bounded, while
+# the packed aggregate exceeds 64 KiB and requires the wide native stage.
+fixture=$work/fixture
+mkdir -p "$fixture/compiler"
+cp -R "$root/compiler/"{core.insi,server,targets,tools} "$fixture/compiler/"
+for ((i=0;i<24;i++)); do
+    printf 'fn widefixture%d(n)\n' "$i" >> "$fixture/compiler/server/workers.insi"
+    for ((j=0;j<8;j++)); do
+        printf '    let value%d = n + %d + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9\n' "$j" "$j" >> "$fixture/compiler/server/workers.insi"
+    done
+    printf '    value0 + value1 + value2 + value3 + value4 + value5 + value6 + value7\n' >> "$fixture/compiler/server/workers.insi"
+done
+"$fixture/compiler/server/build-source" --wide linux-x64 "$ic" > "$work/real-wide.insi"
+test "$(wc -c < "$work/real-wide.insi")" -gt 65536
+reject 'packed source exceeds portable input limit' "$fixture/compiler/server/build-source" linux-x64 "$ic"
+"$fixture/compiler/server/build-cross" linux-x64 "$ic" > "$work/real-wide.cross"
+chmod 700 "$work/real-wide.cross"
+"$work/real-wide.cross" < "$work/real-wide.insi" > "$work/real-wide.native"
+chmod 700 "$work/real-wide.native"
+"$work/real-wide.native" < "$work/real-wide.insi" | cmp - "$work/real-wide.native"
+printf 'fn main(n)\n    let a=send(0,65)\n    1\n' > "$work/smoke.insi"
+"$work/real-wide.native" < "$work/smoke.insi" > "$work/smoke"
+"$work/linux-x64.native" < "$work/smoke.insi" | cmp - "$work/smoke"
+chmod 700 "$work/smoke"
+"$work/smoke" < /dev/null | cmp - <(printf A)
+printf 'PASS: %s-byte packed source with extra real declarations self-reproduces.\n' "$(wc -c < "$work/real-wide.insi")"
+reject 'unsupported server target' "$build" unknown "$ic"
+reject 'not an executable file' "$build" linux-x64 "$work/missing"
+printf '\nfn brokenfixture(n)\n    missingfixture(n)\n' >> "$fixture/compiler/server/workers.insi"
+reject 'could not compile wide target source' "$fixture/compiler/server/build-cross" linux-x64 "$ic"
+printf '\n// changed frozen snapshot\n' >> "$fixture/compiler/server/bootstrap/linux-x64.insi"
+reject 'bootstrap source digest mismatch' "$fixture/compiler/server/build-cross" linux-x64 "$ic"
+printf '%s\n' 'PASS: checked wide-native assembly, deterministic cross-target compilation, and no partial artifact on failure.'

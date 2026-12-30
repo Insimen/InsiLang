@@ -8,15 +8,23 @@ case $1 in linux-x64|arm64|windows-x64) ;; *) die 'unsupported server target';; 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/bootstrap" && pwd -P)
 name=$1.insi
 [[ -f $root/$name && -f $root/SHA256SUMS ]] || die 'missing bootstrap source or manifest'
-size=$(wc -c < "$root/$name")
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+head -c 65537 "$root/$name" > "$work/$name"
+size=$(wc -c < "$work/$name")
 (( size > 0 && size <= 65536 )) || die 'bootstrap source exceeds portable input limit or is empty'
+head -c 8193 "$root/SHA256SUMS" > "$work/manifest"
+(( $(wc -c < "$work/manifest") <= 8192 )) || die 'bootstrap manifest exceeds bound'
 if command -v sha256sum >/dev/null 2>&1; then
-    hash=$(sha256sum "$root/$name")
+    hash=$(sha256sum "$work/$name")
 elif command -v shasum >/dev/null 2>&1; then
-    hash=$(shasum -a 256 "$root/$name")
+    hash=$(shasum -a 256 "$work/$name")
 else
     die 'SHA-256 verification unavailable'
 fi
 digest=${hash%% *}
-grep -Fxq "$digest  $name" "$root/SHA256SUMS" || die 'bootstrap source digest mismatch'
-cat "$root/$name"
+expected=$(awk -v n="$name" '$2 == n { print $1; hits++ } END { if (hits != 1) exit 1 }' "$work/manifest") || die 'bootstrap source digest mismatch or ambiguous manifest'
+[[ $digest == "$expected" ]] || die 'bootstrap source digest mismatch'
+cat "$work/$name"

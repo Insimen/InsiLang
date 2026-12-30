@@ -99,9 +99,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash compiler/server/build-source arm64 ./stage1 > core-server.insi
+          bash compiler/server/build-source --wide arm64 ./stage1 > core-server.insi
+          bash compiler/server/build-cross arm64 ./stage1 > core-server
+          chmod 700 core-server
           cat stdlib/native/{binary,io}.insi compiler/server/{arm-cli,tests/arm-buffer}.insi > buffer-builder.insi
-          for program in core-server buffer-builder
+          for program in buffer-builder
           do
             ./stage1 < "$program.insi" > "$program.build"
             if test "$(uname)" = Darwin
@@ -435,8 +437,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash compiler/server/build-source linux-x64 ./stage1 > server.insi
-          ./stage1 < server.insi > server0
+          bash compiler/server/build-source --wide linux-x64 ./stage1 > server.insi
+          bash compiler/server/build-cross linux-x64 ./stage1 > server0
           chmod 700 server0
           ./server0 < server.insi > server1
           chmod 700 server1
@@ -625,7 +627,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash compiler/server/build-source windows-x64 ./stage2.exe > winserver.insi
+          bash compiler/server/build-source --wide windows-x64 ./stage2.exe > winserver.insi
           cat stdlib/native/{io,binary}.insi stdlib/llm/{serial,parallel,transformer,backward,checkpoint}.insi > model.insi
           cat model.insi examples/llm/decoder.insi > decoder.insi
           cat model.insi compiler/server/tests/gradient.insi > gradient.insi
@@ -639,8 +641,10 @@ jobs:
           printf 'b\n' > export.req
           printf '\001\003\000\000\000\000\000\000\000\001\000\000\000' > prompt
       - name: Bootstrap the Win32 server compiler
-        shell: cmd
-        run: stage2.exe < winserver.insi > server0.exe
+        shell: bash
+        run: |
+          bash compiler/server/build-cross windows-x64 ./stage2.exe > server0.exe
+          chmod 700 server0.exe
       - name: Run the Win32 server compiler on its own source
         shell: cmd
         run: server0.exe < winserver.insi > server1.exe

@@ -38,17 +38,9 @@ else
     cp "$work/$seed" "$work/portable"
 fi
 chmod 700 "$work/portable"
-bash compiler/server/build-source arm64 "$work/portable" > "$work/core-server.insi"
+bash compiler/server/build-source --wide arm64 "$work/portable" > "$work/core-server.insi"
 bash compiler/server/build-packagers "$work/portable" "$work"
-"$work/portable" < "$work/core-server.insi" > "$work/core-server.build"
-if test "$seed" = insic-macos.o
-then
-    mv "$work/core-server.build" "$work/core-server.o"
-    xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" \
-        -e _start "$work/core-server.o" -lSystem -o "$work/core-server"
-else
-    mv "$work/core-server.build" "$work/core-server"
-fi
+bash compiler/server/build-cross arm64 "$work/portable" > "$work/core-server"
 chmod 700 "$work/core-server"
 cat stdlib/native/{io,binary}.insi stdlib/llm/{serial,parallel,transformer,backward,checkpoint}.insi \
     examples/llm/decoder.insi > "$work/decoder.insi"
@@ -76,8 +68,8 @@ checkpoint files separate.
 
 ### Wider compiler sources
 
-The default commands above retain the portable aggregate limit. For a larger
-current server compiler source, assemble it with
+The commands above use the checked wide-native bootstrap. To assemble only
+the current server source, use
 `compiler/server/build-source --wide arm64 "$work/portable"`. An ordinary
 portable compiler cannot consume the result once it exceeds 65,536 bytes.
 On Linux x86-64, first build the native-runtime Linux compiler as described
