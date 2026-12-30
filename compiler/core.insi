@@ -1,14 +1,4 @@
-// InsiLang native compiler. One process compiles one source buffer.
-// Slots 0..9 hold input size, cursor, code size, symbol end, relocation end,
-// entry address, parameter count, bound names, extension count and result type.
-// Names/kinds 16..38 and 48..70; scoped flag 71, borrowed origin 87.
-// Target kernel slots 72..86; functions start at 128.
-// Function records 128..1663, buckets 1664..1919, kinds/links at slot+2560/+2561.
-// Extension records 1920..2047; kinds and links end at 4222.
-// Enum count 4299, 32 records of 32 words at 4300..5323.
-// Payload flags 5324..5355, member kinds plus one 5356..6315.
-// Struct count 6316, 28 records of 19 words at 6317..6848.
-// Call fixups use 6900..47999; WASI literal spans remain 48000..65535.
+// Portable compiler; metadata and parser invariants in core-layout.md.
 fn low(value)
     let remainder = value - ((value / 256) * 256)
     if remainder < 0
@@ -140,7 +130,6 @@ fn char(pos)
 fn peek(offset)
     char(get(1) + offset)
 
-// Chunk whitespace/comments for bounded recursion.
 fn run_end(pos, comment, left)
     let c = char(pos)
     if (left == 0) + (c < 0) + (c == 10) + (c == 13)
@@ -248,7 +237,6 @@ fn identifier(pos)
     let next = put(1, skip(end))
     pos
 
-// Keywords packed exactly; identifiers compare full spelling.
 fn key(pos, remaining)
     let c = char(pos)
     if (letter(c) + digit(c)) == 0
@@ -297,6 +285,7 @@ fn bind(pos, kind)
     let fresh = require(find_local(pos, count) == 0, 5)
     let saved = put(16 + count, pos)
     let typed = put(48 + count, kind)
+    let clear = put(88+count,0)
     put(7, count + 1)
 
 fn variable(pos)
@@ -305,7 +294,6 @@ fn variable(pos)
     let load = load_value(index)
     get(47 + index)
 
-// Buckets 1664..1919; kind/link +2560/+2561.
 fn symbol_bucket(pos, code)
     let c = char(pos)
     if digit(c) + letter(c)
@@ -427,7 +415,6 @@ fn packed_variant(kind)
     let record = array_value(2)
     kind
 
-// Struct kinds 36..63 remain distinct from every enum and other scalar kind.
 fn struct_kind(pos)
     let id = enum_lookup(6317,19,pos,get(6316))
     (id + 36) * (id >= 0)
@@ -537,7 +524,6 @@ fn record_entry(code, signature, kind, address)
 fn parameter_count(address)
     1 + (address == 448) + (address == 480)
 
-// Extension slots 1920..2047: arity/address.
 fn extension(code, count)
     if count == 0
         0
@@ -566,7 +552,6 @@ fn normal_call(pos, signature, code)
         else
             reject(8)
 
-// Only forward integer results may be unresolved.
 fn pending(slot, signature)
     let site = user_call(slot, signature)
     let address = get(slot + 2)
@@ -630,7 +615,6 @@ fn precedence(op)
             else
                 3 - (op == 38) - 2 * (op == 124)
 
-// Kinds: int=0, bytes=1, int view=2, bool=3, enums 4..35, structs 36..63.
 fn expression(level, depth)
     let bounded = require(depth < 48, 9)
     let left = postfix(atom(peek(0), depth))
@@ -798,7 +782,6 @@ fn slot_call(pos,depth,start,code)
     else
         generic_call(pos,depth,code)
 
-// Optimize only complete in-range decimal indices.
 fn slot_number(pos,left,value,mark)
     let c = char(pos)
     if digit(c) * (left > 0)
@@ -820,7 +803,6 @@ fn generic_call(pos,depth,code)
     else
         normal_call(pos, signature, code)
 
-// The signature stores arity above eight six-bit parameter kinds.
 fn arguments(depth, index, types)
     let bounded = require(index < 9, 8)
     let value = expression(1, depth + 1)
@@ -871,11 +853,33 @@ fn scope_kind(kind)
     else
         0
 
+fn reference_kind(kind)
+    (kind==1)+(kind==2)+(kind>=36)+payload_flag(kind)
+
 fn scope_borrow(kind,pos)
-    let supported = require((kind==1)+(kind==2)+(kind>=36)+payload_flag(kind),16)
+    let supported = require(reference_kind(kind),16)
     let origin = require(find_local(pos,get(6)),16)
-    let exact = require(get(47+origin)==kind,16)
-    1+0*put(87,origin)
+    let root = require(reference_kind(get(47+origin)),16)
+    1+0*put(87,origin)+0*put(87+origin,1)
+
+fn path_tail(pos,depth)
+    let next = skip(pos+1)
+    if (char(pos)==46)*letter(char(next))*(depth<48)
+        path_tail(skip(name_end(next,next+48)),depth+1)
+    else
+        (char(pos)==10)+(char(pos)==13)+(pos==get(0))
+
+fn proven(pos)
+    if get(87)*letter(char(pos))
+        let local = find_local(pos,get(7))
+        if local
+            let end = skip(name_end(pos,pos+48))
+            let ambiguous = (char(end)==46)*(enum_kind(pos)!=0)
+            get(87+local)*(ambiguous==0)*path_tail(end,0)
+        else
+            0
+    else
+        0
 
 fn scope_begin(scoped)
     let active = put(71,scoped)
@@ -911,13 +915,8 @@ fn body(width)
                         body_result(pos)
 
 fn body_result(pos)
-    if get(87)
-        let origin = require(find_local(pos,get(6))==get(87),16)
-        let mark = identifier(pos)
-        let end = require((peek(0)==10)+(peek(0)==13)+(peek(0)<0),16)
-        result(variable(mark))
-    else
-        result(expression(1,0))
+    let origin = require((get(87)==0)+proven(pos),16)
+    result(expression(1,0))
 
 fn binding(width, start)
     let room = require((get(7) - get(6)) < 15, 12)
@@ -928,8 +927,10 @@ fn binding(width, start)
         let mark = identifier(get(1))
         try_binding(width,pos,initialized(expression(1,0)))
     else
+        let proof = proven(get(1))
         let value = initializer(width)
         let local = bind(pos, value)
+        let source = put(87+local,proof*reference_kind(value))
         let saved = bind_value(local)
         body(width)
 
@@ -980,14 +981,14 @@ fn branch(width, mark)
     let no = body(width + 4)
     branch_end(marker)
 
-// Terminal exhaustive enum matching. Evaluate the scrutinee once and save its
-// immutable value. Each case is an ordinary terminal function body.
 fn match_body(width,mark)
+    let proof = proven(get(1))
     let kind = expression(1,0)
     let typed = require((kind >= 4) * (kind < 36),16)
     let locals = get(7)
     let room = require(locals - get(6) < 15,12)
     let hidden = hide_slot(locals)
+    let source = put(87+hidden,proof)
     let saved = bind_value(locals + 1)
     let line = end_line(get(1))
     let count = get(4301 + (kind - 4) * 32)
@@ -1033,6 +1034,7 @@ fn match_bind(kind,member,local,binding)
         let value = load_value(local)
         let checked = payload_read(member)
         let slot = bind(binding,member_kind(kind,member))
+        let proof = put(87+slot,get(87+local)*reference_kind(member_kind(kind,member)))
         bind_value(slot)
     else
         0
@@ -1202,7 +1204,6 @@ fn view_op(code)
                 let scan = 7 * (code == 242370048115) + 8 * (code == 242219835763)
                 basic + scan + 9 * (code == 242555580259) + 10 * (code == 946697587)
 
-// Reject forged views before target dispatch.
 fn typed_view(op, signature)
     if op > 6
         let scan = 1407374900330496 * (op == 7) + 844424930136128 * (op == 8)
@@ -1269,7 +1270,6 @@ fn take_keyword(expected)
     let start = identifier(get(1))
     require(keyword(start) == expected, 18)
 
-// The loop stack holds index, exclusive limit and accumulator or vector address.
 fn loop(width, mark)
     let locals = get(7)
     let space = require(locals - get(6) < 13, 12)
@@ -1322,6 +1322,7 @@ fn bind_accumulator(pos)
 
 fn hide_slot(count)
     let hidden = put(16 + count, get(0))
+    let clear = put(88+count,0)
     put(7, count + 1)
 
 fn numeric_atom(start)

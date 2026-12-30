@@ -117,7 +117,7 @@ fn check_object(data: [byte], runner)
         check_symbols(symbols, size, runner)
 
 fn main(n)
-    if n < 4
+    if (n < 4) + (n > 1048576)
         fail "Expected compiler source or a compiler object."
     else
         let data = bytes(0, n)
@@ -136,4 +136,7 @@ fn check_payload(data: [byte], n)
         else
             fail "Expected an InsiLang iOS device object."
     else
-        check_object(data, 1)
+        if n > 65536
+            fail "Device compiler source exceeds 64 KiB."
+        else
+            check_object(data, 1)

@@ -1,0 +1,44 @@
+struct Point
+    x: int
+enum Choice
+    left(Point)
+    right(Point)
+struct Envelope
+    value: Choice
+    other: Point
+fn alias_view(v: [int]) -> [int] scoped v
+    let a = v
+    let b = a // the immutable alias preserves the caller's origin
+    let temporary = [1,2,3]
+    b
+fn project(e: Envelope, n) -> Point scoped e
+    let alias = e
+    let c = alias.value
+    let temporary = for i in 0..256
+        n+i
+    if n
+        match c
+            case left(p)
+                let other = p
+                other
+            case right(p)
+                p
+    else
+        alias . other
+fn direct(e: Envelope) -> Point scoped e
+    e.value.left
+fn nested(e: Envelope, n)
+    let p = project(e,n)
+    p.x
+fn main(n)
+    let p = Point(65)
+    let e = Envelope(Choice.left(p),Point(66))
+    let f = Envelope(Choice.right(Point(67)),p)
+    let a = alias_view([68])
+    let sum = for i in 0..6000 with total = 0
+        total+nested(e,i+1)
+    if bool(sum==390000) && bool(direct(e).x==65) && bool(project(f,1).x==67) && bool(project(e,0).x==66) && bool(at(a,0)==68)
+        let sent = send(0,p.x)
+        1
+    else
+        fail "provenance"

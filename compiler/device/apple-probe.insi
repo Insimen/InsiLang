@@ -56,12 +56,15 @@ fn probe_apple(data: [byte])
                 fail "Unknown Apple object."
 
 fn main(n)
-    let data = bytes(0, n)
-    let magic = read_u32_le(data, 0)
-    if magic == 0x464C457F
-        probe_elf(data)
+    if (n < 4) + (n > 1052672)
+        fail "Device probe input outside its bound."
     else
-        if magic == 0xFEEDFACF
-            probe_apple(data)
+        let data = bytes(0, n)
+        let magic = read_u32_le(data, 0)
+        if magic == 0x464C457F
+            probe_elf(data)
         else
-            fail "Expected an InsiLang ARM64 compiler or fixture."
+            if magic == 0xFEEDFACF
+                probe_apple(data)
+            else
+                fail "Expected an InsiLang ARM64 compiler or fixture."

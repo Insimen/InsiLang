@@ -263,16 +263,36 @@ fn preserve(values: [int], n) -> [int] scoped values
     values
 ```
 
-The origin must be a declared parameter of the **exact** reference-bearing
-return type: a byte/int view, struct or payload enum. Every successful
-terminal path must return that parameter as a bare identifier. Terminal
-conditionals and exhaustive matches are checked in each branch. Local
-bindings (even aliases), calls, fresh vectors or records, projections,
-terminal vector loops and error propagation via `try` in such functions are
-rejected. A failure may still abort the invocation. This conservative rule
-proves that returned data predates the arena mark. No runtime copying,
-ownership transfer, mutable borrowing or generalized lifetime inference is
-introduced. Extended server profiles still reject scoped functions.
+The origin and result must both be reference-bearing types (byte/int views,
+structs or payload enums). The exact result type is still enforced. A return
+may be an immutable alias or a field/payload path rooted in the declared
+parameter:
+
+```insi
+struct Point
+    x: int
+struct Box
+    point: Point
+fn extract(box: Box) -> Point scoped box
+    let alias = box.point
+    let scratch = [1,2,3]
+    alias
+```
+
+Terminal conditionals and exhaustive matches check every successful path;
+a payload binding of a proven match scrutinee retains its origin. Calls,
+fresh vectors or records, unrelated parameters, grouped expressions and
+other unproven expressions cannot establish provenance. Terminal vector
+loops and `try` propagation remain rejected. A failure may still abort.
+An enum-name/local-name collision in dot syntax is conservatively rejected
+as an origin path because enum construction takes precedence.
+
+This compile-time proof introduces no runtime copies, ownership transfer,
+mutable borrowing, cross-thread transfer or general lifetime inference.
+Extended server profiles still reject scoped functions.
+
+See [core compiler internals](core-layout.md) for the provenance metadata
+and source parser invariants.
 
 ### Nominal scalar-field structs (flat source)
 

@@ -805,10 +805,7 @@ jobs:
         run: |
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           version=$(xcrun --sdk macosx --show-sdk-version)
-          cat stdlib/native/binary.insi stdlib/native/io.insi compiler/device/ios-check.insi | ./stage1 > build-check.o
-          cat stdlib/native/binary.insi stdlib/native/io.insi compiler/targets/apple.insi compiler/device/apple-probe.insi | ./stage1 > build-probe.o
-          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start build-check.o -lSystem -o build-check
-          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start build-probe.o -lSystem -o build-probe
+          bash compiler/server/build-packagers --device ./stage1 .
           xxd -r -p compiler/seeds/insic-ios.o.hex > insic-ios.o
           xxd -r -p compiler/seeds/insic-arm64.hex > insic-arm64
           xxd -r -p compiler/seeds/libinsi.so.hex > libinsi.so
