@@ -196,6 +196,12 @@ fn branch_else(marker)
 fn branch_end(marker)
     get(2)
 
+fn arena_mark(index)
+    two(65,87)
+
+fn arena_restore(index)
+    four(76,139,125,248)
+
 fn return_value(kind)
     if get(80)
         four(201,194,8 * get(80),0)
@@ -450,7 +456,8 @@ fn vector_initial(pos)
     let nonempty = jump_on(132)
     let valid = vector_width(get(8))
     let allocated = allocate_vector(get(2))
-    0
+    let header = three(72,199,0)
+    emit(0,4)
 
 fn vector_width(extended)
     if extended

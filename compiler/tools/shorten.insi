@@ -25,7 +25,10 @@ fn alias_id(t: [byte])
     let part8 = 65 * same8(t,"nominal_kind",0) + 66 * same8(t,"output",0) + 67 * same8(t,"arm_view_limit",0) + 68 * same8(t,"empty",0) + 69 * same8(t,"delta",0)
     let part9 = 70 * same8(t,"member_kind",0) + 71 * same8(t,"load_value",0) + 72 * same8(t,"bind_value",0) + 73 * same8(t,"branch_start",0) + 74 * same8(t,"branch_else",0) + 75 * same8(t,"branch_end",0) + 76 * same8(t,"return_value",0) + 77 * same8(t,"payload_read",0)
     let part10 = 78 * same8(t,"match_compare",0) + 79 * same8(t,"payload_tag",0)
-    part0 + part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8 + part9 + part10
+    let part11 = 80 * same8(t,"member",0) + 81 * same8(t,"binding",0) + 82 * same8(t,"next_declaration",0) + 83 * same8(t,"find_local",0) + 84 * same8(t,"output_type",0) + 85 * same8(t,"parameter_count",0) + 86 * same8(t,"allocate_vector",0) + 87 * same8(t,"win_transfer",0)
+    let part12 = 88 * same8(t,"displacement",0) + 89 * same8(t,"rand_next",0) + 90 * same8(t,"pe_branch",0) + 91 * same8(t,"packed_variant",0) + 92 * same8(t,"num_range",0) + 93 * same8(t,"num_loop_start",0) + 94 * same8(t,"num_axpy_store",0) + 95 * same8(t,"locals",0)
+    let part13 = 96 * same8(t,"extension",0) + 97 * same8(t,"message_end",0) + 98 * same8(t,"marker",0) + 99 * same8(t,"initialized",0)
+    part0 + part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8 + part9 + part10 + part11 + part12 + part13
 
 fn carry(next,out)
     next * 1048576 + out

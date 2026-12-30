@@ -177,3 +177,27 @@ Compare entire equal words in one pass. If a word differs, compare the remainder
 **`fn wasm_byte_sum(n)`**
 
 Add adjacent bytes in u16 lanes. Multiplication by 0x0001000100010001 reduces all four lanes into the top lane. Each group sums to <= 2040.
+
+**`fn wasm_drain(n)`**
+
+drain(count, fd, base) returns zero once all bytes have been transferred.
+
+**`fn wasm_sum(sub)`**
+
+For addition, test the sign bit of (a XOR r) AND (b XOR r). Subtraction uses (b XOR a) in the second term instead.
+
+**`fn wasm_div_guard(i)`**
+
+Check MIN / -1 before invoking signed division, even for the product round-trip test. Either operand can be the signed minimum.
+
+**`fn wasm_ascii_group(n)`**
+
+For hi < 128, a set high bit in x, x - low or high - x signals failure. Inter-byte borrows can occur only in a failing group.
+
+**`fn wasm_byte_group(n)`**
+
+For arbitrary ranges, split into even and odd u16 lanes. Each subtraction that borrows sets bit 8 in its lane.
+
+**`fn wasm_copy(n)`**
+
+The output region is disjoint from input and literals. Validate both bounds before the first store, even when the view is empty.

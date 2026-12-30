@@ -216,6 +216,42 @@ expression. Existing calls such as `try(n)` and local identifiers named
 `try` retain their ordinary meaning. Incompatible result types are
 rejected before executable output. See the module guide for examples.
 
+### Scoped temporary arena
+
+The optional `scoped` suffix on a function header declares a nonescaping
+temporary arena lifetime. The portable compiler saves the vector arena
+cursor on entry and restores it on every successful terminal return.
+Allocations made by this function and its callees can be reused immediately
+after the return; the caller's earlier immutable values are preserved.
+
+```insi
+fn temporary(n) -> int scoped
+    let values = for i in 0..256
+        n + i
+    at(values, 255)
+
+fn main(n)
+    for i in 0..2000 with total = 0
+        total + temporary(i)
+```
+
+Only integer, boolean and plain (non-payload) enum return types are permitted.
+Views, structs and payload enum results are rejected even when they refer to
+caller-owned values. The existing exact type rules prevent storing a view
+or nominal pointer in integer scratch slots or passing one as an integer
+argument. Scoped functions may consume borrowed immutable parameters and
+call functions that return arena values, but those values must not escape as
+results. The hidden cursor counts against the 15-local budget. Normal
+recursive calls and terminal branches retain the same rule. The cursor is
+restored without clearing the whole arena; every reused vector initializes
+its length and lanes before it becomes a value. Runtime failure still aborts.
+
+This first region-lifetime contract is portable-profile only: the extended
+server profiles reject `scoped` until their external calls and shared-arena
+effects have a separate lifetime contract. Ordinary unscoped functions keep
+invocation-wide allocation. This is not a general borrow checker, arbitrary
+deallocation, mutable borrowing, or cross-thread transfer guarantee.
+
 ### Nominal scalar-field structs (flat source)
 
 ```insi
@@ -447,6 +483,6 @@ The writable segment reserves 2 MiB of zero-initialized virtual memory.
 It occupies no bytes in the ELF file. Resident memory depends on touched
 pages, code and stack. A byte view packs an address in its upper 32 bits
 and a length in its lower 32 bits. An integer view points to a length
-word followed by eight-byte lanes. Vectors live until process exit and
+word followed by eight-byte lanes. Unscoped vectors live until invocation exit and
 share 49,152 words including headers. Repeated allocations consume that
 fixed capacity. Scalar operations cannot turn integers into views.

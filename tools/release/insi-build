@@ -10,7 +10,7 @@ usage() {
 die() { printf 'insi-build: %s\n' "$*" >&2; exit 2; }
 case ${1:-} in
     --help|-h) [[ $# == 1 ]] || die 'too many arguments'; usage; exit 0 ;;
-    --version) [[ $# == 1 ]] || die 'too many arguments'; printf '%s\n' 'InsiLang linux-x86_64-portable-v11'; exit 0 ;;
+    --version) [[ $# == 1 ]] || die 'too many arguments'; printf '%s\n' 'InsiLang linux-x86_64-portable-v12'; exit 0 ;;
 esac
 [[ $# == 3 && $1 == --out && -n $2 ]] || { usage >&2; exit 2; }
 out=$2
