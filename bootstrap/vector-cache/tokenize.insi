@@ -1,0 +1,48 @@
+fn in_byte_range(offset, width)
+    (offset + 256) / 256 - (offset + 256 - width) / 256
+
+fn byte_kind(byte)
+    let word = in_byte_range(byte - 65, 26) + in_byte_range(byte - 97, 26) + in_byte_range(byte - 95, 1)
+    let space = in_byte_range(byte - 9, 2) + in_byte_range(byte - 13, 1) + in_byte_range(byte - 32, 1)
+    let kind = 4 - 3 * word - 4 * space - 2 * in_byte_range(byte - 48, 10) - in_byte_range(byte - 40, 8) - in_byte_range(byte - 60, 3) - in_byte_range(byte - 91, 1) - in_byte_range(byte - 93, 1)
+    if kind == 4
+        fail "Unsupported source byte."
+    else
+        kind
+
+fn start_or_skip(previous, kind, position)
+    let tokens = previous / 4
+    let add = 1 - in_byte_range(kind, 1)
+    let active = kind - 3 * in_byte_range(kind - 3, 1)
+    if tokens * add >= 281474976710656
+        fail "Use at most five tokens."
+    else
+        (tokens * (1 + 4095 * add) + add * (1024 * kind + 32 * position)) * 4 + active
+
+fn consume(previous, kind, position)
+    let active = previous - 4 * (previous / 4)
+    let transition = 4 * active + kind
+    let continuing = in_byte_range(transition - 5, 2) + in_byte_range(transition - 10, 1)
+    if continuing == 1
+        previous + 4
+    else
+        start_or_skip(previous, kind, position)
+
+fn scan_limit(bytes)
+    if bytes > 16
+        fail "Use at most 16 source bytes."
+    else
+        bytes
+
+fn scan(source: [byte])
+    for position in 0..scan_limit(len(source)) with state = 0
+        consume(state, byte_kind(at(source, position)), position)
+
+fn drop_tokens(tokens, count)
+    for step in 0..count with remaining = tokens
+        remaining / 4096
+
+fn tokenize(source: [byte]) -> [int]
+    let tokens = scan(source) / 4
+    for slot in 0..5
+        drop_tokens(tokens, 4 - slot) - 4096 * drop_tokens(tokens, 5 - slot)

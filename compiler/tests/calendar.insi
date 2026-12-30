@@ -1,0 +1,78 @@
+fn date_check(actual, expected)
+    if actual == expected
+        1
+    else
+        fail "Calendar check failed."
+
+fn test_invalid_dates(n)
+    let a = date_check(date_valid(0, 1, 1), 0)
+    let b = date_check(date_valid(10000, 1, 1), 0)
+    let c = date_check(date_valid(2000, 0, 1), 0)
+    let d = date_check(date_valid(2000, 13, 1), 0)
+    let e = date_check(date_valid(2000, 2, 0), 0)
+    let f = date_check(date_valid(2000, 2, 30), 0)
+    let g = date_check(date_valid(1900, 2, 29), 0)
+    let h = date_check(date_valid(2100, 2, 29), 0)
+    let i = date_check(date_valid(2000, 4, 31), 0)
+    let j = date_check(date_valid(9223372036854775807, 1, 1), 0)
+    let k = date_check(is_leap_year(1600), 1)
+    let l = date_check(is_leap_year(1900), 0)
+    let m = date_check(is_leap_year(2000), 1)
+    let o = date_check(is_leap_year(2100), 0)
+    date_check(is_leap_year(2024), 1)
+
+fn check_civil(days, year, month, day)
+    let date = civil_from_days(days)
+    let y = date_check(at(date, 0), year)
+    let m = date_check(at(date, 1), month)
+    let d = date_check(at(date, 2), day)
+    date_check(days_from_civil(year, month, day), days)
+
+fn calendar_fixture(index, days, year, month, day)
+    let check = check_civil(days, year, month, day)
+    write_lf(write_date(index, year, month, day))
+
+// Check both ends of every month in a full Gregorian cycle.
+fn check_month(year, month, lengths: [int])
+    let last = at(lengths, month - 1) + (month == 2) * is_leap_year(year)
+    let start = days_from_civil(year, month, 1)
+    let over = date_check(date_valid(year, month, last + 1), 0)
+    check_civil(start, year, month, 1) + check_civil(start + last - 1, year, month, last)
+
+fn check_year(year, lengths: [int])
+    for month in 1..13 with passed = 0
+        passed + check_month(year, month, lengths)
+
+fn check_centuries(first, lengths: [int])
+    for offset in 0..200 with passed = 0
+        passed + check_year(first + offset, lengths)
+
+fn calendar_suite(n)
+    let invalid = test_invalid_dates(n)
+    let a = calendar_fixture(0, -719162, 1, 1, 1)
+    let b = calendar_fixture(a, -25508, 1900, 3, 1)
+    let c = calendar_fixture(b, -1, 1969, 12, 31)
+    let d = calendar_fixture(c, 0, 1970, 1, 1)
+    let e = calendar_fixture(d, 11016, 2000, 2, 29)
+    let f = calendar_fixture(e, 47541, 2100, 3, 1)
+    let g = calendar_fixture(f, 2932896, 9999, 12, 31)
+    let lengths = [31,28,31,30,31,30,31,31,30,31,30,31]
+    let passed = check_centuries(1800, lengths) + check_centuries(2000, lengths)
+    let total = date_check(passed, 9600)
+    write_lf(write_int(write_bytes(g, "Month boundaries checked = "), passed))
+
+fn main(n)
+    if n == 0
+        calendar_suite(n)
+    else
+        let start = write_byte(0, 65)
+        if n == 1
+            days_from_civil(1900, 2, 29)
+        else
+            if n == 2
+                len(civil_from_days(-719163))
+            else
+                if n == 3
+                    write_date(start, 2000, 4, 31)
+                else
+                    len(civil_from_days(2932897))

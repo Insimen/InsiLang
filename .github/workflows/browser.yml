@@ -1,0 +1,101 @@
+name: Native HTML checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/browser.yml'
+      - 'compiler/seeds/**'
+      - 'compiler/tools/trim.insi'
+      - 'compiler/tests/browser-html*'
+      - 'stdlib/native/**'
+      - 'stdlib/web/views.insi'
+      - 'stdlib/browser/**'
+      - 'examples/browser/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Parse, traverse and inspect bounded HTML documents
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          tr a-f A-F < "compiler/seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+          grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 "$seed"
+          ic="./$seed"
+          cat stdlib/native/{io,utf8}.insi stdlib/web/views.insi stdlib/browser/{html,tree}.insi > tree.insi
+          cat tree.insi examples/browser/inspect.insi > inspect.insi
+          cat tree.insi compiler/tests/browser-html.insi | "$ic" > check
+          cat stdlib/native/io.insi compiler/tools/trim.insi | "$ic" > trim
+          "$ic" < inspect.insi > inspect
+          chmod 700 trim inspect check
+          ./trim < inspect.insi | "$ic" > small
+          chmod 700 small
+          wc -c inspect small
+          { printf '<link>'; cat compiler/tests/browser-html.txt; printf danger; } | ./check > checks
+          printf '%s\n' 'Insi & Friends' 'R&D 🚀 One Two A link icon. Unicode café € � &unknown; Next Map' '/p?q=1&x=2' | cmp - checks
+          ./inspect < compiler/tests/browser-html.txt > observed
+          ./small < compiler/tests/browser-html.txt | cmp - observed
+          grep -Fx 'Link   /p?q=1&x=2 | link icon' observed
+          grep -Fx 'Link   ../map | Map' observed
+          test "$(grep -c '^Link ' observed)" = 3
+          printf '<script><a href="bad">blocked</a></script><p>A<b>B</b>C</p>3 < 4<!--<a href="/">blocked' | ./inspect > plain
+          printf 'Text   ABC 3 < 4\n' | cmp - plain
+          printf '<a href="/x?y=1&amp;z=2">ok</a><style><a href="/ignore">' | ./inspect > truncated
+          printf 'Text   ok\nLink   /x?y=1&z=2 | ok\n' | cmp - truncated
+          printf '%0255d&amp;&#x1f680;&#0;' 0 | ./inspect > crossing
+          printf 'Text   %0255d&🚀�\n' 0 | cmp - crossing
+          printf '%065536d' 1 > full
+          ./inspect < full > result
+          { printf 'Text   '; cat full; printf '\n'; } | cmp - result
+          printf '\355\240\200' > bad-utf
+          printf 'title\000rest' > bad-nul
+          printf '<div>%.0s' {1..129} > deep
+          { printf '<p'; printf ' a%.0s' {1..129}; printf '>'; } > attrs
+          printf '<br>%.0s' {1..15000} > nodes
+          for bad in bad-utf bad-nul deep attrs nodes; do
+            status=0
+            ./inspect < "$bad" > unexpected || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+          done
+          cat tree.insi stdlib/browser/select.insi examples/browser/query.insi | "$ic" > query
+          chmod 700 query
+          query_fixture() {
+            { printf '%s\n' "$1"; cat compiler/tests/browser-html.txt; } | ./query > selection
+          }
+          query_fixture 'body .page > p > a.news[href]'
+          printf 'link icon\n' | cmp - selection
+          query_fixture 'main > ul > li'
+          printf 'One\nTwo\n' | cmp - selection
+          query_fixture 'main li'
+          printf 'One\nTwo\n' | cmp - selection
+          query_fixture 'main > li'
+          test ! -s selection
+          query_fixture 'main > area[alt=Map]'
+          printf 'Map\n' | cmp - selection
+          query_fixture 'main > a'
+          printf 'Next\n' | cmp - selection
+          printf 'section > section a\n<section><section><a>Deep</a></section><a>Other</a></section>' | ./query > selection
+          printf 'Deep\n' | cmp - selection
+          printf 'div div > strong\n<div><div><div><strong>X</strong></div></div></div>' | ./query > selection
+          printf 'X\n' | cmp - selection

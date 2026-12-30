@@ -1,0 +1,76 @@
+// Start at the most significant byte and sign-extend only the i64 field.
+fn binary_high(byte, width)
+    if (width == 8) * (byte >= 128)
+        byte - 256
+    else
+        byte
+
+fn binary_read(source: [byte], index, width, little)
+    if (index < 0) + (index > len(source) - width)
+        fail "Binary field outside the input view."
+    else
+        let start = index + little * (width - 1)
+        let step = 1 - 2 * little
+        let high = binary_high(at(source, start), width)
+        for lane in 1..width with value = high
+            value * 256 + at(source, start + step * lane)
+
+fn read_u16_le(source: [byte], index)
+    binary_read(source, index, 2, 1)
+
+fn read_u16_be(source: [byte], index)
+    binary_read(source, index, 2, 0)
+
+fn read_u32_le(source: [byte], index)
+    binary_read(source, index, 4, 1)
+
+fn read_u32_be(source: [byte], index)
+    binary_read(source, index, 4, 0)
+
+fn read_i64_le(source: [byte], index)
+    binary_read(source, index, 8, 1)
+
+fn read_i64_be(source: [byte], index)
+    binary_read(source, index, 8, 0)
+
+// Remove one low byte at a time without negating the signed minimum.
+fn binary_low(value)
+    let remainder = value - (value / 256) * 256
+    if remainder < 0
+        remainder + 256
+    else
+        remainder
+
+fn binary_unsigned(value, maximum)
+    if (value < 0) + (value > maximum)
+        fail "Value outside the unsigned field range."
+    else
+        value
+
+fn binary_write(index, value, width, little)
+    if (index < 0) + (index > 1048576 - width)
+        fail "Binary field outside the output buffer."
+    else
+        let start = index + (1 - little) * (width - 1)
+        let step = 2 * little - 1
+        let done = for lane in 0..width with rest = value
+            (rest - send(start + step * lane, binary_low(rest))) / 256
+        index + width
+
+fn write_u16_le(index, value)
+    binary_write(index, binary_unsigned(value, 65535), 2, 1)
+
+fn write_u16_be(index, value)
+    binary_write(index, binary_unsigned(value, 65535), 2, 0)
+
+fn write_u32_le(index, value)
+    binary_write(index, binary_unsigned(value, 4294967295), 4, 1)
+
+fn write_u32_be(index, value)
+    binary_write(index, binary_unsigned(value, 4294967295), 4, 0)
+
+fn write_i64_le(index, value)
+    binary_write(index, value, 8, 1)
+
+fn write_i64_be(index, value)
+    binary_write(index, value, 8, 0)

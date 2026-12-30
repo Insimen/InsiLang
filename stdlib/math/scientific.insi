@@ -1,0 +1,136 @@
+// Include decay.insi first. Values use nine decimal places.
+// Round a nonnegative product divided by 10^18 using two base-10^9 limbs.
+fn sci_product(a, b)
+    let ah = a / 1000000000
+    let bh = b / 1000000000
+    let al = a - ah * 1000000000
+    let bl = b - bh * 1000000000
+    let middle = ah * bl + al * bh + al * bl / 1000000000
+    ah * bh + (middle + 500000000) / 1000000000
+
+fn sci_growth(remainder)
+    for i in 0..19 with value = 1000000000000000000
+        1000000000000000000 + (sci_product(remainder, value) + (19 - i) / 2) / (19 - i)
+
+fn sci_scaled_exp(x)
+    let power = x / 693147181
+    let factor = sci_power_two(power)
+    // Recover the low digits lost by using the rounded-up ln(2).
+    let correction = 440054691 * power - (power * 417232121 + 500000000) / 1000000000
+    let remainder = (x - power * 693147181) * 1000000000 + correction
+    let value = sci_growth(remainder)
+    let high = value / 1000000000
+    let low = value - high * 1000000000
+    high * factor + (low * factor + 500000000) / 1000000000
+
+fn exp_q9(x)
+    if x <= -21416413018
+        0
+    else
+        if x <= 0
+            exp_neg_q9(0 - x)
+        else
+            if x > 22945006538
+                fail "Exponential outside the Q9 range."
+            else
+                sci_scaled_exp(x)
+
+// Append three quotient digits at a time, avoiding a wide product.
+fn sci_fraction(rest, divisor, count, digits)
+    if count == 0
+        digits
+    else
+        let scaled = rest * 1000
+        let part = scaled / divisor
+        sci_fraction(scaled - part * divisor, divisor, count - 1, digits * 1000 + part)
+
+// ln(u) = 2 atanh((u-1)/(u+1)). Normalize to 1 <= u < 2 first.
+fn sci_log_mantissa(x)
+    let z = sci_fraction(x - 10000000000000, x + 10000000000000, 6, 0)
+    let square = sci_product(z, z)
+    let series = for i in 0..11 with sum = 0
+        1000000000000000000 / (21 - 2 * i) + sci_product(square, sum)
+    2 * sci_product(z, series)
+
+fn sci_log_scaled(x, power)
+    if x < 10000000000000
+        sci_log_scaled(x * 2, power - 1)
+    else
+        if x >= 20000000000000
+            sci_log_scaled(x / 2, power + 1)
+        else
+            // Combine ln(10^4), power * ln(2) and ln(u) at scale 10^14.
+            let value = 921034037197618 + power * 69314718055995 + sci_log_mantissa(x) / 10000
+            (value + 50000 - 100000 * (value < 0)) / 100000
+
+fn log_q9(x)
+    if x <= 0
+        fail "Natural logarithm requires a positive argument."
+    else
+        sci_log_scaled(x, 0)
+
+// At the integer root, use the exact remainder to choose the nearest
+// nanounit. The split avoids forming x * 10^9 or root * root directly.
+fn sci_round_root(x, root)
+    let high = root / 1000000000
+    let low = root - high * 1000000000
+    let remainder = (x - high * root - high * low) * 1000000000 - low * low
+    root + (remainder > root)
+
+fn sci_newton(x, estimate)
+    let whole = x / estimate
+    let fraction = sci_fraction(x - whole * estimate, estimate, 3, 0)
+    let next = (estimate + whole * 1000000000 + fraction) / 2
+    if next >= estimate
+        sci_round_root(x, estimate)
+    else
+        sci_newton(x, next)
+
+fn sqrt_q9(x)
+    if x < 0
+        fail "Square root requires a nonnegative argument."
+    else
+        if x == 0
+            0
+        else
+            if x <= 1000000000
+                sci_newton(x, 1000000000)
+            else
+                sci_newton(x, 100000000000000)
+
+// Sine on the first quadrant, through the nineteenth power.
+fn sci_sine_step(square, order, value)
+    let factor = order * (order + 1)
+    1000000000000000000 - (sci_product(square, value) + factor / 2) / factor
+
+fn sci_sine(y)
+    let square = sci_product(y, y)
+    let series = for i in 0..9 with value = 1000000000000000000
+        sci_sine_step(square, 18 - 2 * i, value)
+    (sci_product(y, series) + 500000000) / 1000000000
+
+fn sci_quadrant(angle, turns)
+    let half = turns / 2
+    let reflected = turns - 2 * half
+    let sign = 1 - 2 * (half - 2 * (half / 2))
+    if reflected
+        sign * sci_sine(1570796326794896619 - angle)
+    else
+        sign * sci_sine(angle)
+
+// Divide by a rounded-up quarter turn, then recover the difference
+// using the low digits of pi/2. Only one extra quarter turn is possible.
+fn sci_wave(x, offset)
+    let sign = 1 - 2 * (x < 0)
+    let turns = (x / 1570796327) * sign
+    let rest = (x - sign * turns * 1570796327) * sign
+    let correction = turns * 205103381 - (turns * 231321692 + 500000000) / 1000000000
+    let angle = rest * 1000000000 + correction
+    let extra = angle >= 1570796326794896619
+    sci_quadrant(angle - extra * 1570796326794896619, turns + offset + extra)
+
+fn sin_q9(x)
+    (1 - 2 * (x < 0)) * sci_wave(x, 0)
+
+fn cos_q9(x)
+    sci_wave(x, 1)

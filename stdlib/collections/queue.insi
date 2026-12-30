@@ -1,0 +1,98 @@
+// Ring deque. Three header words hold tagged capacity, size and head.
+// Push and pop do not shift other entries. Every signed value is valid.
+fn queue_words(capacity)
+    if (capacity < 1) + (capacity > 65533)
+        fail "Invalid queue capacity."
+    else
+        3 + capacity
+
+fn queue_capacity(base)
+    let capacity = get(base) - 131072
+    if (capacity < 1) + (capacity > 65533 - base)
+        fail "Invalid queue region."
+    else
+        capacity
+
+fn queue_size(base)
+    let capacity = queue_capacity(base)
+    get(base + 1)
+
+fn queue_clear(base)
+    let capacity = queue_capacity(base)
+    let head = put(base + 2,0)
+    put(base + 1,0)
+
+fn queue_init(base, capacity)
+    if (base < 0) + (base > 65536 - queue_words(capacity))
+        fail "Invalid queue region."
+    else
+        let tag = put(base,131072 + capacity)
+        let empty = queue_clear(base)
+        base
+
+fn queue_index(offset, capacity)
+    offset - (offset >= capacity) * capacity
+
+// Keep a prefix and append one value. A bulk eviction needs one write
+// to the tail and one to the size, independent of the number dropped.
+fn queue_replace_tail(base, keep, value)
+    let capacity = queue_capacity(base)
+    if (keep < 0) + (keep > get(base + 1))
+        fail "Queue prefix out of bounds."
+    else
+        if keep == capacity
+            0
+        else
+            let tail = queue_index(get(base + 2) + keep,capacity)
+            let stored = put(base + 3 + tail,value)
+            let grew = put(base + 1,keep + 1)
+            1
+
+fn queue_push(base, value)
+    queue_replace_tail(base,get(base + 1),value)
+
+fn queue_push_front(base, value)
+    let capacity = queue_capacity(base)
+    let size = get(base + 1)
+    if size == capacity
+        0
+    else
+        let start = get(base + 2)
+        let head = put(base + 2,start - 1 + (start == 0) * capacity)
+        let stored = put(base + 3 + head,value)
+        let grew = put(base + 1,size + 1)
+        1
+
+fn queue_at(base, offset)
+    let capacity = queue_capacity(base)
+    if (offset < 0) + (offset >= get(base + 1))
+        fail "Queue offset out of bounds."
+    else
+        get(base + 3 + queue_index(get(base + 2) + offset,capacity))
+
+fn queue_front(base)
+    let capacity = queue_capacity(base)
+    if get(base + 1)
+        get(base + 3 + get(base + 2))
+    else
+        fail "Empty queue."
+
+fn queue_pop(base)
+    let capacity = queue_capacity(base)
+    let size = get(base + 1)
+    if size == 0
+        fail "Empty queue."
+    else
+        let head = get(base + 2)
+        let next = put(base + 2,queue_index(head + 1,capacity))
+        let left = put(base + 1,size - 1)
+        get(base + 3 + head)
+
+fn queue_pop_back(base)
+    let capacity = queue_capacity(base)
+    let size = get(base + 1)
+    if size == 0
+        fail "Empty queue."
+    else
+        let left = put(base + 1,size - 1)
+        get(base + 3 + queue_index(get(base + 2) + left,capacity))

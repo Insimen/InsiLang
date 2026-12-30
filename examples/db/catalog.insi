@@ -1,0 +1,82 @@
+// Server command. FD 3 is always immutable. Only compact and restore
+// stream a full replacement through FD 4. An edit emits a delta on stdout.
+fn catalog_status(n)
+    let epoch = write_byte(write_int(0,catalog_generation(0)),32)
+    let rows = write_byte(write_int(epoch,catalog_count(0)),32)
+    write_lf(write_int(rows,fsize(3)))
+
+fn catalog_edit(start, end, n)
+    let expected = kv_number(start,end,9223372036854775806)
+    let after = kv_parse(end + 1,n,0)
+    if (after != n) + (get(0) < 1) + (catalog_open(0) != expected)
+        fail "Expected an exact catalog revision and a nonempty edit."
+    else
+        let first = get(2) / 2147483648
+        let route = bytes(first,get(2) - first * 2147483648 - first)
+        let loaded = catalog_select(route)
+        let changed = for i in 0..get(0) with count = 0
+            count + catalog_change(i + 1)
+        if changed != get(0)
+            fail "Catalog change failed. Check versions, keys and capacity."
+        else
+            catalog_append(0)
+
+fn catalog_change(row)
+    let name = get(3 * row - 1)
+    let first = name / 2147483648
+    let key = bytes(first,name - first * 2147483648 - first)
+    if catalog_shard(key) != get(778)
+        fail "Edits must share a transaction namespace."
+    else
+        kv_apply(row)
+
+fn catalog_read(op: [byte], key: [byte])
+    let opened = catalog_open(0)
+    let loaded = catalog_select(key)
+    if text_is(op,"get")
+        kv_get(key)
+    else
+        if text_is(op,"list")
+            if at(key,len(key) - 1) != 58
+                fail "List requires a namespace ending in a colon."
+            else
+                let first = db_lower(key)
+                kv_list(0,first,db_count(0) - first + 1,key)
+        else
+            fail "Expected get, list or edit."
+
+fn catalog_admin(op: [byte])
+    if text_is(op,"init")
+        catalog_init(0)
+    else
+        if text_is(op,"head")
+            let opened = catalog_open(0)
+            catalog_status(0)
+        else
+            if text_is(op,"check")
+                let checked = catalog_scan(fsize(3),0)
+                catalog_status(0)
+            else
+                if text_is(op,"compact")
+                    write_lf(write_int(0,catalog_scan(fsize(3),1)))
+                else
+                    fail "Expected init, head, check, compact or restore."
+
+fn main(n)
+    let end = kv_next(0,n,10)
+    let split = view_find(bytes(0,end),0,end,32)
+    let op = bytes(0,split)
+    if text_is(op,"edit")
+        catalog_edit(split + 1,end,n)
+    else
+        if end + 1 != n
+            fail "Unexpected catalog input."
+        else
+            if split == end
+                catalog_admin(op)
+            else
+                if text_is(op,"restore")
+                    let size = kv_number(split + 1,end,9223372036854775807)
+                    write_lf(write_int(0,catalog_scan(size,1)))
+                else
+                    catalog_read(op,bytes(split + 1,end - split - 1))

@@ -1,0 +1,2 @@
+// Compensation should retain the middle term when the large terms cancel.
+dot([1e30, 1.0, -1e30], [1.0, 1.0, 1.0])

@@ -1,0 +1,14 @@
+// With an all-0x80 input, the two sums exceed signed i32.
+// Include an odd tail and a literal view with a large input offset.
+fn main(n)
+    let a = bytes(0,n)
+    let b = bytes(1,n - 2)
+    let dot = dot8(a,a)
+    let part = dot8(b,b)
+    let label = "OK"
+    let valid = sum8(b) == (n - 2) * 128 && span8(a,0,n,128,128) == n
+    if (dot != 16384 * n) + (part != 16384 * (n - 2)) + (at(a,1048576) != 128) + (valid == 0)
+        fail "ARM64 large input failed."
+    else
+        let lf = send(copy8(0,label),10)
+        3

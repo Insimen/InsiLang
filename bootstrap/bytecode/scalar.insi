@@ -1,0 +1,56 @@
+fn pack(value, position)
+    if (value / 2147483648 + (value + 1) / 2147483648) / 2 != 0
+        fail "VM value is outside the signed 32-bit range."
+    else
+        4294967296 * position + value + 2147483648
+
+fn step(program: [byte], position, value)
+    let opcode = at(program, 2 * position)
+    let byte = at(program, 2 * position + 1)
+    let operand = byte - 256 * (byte / 128)
+    if opcode == 3
+        pack(value, operand + (position + 1 - operand) * (1 / (1 + value * value)))
+    else
+        pack((2 - opcode) * (value + operand) + (opcode - 1) * value * operand, position + 1)
+
+fn tick(program: [byte], state)
+    let position = state / 4294967296
+    if at(program, 2 * position) == 0
+        state
+    else
+        step(program, position, state - 4294967296 * position - 2147483648)
+
+fn program_rows(program: [byte])
+    let width = len(program)
+    let rows = width / 2
+    let odd = width - 2 * rows
+    if rows * (33 - rows) * (1 - odd) <= 0
+        fail "VM program must contain 2 to 64 bytes in whole instructions."
+    else
+        rows
+
+fn validate_row(program: [byte], position, rows)
+    let opcode = at(program, 2 * position)
+    let operand = at(program, 2 * position + 1)
+    let last = rows - 1 - position
+    if opcode / 4 + opcode / (1 + 256 * last) + operand / (1 + 256 * opcode) + operand / (rows * (1 + 256 * (opcode - 3) * (opcode - 3))) > 0
+        fail "Invalid VM opcode, operand, return, or jump target."
+    else
+        0
+
+fn verify(program: [byte])
+    let rows = program_rows(program)
+    for position in 0..rows with verified = 0
+        verified + validate_row(program, position, rows)
+
+fn execute(program: [byte], input)
+    for fuel in 0..48 with state = pack(input, 0) + verify(program)
+        tick(program, state)
+
+fn run_vm(program: [byte], input)
+    let result = execute(program, input)
+    let position = result / 4294967296
+    if at(program, 2 * position) != 0
+        fail "VM fuel exhausted before return."
+    else
+        result - 4294967296 * position - 2147483648

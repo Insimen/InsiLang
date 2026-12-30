@@ -1,0 +1,7 @@
+fn main(n)
+    let rates_ok = for i in 0..directory_count(0) with ok = 1
+        ok && gear_daily_cents(i) > 0 && gear_daily_cents(i) <= 100000
+    if rates_ok && directory_check(0)
+        copy8(0, "ok")
+    else
+        fail "Invalid inventory or day rate."

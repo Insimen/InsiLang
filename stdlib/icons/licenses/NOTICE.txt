@@ -1,0 +1,8 @@
+InsiLang Icons includes vector adaptations of Material Symbols Rounded.
+Material Symbols Rounded © Google LLC and its contributors.
+Upstream: https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7
+License: Apache License, Version 2.0 (see APACHE-2.0.txt or LICENSE.txt).
+Changes: generated SVG outlines from the variable font at optical size 24,
+neutral grade and eight documented weight/fill settings; outlier ink
+bounds fitted without altering aspect ratio. Some upstream aliases share geometry.
+InsiLang project is not associated with Google or Apple. No Apple SF Symbols used.

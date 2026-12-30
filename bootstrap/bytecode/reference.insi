@@ -1,0 +1,12 @@
+fn affine(input)
+    input * 5 + 30
+
+fn choose(input)
+    if input == 0
+        7
+    else
+        2 * input
+
+fn countdown(input)
+    for count in 0..input with remaining = input
+        remaining - 1

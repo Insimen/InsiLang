@@ -1,0 +1,83 @@
+// Feed one raw byte to test a single opcode, or EOF to exercise all.
+// A = [-1 0 1; 2 3 4] and B contains 1..6 in memory order.
+fn gpu_expect(lane, millionths)
+    let diff = fsub(ld(12 + lane),fdiv(real(millionths),real(1000000)))
+    if fgt(fmul(diff,diff),fdiv(real(1),real(10000000000)))
+        fail "Incorrect GPU tensor result."
+    else
+        1
+
+fn gpu_check_rows(op)
+    if op == 10
+        gpu_expect(0,90031) + gpu_expect(2,665241) + gpu_expect(3,90031)
+    else
+        if op == 11
+            gpu_expect(0,0) + gpu_expect(1,9000000)
+        else
+            if op == 12
+                gpu_expect(0,-1000000) + gpu_expect(5,8000000)
+            else
+                if op == 13
+                    gpu_expect(0,-2000000) + gpu_expect(5,2000000)
+                else
+                    gpu_expect(0,4000000) + gpu_expect(1,4000000) + gpu_expect(2,31000000) + gpu_expect(3,40000000)
+
+fn gpu_check_value(op)
+    if op >= 10
+        gpu_check_rows(op)
+    else
+        if op == 5
+            gpu_expect(0,0) + gpu_expect(1,0) + gpu_expect(2,3000000)
+        else
+            let expected = [0,10000000,24000000,8000000,4000000,6000000,-2000000,1791759,408248,6000000]
+            let value = gpu_expect(5,at(expected,op))
+            if op == 4
+                gpu_expect(0,0)
+            else
+                value
+
+fn gpu_check_op(op)
+    let a = 6 * ((op == 7) + (op == 8))
+    let b = 6 + (op == 3) + (op == 9)
+    let cols = 3 - 2 * (op == 11) - (op == 14)
+    let reset = fzero(12,6)
+    let submit = gpumat(12,b,a,cols,op * 4294967296 + 3,2)
+    let checked = gpu_check_value(op)
+    let guard = raw(12 + 2 * cols)
+    if guard
+        fail "GPU operation wrote past its result."
+    else
+        op
+
+fn gpu_bad(id)
+    if id == 16
+        gpumat(12,14,0,3,4294967299,2)
+    else
+        if id == 17
+            gpumat(12,6,0,2,4294967299,2)
+        else
+            if id == 18
+                gpumat(12,6,0,3,4294967299,0x4000000300000002)
+            else
+                gpumat(12,6,0,3,id * 4294967296 + 3,2)
+
+fn main(n)
+    let memory = arena(19)
+    let a = for i in 0..6 with value = 0
+        st(i,real(i - 1))
+    let b = for i in 0..6 with value = 0
+        st(6 + i,real(i + 1))
+    if n
+        if read(0) > 14
+            gpu_bad(read(0))
+        else
+            let op = gpu_check_op(read(0))
+            write_lf(write_int(0,op))
+    else
+        let checked = for i in 1..15 with done = 0
+            gpu_check_op(i)
+        let alias = gpumat(0,6,0,3,4294967299,2)
+        if (ld(0) != real(0)) + (ld(5) != real(10))
+            fail "In-place GPU addition failed."
+        else
+            write_lf(write_bytes(0,"GPU tensor checks passed"))

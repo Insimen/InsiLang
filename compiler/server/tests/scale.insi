@@ -1,0 +1,39 @@
+// Every byte is 0x80. Exercise the 64-bit dot reduction, including an
+// unaligned tail. Compare one and three processes on a non-even split.
+fn check_scale(n)
+    let data = bytes(0,n)
+    let sum = dot8(data,data)
+    let valid = sum8(data) == n * 128 && span8(data,0,n,128,128) == n
+    if (n <= 65536) + (sum != n * 16384) + (read(n - 1) != 128) + (valid == 0)
+        fail "Large input mismatch."
+    else
+        let memory = arena(263680)
+        let state = randf(0,262656,42,real(1))
+        let single = matvec(262656,0,262144,512,512,1)
+        let parallel = matvec(single,0,262144,512,512,3)
+        let diff = for i in 0..512 with errors = 0
+            errors + (raw(262656 + i) != raw(single + i))
+        if diff + (parallel != 263680)
+            fail "Workers produced different results."
+        else
+            write_lf(write_int(0,sum))
+
+fn main(n)
+    if n > 3
+        check_scale(n)
+    else
+        if n == 1
+            launch(17)
+        else
+            if n == 2
+                join(0)
+            else
+                let id = launch(2)
+                let failed = worker_error(id)
+                join(id)
+
+fn worker_error(id)
+    if id
+        fail "Worker error."
+    else
+        0

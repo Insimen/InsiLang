@@ -1,0 +1,2 @@
+fn mean_int(values: [int])
+    sum_int(values) / len(values)

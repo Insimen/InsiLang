@@ -1,0 +1,2 @@
+// Reject: the dot-product vectors have different lengths.
+dot([1, 2], [3])

@@ -1,0 +1,5 @@
+reading_band("-42")
+reading_band("0")
+parse_ascii_int("-9223372036854775808")
+bytes_starts_with(hex"00FF41", hex"00FF")
+bytes_starts_with("temperature", "pressure")

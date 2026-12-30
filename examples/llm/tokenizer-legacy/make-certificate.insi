@@ -1,0 +1,27 @@
+// Regenerate the bridge certificate from the original untied fixture.
+fn lb_cert_item(out, image: [byte], i)
+    let pos = i * 8
+    let word = lb_cert_word(image, pos)
+    if word == 0
+        out
+    else
+        let first = write_int(write_byte(out, 44), i)
+        write_int(write_byte(first, 44), word)
+
+fn lb_cert_word(image: [byte], pos)
+    if len(image) - pos >= 8
+        read_i64_le(image, pos)
+    else
+        read_u32_le(image, pos)
+
+fn main(n)
+    if n != 75836
+        fail "Expected the unmodified 75836-byte untied fixture."
+    else
+        let image = bytes(0, n)
+        let sig = write_lf(copy8(0, "fn lb_words(n) -> [int]"))
+        let start = copy8(sig, "    [0,")
+        let first = write_int(start, read_i64_le(image, 0))
+        let end = for i in 1..9480 with pos = first
+            lb_cert_item(pos, image, i)
+        write_lf(write_byte(end, 93))

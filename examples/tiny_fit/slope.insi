@@ -1,0 +1,34 @@
+fn sum_xx(features: [int])
+    for i in 0..len(features) with total = 0
+        total + at(features, i) * at(features, i)
+
+fn sum_xy(features: [int], targets: [int])
+    for i in 0..len(features) with total = 0
+        total + at(features, i) * at(targets, i)
+
+fn slope_from_sums(cross, squared)
+    if squared == 0
+        fail "At least one training feature must be nonzero."
+    else
+        cross * 100 / squared
+
+fn fit_slope100(features: [int], targets: [int])
+    if len(features) != len(targets)
+        fail "Training features and targets must have the same length."
+    else
+        slope_from_sums(sum_xy(features, targets), sum_xx(features))
+
+fn predict_upper(slope100, feature)
+    if feature > 4096
+        fail "Holdout feature must be in the signed lane range."
+    else
+        slope100 * feature / 100
+
+fn predict_fitted(slope100, feature)
+    if feature < -4096
+        fail "Holdout feature must be in the signed lane range."
+    else
+        predict_upper(slope100, feature)
+
+fn predict_holdout(features: [int], targets: [int], feature)
+    predict_fitted(fit_slope100(features, targets), feature)

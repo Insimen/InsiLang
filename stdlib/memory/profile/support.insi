@@ -1,0 +1,50 @@
+// Runtime support for generated checked buffer profiles; public entry = generated main.
+fn sb_handle(slot)
+    get(65268 + slot)
+
+fn sb_open(p, slot, size)
+    let h = region_open(slot, size)
+    if h != 0
+        let saved = put(65268 + slot, h)
+        p
+    else
+        fail "buffer open failed"
+
+fn sb_input(p, slot, size, n)
+    if size == n
+        let ready = sb_open(p, slot, size)
+        let h = sb_handle(slot)
+        let filled = for i in 0..n with ok = 1
+            region_set(h, i, read(i)) && ok
+        if filled
+            ready
+        else
+            fail "buffer input failed"
+    else
+        fail "wrong input length"
+
+fn sb_set(p, slot, index, value)
+    if region_set(sb_handle(slot), index, value)
+        p
+    else
+        fail "buffer write failed"
+
+fn sb_emit(p, slot, index)
+    let v = region_get(sb_handle(slot), index)
+    let saved = send(p, v)
+    p + 1
+
+fn sb_freeze(p, slot)
+    let h = region_freeze(sb_handle(slot))
+    if h > 0
+        let saved = put(65268 + slot, h)
+        p
+    else
+        fail "buffer freeze failed"
+
+fn sb_close(p, slot)
+    if region_close(sb_handle(slot))
+        let saved = put(65268 + slot, 0)
+        p
+    else
+        fail "buffer close failed"

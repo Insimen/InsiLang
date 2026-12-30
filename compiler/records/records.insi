@@ -1,0 +1,256 @@
+// A schema-to-InsiLang compiler. Nothing in this file ships in the app.
+// Slots 0..4 hold input length, cursor, output length,
+// generated function count and current name. Names are packed source spans.
+// Slots 8..14, 16..22 hold field names and kinds. Record names start at 32.
+fn reject(reason: [byte])
+    let offset = write_int(write_bytes(0, "Record schema at byte "), get(1))
+    error(write_lf(write_bytes(write_bytes(offset, ": "), reason)))
+
+fn check(ok, reason: [byte])
+    if ok
+        ok
+    else
+        reject(reason)
+
+fn char(i)
+    if i < get(0)
+        read(i)
+    else
+        -1
+
+// Keep both the recursion depth and scratch use bounded on long comments.
+fn skip_chunk(i, comment, left)
+    let c = char(i)
+    if (c < 0) + (left == 0)
+        i * 2 + comment
+    else
+        if comment
+            skip_chunk(i + 1, (c != 10) * (c != 13), left - 1)
+        else
+            if (c == 32) + (c == 9) + (c == 10) + (c == 13)
+                skip_chunk(i + 1, 0, left - 1)
+            else
+                if (c == 47) * (char(i + 1) == 47)
+                    skip_chunk(i + 2, 1, left - 1)
+                else
+                    i * 2
+
+fn skip(i, comment)
+    let packed = skip_chunk(i, comment, 128)
+    let next = packed / 2
+    if next >= i + 128
+        skip(next, packed - 2 * next)
+    else
+        put(1, next)
+
+fn take(c, reason: [byte])
+    if char(get(1)) == c
+        skip(get(1) + 1, 0)
+    else
+        reject(reason)
+
+fn letter(c)
+    (c >= 65) * (c <= 90) + (c >= 97) * (c <= 122)
+
+fn name_size(i, size, field)
+    let c = char(i + size)
+    if letter(c) + (c >= 48) * (c <= 57) + field * (c == 95)
+        if size == 48
+            reject("Identifier too long.")
+        else
+            name_size(i, size + 1, field)
+    else
+        size
+
+fn name(field)
+    let i = get(1)
+    let first = check(letter(char(i)), "Expected a name starting with a letter.")
+    let size = name_size(i, 0, field)
+    let next = skip(i + size, 0)
+    i * 64 + size
+
+fn span(key) -> [byte]
+    let i = key / 64
+    bytes(i, key - i * 64)
+
+fn same(a: [byte], b: [byte])
+    if len(a) == len(b)
+        for i in 0..len(a) with match = 1
+            match * (at(a, i) == at(b, i))
+    else
+        0
+
+fn unique(key, base, count)
+    let matches = for i in 0..count with found = 0
+        found + same(span(key), span(get(base + i)))
+    check(matches == 0, "Duplicate name.")
+
+fn field_kind(cursor)
+    if char(cursor) == 58
+        let colon = take(58, "Expected a colon.")
+        let kind = span(name(0))
+        if same(kind, "int")
+            0
+        else
+            if same(kind, "uint")
+                1
+            else
+                if same(kind, "byte")
+                    2
+                else
+                    if same(kind, "bool")
+                        3
+                    else
+                        reject("Expected int, uint, byte or bool.")
+    else
+        0
+
+fn fields(i)
+    let room = check(i < 7, "A record has at most seven fields.")
+    let key = name(1)
+    let fits = check(len(span(get(4))) + len(span(key)) <= 43, "Accessor name exceeds 48 bytes.")
+    let fresh = unique(key, 8, i)
+    let stored = put(8 + i, key)
+    let kind = put(16 + i, field_kind(get(1)))
+    if char(get(1)) == 44
+        let comma = take(44, "Expected a comma.")
+        fields(i + 1)
+    else
+        let close = take(41, "Expected a comma or closing parenthesis.")
+        i + 1
+
+// Only validated identifiers and decimal integers enter the templates.
+// @ expands the record name, % the indexed field, # a number and $ a quote.
+fn expand(pos, c, i)
+    if c == 64
+        write_bytes(pos, span(get(4)))
+    else
+        if c == 37
+            write_bytes(pos, span(get(8 + i)))
+        else
+            if c == 35
+                write_int(pos, i)
+            else
+                write_byte(pos, c + (34 - 36) * (c == 36))
+
+fn append(template: [byte], i)
+    let end = for j in 0..len(template) with pos = get(2)
+        expand(pos, at(template, j), i)
+    put(2, end)
+
+fn line(template: [byte], i)
+    put(2, write_lf(append(template, i)))
+
+fn slots(width)
+    let header = line("fn @_slots(count)", 0)
+    let limit = line("    if (count < 0) + (count > #)", 65536 / width)
+    let failure = line("        fail $Invalid record count.$", 0)
+    let other = line("    else", 0)
+    let result = line("        count * #", width)
+    line("", 0)
+
+fn position(width)
+    let header = line("fn @_at(first, limit, index)", 0)
+    let region = line("    if (first < 0) + (limit > 65536) + (first > limit) + (index < 0)", 0)
+    let failure = line("        fail $Invalid record region.$", 0)
+    let next = line("    else", 0)
+    let bound = line("        if index >= (limit - first) / #", width)
+    let outside = line("            fail $Record index out of bounds.$", 0)
+    let other = line("        else", 0)
+    let result = line("            first + index * #", width)
+    line("", 0)
+
+fn checked_slot(width)
+    let header = line("fn @_check(slot)", 0)
+    let limit = line("    if (slot < 0) + (slot > #)", 65536 - width)
+    let failure = line("        fail $Record exceeds scratch storage.$", 0)
+    let other = line("    else", 0)
+    let result = line("        slot", 0)
+    line("", 0)
+
+fn variable(i, setter)
+    if setter
+        append("value", 0)
+    else
+        append("v#", i)
+
+fn range_check(i, setter)
+    let kind = get(16 + i)
+    if kind == 0
+        get(2)
+    else
+        let prefix = range_prefix(setter)
+        let first = variable(i, setter)
+        let lower = append(" < 0)", 0)
+        if kind == 1
+            lower
+        else
+            let sep = append(" + (", 0)
+            let second = variable(i, setter)
+            append(" > #)", 1 + 254 * (kind == 2))
+
+fn range_prefix(setter)
+    if setter
+        append("    if (", 0)
+    else
+        append(" + (", 0)
+
+fn init(width)
+    let header = append("fn @_init(slot", 0)
+    let args = for i in 0..width with pos = 0
+        append(", v#", i)
+    let close = line(")", 0)
+    let begin = append("    if (slot < 0) + (slot > #)", 65536 - width)
+    let checks = for i in 0..width with pos = 0
+        range_check(i, 0)
+    let end = line("", 0)
+    let failure = line("        fail $Invalid record slot or field value.$", 0)
+    let other = line("    else", 0)
+    let stores = for i in 0..width with pos = 0
+        line("        let wrote# = put(slot + #, v#)", i)
+    let result = line("        slot", 0)
+    line("", 0)
+
+fn accessors(i)
+    let getter = line("fn @_get_%(slot)", i)
+    let value = line("    get(@_check(slot) + #)", i)
+    let gap = line("", 0)
+    let setter = line("fn @_set_%(slot, value)", i)
+    if get(16 + i) == 0
+        let store = line("    put(@_check(slot) + #, value)", i)
+        line("", 0)
+    else
+        let guard = range_check(i, 1)
+        let end = line("", 0)
+        let failure = line("        fail $Invalid field value.$", 0)
+        let other = line("    else", 0)
+        let store = line("        put(@_check(slot) + #, value)", i)
+        line("", 0)
+
+fn generate(width)
+    let count = put(3, get(3) + 4 + 2 * width)
+    let room = check(count <= 255, "Too many generated functions.")
+    let size = slots(width)
+    let index = position(width)
+    let bounds = checked_slot(width)
+    let constructor = init(width)
+    let methods = for i in 0..width with pos = 0
+        accessors(i)
+    check(get(2) <= 65536, "Generated source exceeds 65536 bytes.")
+
+fn records(count)
+    let keyword = check(same(span(name(0)), "record"), "Expected record.")
+    let key = put(4, name(0))
+    let fresh = unique(key, 32, count)
+    let stored = put(32 + count, key)
+    let open = take(40, "Expected an opening parenthesis.")
+    let output = generate(fields(0))
+    if get(1) == get(0)
+        get(2)
+    else
+        records(count + 1)
+
+fn main(n)
+    let size = put(0, n)
+    let start = skip(0, 0)
+    records(0)

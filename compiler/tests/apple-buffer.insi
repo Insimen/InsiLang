@@ -1,0 +1,41 @@
+// ABI test only. Combine with targets/elf-arm64.insi. Read a trusted object
+// from the InsiLang Apple target and copy its exact text into a Linux test
+// executable. The Linux CLI calls the very first instruction of _insi_run.
+// This test does not execute Darwin system calls or load a Mach-O file.
+fn write_part(pos, value)
+    let next = value / 256
+    let stored = send(pos, value - next * 256)
+    next
+
+fn write_le(pos, value, count)
+    let rest = for i in 0..count with left = value
+        write_part(pos + i, left)
+    if rest != 0
+        fail "Field does not fit."
+    else
+        pos + count
+
+fn word(pos, value)
+    write_le(pos, value, 8)
+
+fn apple_u32(pos)
+    for i in 0..4 with value = 0
+        value * 256 + read(pos + 3 - i)
+
+fn copy_text(start, count)
+    if count > 256
+        let first = count / 2
+        let copied = copy_text(start, first)
+        copy_text(start + first, count - first)
+    else
+        for i in 0..count with next = start + 512
+            next + 1 + 0 * send(next, read(320 + start + i))
+
+fn main(n)
+    let length = apple_u32(144)
+    let header = (apple_u32(0) == 0xFEEDFACF) * (apple_u32(4) == 0x100000C) * (apple_u32(12) == 1)
+    let section = (apple_u32(148) == 0) * (apple_u32(152) == 320) * (apple_u32(156) == 4)
+    if header * section * (length >= 768) * (length + 320 <= n)
+        elf_image(copy_text(0, length))
+    else
+        fail "Expected an InsiLang ARM64 object."

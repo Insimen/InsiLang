@@ -1,0 +1,84 @@
+// AArch64 shared object for Android and Linux. The single exported
+// function takes a workspace pointer and input length. No relocations,
+// imports, constructors or executable stack. All offsets equal RVAs.
+fn runtime_offset(n)
+    1024
+
+fn origin(n)
+    runtime_offset(n) + 256
+
+fn so_name(pos, data: [byte])
+    for i in 0..len(data) with next = pos
+        next + 1 + 0 * send(next, at(data, i))
+
+fn so_header(size)
+    let magic = word(0, 0x10102464C457F)
+    let machine = word(16, 0x100B70003)
+    let programs = word(32, 64)
+    let sections = word(40, 544)
+    let widths = word(48, 0x38004000000000)
+    let counts = word(56, 0x6000700400003)
+    let load = word(64, 0x500000001)
+    let file = word(96, size)
+    let memory = word(104, size)
+    let align = word(112, 16384)
+    let dynamic = word(120, 0x400000002)
+    let stack = word(176, 0x66474E551)
+    word(224, 16)
+
+fn so_tag(pos, tag, value)
+    word(word(pos, tag), value)
+
+fn so_dynamic(size)
+    let offset = word(128, 256)
+    let address = word(136, 256)
+    let physical = word(144, 256)
+    let stored = word(152, 112)
+    let memory = word(160, 112)
+    let align = word(168, 8)
+    let hash = so_tag(256, 4, 368)
+    let strings = so_tag(hash, 5, 448)
+    let symbols = so_tag(strings, 6, 392)
+    let bytes_count = so_tag(symbols, 10, 21)
+    let symbol_size = so_tag(bytes_count, 11, 24)
+    so_tag(symbol_size, 14, 10)
+
+// SYSV hash table with one bucket, the null symbol and insi_run.
+fn so_symbols(size)
+    let counts = word(368, 0x200000001)
+    let bucket = word(376, 1)
+    let exported = word(416, 0x1001200000001)
+    let address = word(424, runtime_offset(0))
+    let code = word(432, size - runtime_offset(0))
+    let function = so_name(449, "insi_run")
+    let soname = so_name(458, "libinsi.so")
+    let text = so_name(481, ".text")
+    let symbols = so_name(487, ".dynsym")
+    let strings = so_name(495, ".dynstr")
+    let hash = so_name(503, ".hash")
+    let dynamic = so_name(509, ".dynamic")
+    so_name(518, ".shstrtab")
+
+fn so_section(index, name, kind, pos, size, link, align, stride)
+    let base = 544 + index * 64
+    let id = word(base, name + 4294967296 * kind)
+    let flags = word(base + 8, 6 * (index == 1) + 2 * (index > 1) * (index < 6))
+    let address = word(base + 16, pos * (index != 6))
+    let offset = word(base + 24, pos)
+    let bytes_count = word(base + 32, size)
+    let reference = word(base + 40, link)
+    let aligned = word(base + 48, align)
+    word(base + 56, stride)
+
+fn finish(size, entry)
+    let header = so_header(size)
+    let tags = so_dynamic(size)
+    let labels = so_symbols(size)
+    let text = so_section(1, 1, 1, 1024, size - 1024, 0, 16, 0)
+    let symbols = so_section(2, 7, 11, 392, 48, 4294967299, 8, 24)
+    let strings = so_section(3, 15, 3, 448, 21, 0, 1, 0)
+    let hash = so_section(4, 23, 5, 368, 20, 2, 4, 4)
+    let dynamic = so_section(5, 29, 6, 256, 112, 3, 8, 16)
+    let names = so_section(6, 38, 3, 480, 48, 0, 1, 0)
+    let runtime = arm_runtime(runtime_offset(0), entry)
+    size

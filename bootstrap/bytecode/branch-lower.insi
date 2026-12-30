@@ -1,0 +1,27 @@
+fn equal(left, right)
+    if left == right
+        1
+    else
+        0
+
+fn checked_arm(payload)
+    let operand = payload / 4
+    let opcode = payload - 4 * operand
+    let outside = (payload + 1024) / 1024 - 1
+    if opcode * (opcode - 2) + 1024 * (outside * outside + equal(opcode, 0) * operand * operand) > 0
+        fail "Each packed arm needs opcode 0, 1 or 2 and a legal operand byte."
+    else
+        256 * opcode + operand
+
+fn arm(arms: [int], index)
+    if len(arms) != 2
+        fail "Supply exactly two packed arms."
+    else
+        checked_arm(at(arms, index))
+
+fn lower_branch(arms: [int]) -> [int]
+    let nonzero = arm(arms, 0)
+    let zero = arm(arms, 1)
+    let target = 3 - equal(zero, 0)
+    for index in 0..2 * (target + 2 - equal(nonzero, 0))
+        3 * equal(index, 0) + target * equal(index, 1) + (zero / 256) * equal(index, 2) + (zero - 256 * (zero / 256)) * equal(index, 3) + (nonzero / 256) * equal(index, 2 * target) + (nonzero - 256 * (nonzero / 256)) * equal(index, 2 * target + 1)

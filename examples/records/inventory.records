@@ -1,0 +1,3 @@
+// Slots for each item stay adjacent, even when several tables share storage.
+record Item(id: uint, price: uint, quantity: uint, taxable: bool)
+record Sale(item_id: uint, units: byte, total)

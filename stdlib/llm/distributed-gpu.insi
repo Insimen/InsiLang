@@ -1,0 +1,11 @@
+// A width-two product computes the weighted mean for every lane in parallel.
+// A 64K-row block uses at most 512 KiB of inputs plus 256 KiB of outputs.
+fn dist_product(output, pairs, coeff, left)
+    if left > 65536
+        gpumat(output,pairs,coeff,65536,2,1)
+    else
+        gpumat(output,pairs,coeff,left,2,1)
+
+fn dist_mean(output, pairs, coeff, span)
+    for i in 0..(span + 65535) / 65536 with done = 0
+        dist_product(output + i * 65536,pairs + i * 131072,coeff,span - i * 65536)

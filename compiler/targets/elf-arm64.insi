@@ -1,0 +1,44 @@
+// Linux and Android use the same AArch64 syscall ABI. Static PIE, no
+// interpreter or relocations. Both load segments support 4K and 16K pages.
+fn elf_load(at_byte, flags, base, file_size, memory_size)
+    let kind = word(at_byte, flags * 4294967296 + 1)
+    let address = word(at_byte + 16, base)
+    let physical = word(at_byte + 24, base)
+    let stored = word(at_byte + 32, file_size)
+    let memory = word(at_byte + 40, memory_size)
+    word(at_byte + 48, 16384)
+
+fn elf_image(size)
+    let magic = word(0, 0x10102464C457F)
+    let machine = word(16, 0x100B70003)
+    let start = word(24, 256)
+    let headers = word(32, 64)
+    let widths = word(48, 0x38004000000000)
+    let count = word(56, 3)
+    let text = elf_load(64, 5, 0, size, size)
+    let workspace = elf_load(120, 6, 0x200000, 0, 0x200000)
+    let stack = word(176, 0x66474E551)
+    let align = word(224, 16)
+    let cli = elf_cli(256)
+    size
+
+fn elf_words(pos, instructions: [int])
+    for i in 0..len(instructions) with cursor = pos
+        write_le(cursor, at(instructions, i), 4)
+
+// Offsets in instruction units from 256. Read into a zeroed 2 MiB
+// workspace, including a one-byte probe past the 64 KiB input limit.
+fn elf_cli(start)
+    let base = elf_words(start, [0x90001013,0xD2800014,0xD2A00035])
+    let input = elf_words(base, [0xD2800000,0x8B140261,0xCB1402A2,0x91000442,0xD28007E8,0xD4000001])
+    let retry = elf_words(input, [0xB100101F,0x54FFFF20,0xF100001F,0x540003CB,0x540000A0])
+    let count = elf_words(retry, [0x8B000294,0xEB15029F,0x54FFFE69,0x14000019])
+    // 18..20. The buffer entry is always at byte 512.
+    let run = elf_words(count, [0xAA1303E0,0xAA1403E1,0x9400002C])
+    let stream = elf_words(run, [0x91440273,0xAA0003F4,0xD2800035,0xD2800016])
+    let result = elf_words(stream, [0xB6F80080,0xAA2003F4,0xD2800055,0xD2800056])
+    // 29..41. Write a whole stream, handling interrupted and partial writes.
+    let output = elf_words(result, [0xB40001D4,0xAA1503E0,0xAA1303E1,0xAA1403E2,0xD2800808,0xD4000001])
+    let check = elf_words(output, [0xB100101F,0x54FFFF40,0xF100001F,0x5400008D])
+    let advance_output = elf_words(check, [0x8B000273,0xCB000294,0x17FFFFF4])
+    elf_words(advance_output, [0xD2800056,0xAA1603E0,0xD2800BA8,0xD4000001,0xD4200000])

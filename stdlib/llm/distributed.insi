@@ -1,0 +1,173 @@
+// Synchronous data parallel SGD. Each rank starts at the same ILM1
+// checkpoint, applies one mean-gradient update and becomes an ILR1 file.
+// Rank zero incorporates one packet at a time, in rank then tile order.
+// Until every tile arrives the aggregate cannot be opened by the decoder.
+//
+// Header words 1..9 have the ordinary ILM1 meaning. The next ten words
+// hold run, world size, rate, T, two binary64 base checks, rank and tile.
+// Packets append two words for a signed sum over the transmitted FP32 bits.
+// The numerical checks detect accidental mix-ups between trusted workers.
+fn dist_tiles(size)
+    (size - 1024 + 2097151) / 2097152
+
+fn dist_span(size, tile)
+    if (tile < 0) + (tile >= dist_tiles(size))
+        fail "Invalid distributed tile."
+    else
+        let left = size - 1024 - 2097152 * tile
+        if left < 2097152
+            left
+        else
+            2097152
+
+fn dist_id(size)
+    // Both products use the same four FP64 accumulators on x64 and ARM64.
+    let norm = dist_bits(14,fdot(1024,1024,size - 1024))
+    dist_bits(16,fdot(1024,1025,size - 1025))
+
+fn dist_publish(run, world, rank, rate, tokens)
+    let a = poke(10,run)
+    let b = poke(11,world)
+    let c = poke(12,rate)
+    let d = poke(13,tokens)
+    let e = poke(18,rank)
+    let f = poke(19,0)
+    poke(0,0x31524C49)
+
+fn dist_step(run, round, rank, world, rate, tokens)
+    let valid = dist_fields(run,world,rank,rate,tokens)
+    let replay = put(26,1)
+    let first = lm_open(tokens,1,1)
+    let used = for i in 10..20 with count = 0
+        count + (raw(i) != 0)
+    if used + (first != round) + (first >= 2147483647)
+        fail "Unexpected base step or occupied distributed header."
+    else
+        let scale = put(8,fdiv(real(0 - rate),real(1000000 * tokens)))
+        // Invalid magic keeps a failed local step out of normal training.
+        let mark = poke(0,0)
+        let identity = dist_id(get(15))
+        let loss = lm_step(get(0),get(5))
+        let ready = dist_publish(run,world,rank,rate,tokens)
+        loss
+
+// A rank file keeps its original rank at word 18. An in-progress ILA1
+// file instead keeps the next expected rank and tile at words 18 and 19.
+fn dist_state(size)
+    let shape = for i in 0..6 with changed = 0
+        changed + (raw(i + 2) != get(i))
+    let rank = raw(18)
+    let tile = raw(19)
+    let worker = raw(0) == 0x31524C49
+    let partial = raw(0) == 0x31414C49
+    if shape + (raw(1) != 1) + (raw(8) != 0) + (raw(9) < 1) + (worker + partial != 1)
+        fail "Expected a clean distributed worker or partial aggregate."
+    else
+        let config = dist_fields(raw(10),raw(11),rank,raw(12),raw(13))
+        let length = dist_span(size,tile)
+        if worker * (tile != 0) + partial * ((rank == 0) + (rank == 1) * (tile == 0))
+            fail "Invalid distributed cursor."
+        else
+            size
+
+fn dist_open(extra, writable)
+    let fields = for i in 0..6 with done = 0
+        put(i,lm_header_word(i + 2))
+    let size = lm_config(0)
+    if fsize(3) != size * 4
+        fail "Invalid distributed model length."
+    else
+        let file = mapf(extra,writable)
+        if file != size
+            fail "Distributed model changed while opening."
+        else
+            dist_state(size)
+
+fn dist_packet(tile)
+    let size = dist_open(22,0)
+    if (raw(0) != 0x31524C49) + (raw(18) < 1)
+        fail "Only a nonzero worker rank can publish a packet."
+    else
+        let span = dist_span(size,tile)
+        let offset = 1024 + tile * 2097152
+        let tag = poke(size,0x31504C49)
+        let fields = for i in 1..19 with done = 0
+            poke(size + i,raw(i))
+        let index = poke(size + 19,tile)
+        let total = for i in 0..span with amount = 0
+            amount + raw(offset + i)
+        let check = dist_bits(size + 20,total)
+        let header = dump(4,size,22)
+        let data = dump(4,offset,span)
+        (span + 22) * 4
+
+fn dist_parent(n)
+    if raw(0) == 0x31524C49
+        if raw(18) != 0
+            fail "Start the reduction on rank zero."
+        else
+            1
+    else
+        raw(18)
+
+fn dist_match(size, rank, tile)
+    let fields = for i in 1..18 with changed = 0
+        changed + (raw(i) != dist_word(i))
+    if fields + (dist_word(0) != 0x31504C49) + (dist_word(18) != rank) + (dist_word(19) != tile)
+        fail "Unexpected packet identity, rank or tile."
+    else
+        dist_span(size,tile)
+
+fn dist_pair(output, pairs, i)
+    let incoming = dist_word(22 + i)
+    let left = poke(pairs + 2 * i,raw(output + i))
+    let right = poke(pairs + 2 * i + 1,incoming)
+    incoming
+
+fn dist_prepare(output, pairs, span, rank)
+    let total = for i in 0..span with amount = 0
+        amount + dist_pair(output,pairs,i)
+    let low = dist_word(20)
+    let high = dist_word(21)
+    let check = low + 4294967296 * (low < 0)
+    if (dist_high(total) != high) + (total - dist_high(total) * 4294967296 != check)
+        fail "Distributed tile checksum mismatch."
+    else
+        // A finite sum of squares rules out NaN and infinity before writing.
+        let valid = fdot(pairs,pairs,2 * span)
+        let coeff = pairs + 2 * span
+        let prior = st(coeff,fdiv(real(rank),real(rank + 1)))
+        let next = st(coeff + 1,fdiv(real(1),real(rank + 1)))
+        coeff
+
+fn dist_advance(rank, tile, tiles)
+    let end = tile + 1 == tiles
+    if end * (rank + 1 == raw(11))
+        let clear = fzero(10,10)
+        let done = poke(0,0x314D4C49)
+        1
+    else
+        let partial = poke(0,0x31414C49)
+        let who = poke(18,rank + end)
+        let next = poke(19,(tile + 1) * (1 - end))
+        0
+
+fn dist_reduce(n)
+    if (n < 94) + (n > 8388698) + ((n - 90) / 4 * 4 != n - 90)
+        fail "Invalid distributed packet length."
+    else
+        let size = dist_open((n - 90) / 2 + 2,1)
+        let rank = dist_parent(0)
+        let tile = raw(19)
+        let span = dist_match(size,rank,tile)
+        if n != 90 + 4 * span
+            fail "Unexpected tile length."
+        else
+            let output = 1024 + tile * 2097152
+            let coeff = dist_prepare(output,size,span,rank)
+            let started = poke(8,1)
+            let mean = dist_mean(output,size,coeff,span)
+            let finite = fdot(output,output,span)
+            let done = dist_advance(rank,tile,dist_tiles(size))
+            let clean = poke(8,0)
+            done

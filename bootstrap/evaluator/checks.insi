@@ -1,0 +1,42 @@
+fn greater(left, right)
+    if left > right
+        1
+    else
+        0
+
+fn less(left, right)
+    if left < right
+        1
+    else
+        0
+
+fn at_least(left, right)
+    if left >= right
+        1
+    else
+        0
+
+fn at_most(left, right)
+    if left <= right
+        1
+    else
+        0
+
+fn different(left, right)
+    if left != right
+        1
+    else
+        0
+
+fn equal(left, right)
+    if left == right
+        1
+    else
+        0
+
+fn increment(value)
+    let next = value + 1
+    next
+
+fn read_lane(values: [int], lane)
+    at(values, lane)

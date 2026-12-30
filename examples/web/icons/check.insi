@@ -1,0 +1,35 @@
+// Native tests: run with main replaced by this harness.
+fn deny_block_0(p)
+    (insi_icon_img(p, "", 400, 0, 24) == p) * (insi_icon_img(p, "..", 400, 0, 24) == p) * (insi_icon_img(p, "a/b", 400, 0, 24) == p) * (insi_icon_img(p, "a]b", 400, 0, 24) == p) * (insi_icon_img(p, "a.b", 400, 0, 24) == p) * (insi_icon_img(p, "a?b", 400, 0, 24) == p) * (insi_icon_img(p, "a#b", 400, 0, 24) == p) * (insi_icon_img(p, "a%2fb", 400, 0, 24) == p)
+
+fn deny_block_8(p)
+    (insi_icon_img(p, "a:b", 400, 0, 24) == p) * (insi_icon_img(p, "https_example.com", 400, 0, 24) == p) * (insi_icon_img(p, "a+b", 400, 0, 24) == p) * (insi_icon_img(p, "a b", 400, 0, 24) == p) * (insi_icon_img(p, "a'b", 400, 0, 24) == p) * (insi_icon_img(p, "a=b", 400, 0, 24) == p) * (insi_icon_img(p, "a<script>", 400, 0, 24) == p) * (insi_icon_img(p, "Search", 400, 0, 24) == p)
+
+fn deny_block_16(p)
+    (insi_icon_img(p, "a-b", 400, 0, 24) == p) * (insi_icon_img(p, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 400, 0, 24) == p) * (insi_icon_img(p, "search", 100, 0, 24) == p) * (insi_icon_img(p, "search", 700, 0, 24) == p) * (insi_icon_img(p, "search", 301, 0, 24) == p) * (insi_icon_img(p, "search", 400, -1, 24) == p) * (insi_icon_img(p, "search", 400, 2, 24) == p) * (insi_icon_img(p, "search", 400, 0, 11) == p)
+
+fn deny_block_24(p)
+    (insi_icon_img(p, "search", 400, 0, -1) == p) * (insi_icon_img(p, "search", 400, 0, 97) == p)
+
+fn emit_block_0(p)
+    insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(p, "search", 300, 0, 12), "search", 300, 0, 24), "search", 300, 0, 96), "search", 300, 1, 12), "search", 300, 1, 24), "search", 300, 1, 96), "search", 400, 0, 12), "search", 400, 0, 24)
+
+fn emit_block_8(p)
+    insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(p, "search", 400, 0, 96), "search", 400, 1, 12), "search", 400, 1, 24), "search", 400, 1, 96), "search", 500, 0, 12), "search", 500, 0, 24), "search", 500, 0, 96), "search", 500, 1, 12)
+
+fn emit_block_16(p)
+    insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(insi_icon_img(p, "search", 500, 1, 24), "search", 500, 1, 96), "search", 600, 0, 12), "search", 600, 0, 24), "search", 600, 0, 96), "search", 600, 1, 12), "search", 600, 1, 24), "search", 600, 1, 96)
+
+fn emit_block_24(p)
+    insi_icon_img(insi_icon_img(p, "3d_rotation", 400, 0, 24), "account_circle", 400, 1, 24)
+
+fn main(n)
+    let status = http_parse(n)
+    if status != 200
+        0
+    else
+        let p = http_begin(200, 2)
+        if deny_block_0(p) * deny_block_8(p) * deny_block_16(p) * deny_block_24(p) == 0
+            http_text(500, "Unsafe icon request was accepted.")
+        else
+            http_finish(emit_block_24(emit_block_16(emit_block_8(emit_block_0(p)))))

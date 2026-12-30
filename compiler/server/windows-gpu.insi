@@ -1,0 +1,333 @@
+// Link trusted Win32 server programs to a cached OpenCL implementation.
+// The CPU compiler only imports KERNEL32.dll. Resolve GPU functions in
+// the system directory when the first validated product is submitted.
+fn hex(c)
+    if c >= 97
+        c - 87
+    else
+        c - 48
+
+fn code(data: [byte])
+    let end = for i in 0..len(data) / 2 with pos = get(0)
+        write_byte(pos,16 * hex(at(data,2 * i)) + hex(at(data,2 * i + 1)))
+    put(0,end)
+
+fn imm(value)
+    put(0,write_u32_le(get(0),value))
+
+fn octet(value)
+    put(0,write_byte(get(0),value))
+
+fn rel(destination)
+    let delta = destination - get(0) - 4
+    imm(delta + 4294967296 * (delta < 0))
+
+fn stop(status)
+    get(1) + 16 * status
+
+fn error_exit(status)
+    let start = put(0,stop(status))
+    let reg = octet(185)
+    let value = imm(status)
+    let exit = octet(233)
+    rel(4096 + 242)
+
+fn checked(id, error)
+    let call = code("ff53")
+    let slot = octet(id * 8)
+    let test = code("85c00f85")
+    rel(stop(error))
+
+fn ptr(slot, error)
+    let test = code("4885c00f84")
+    let failed = rel(stop(error))
+    let store = code("488946")
+    octet(slot)
+
+fn handle(id, slot, error)
+    let call = code("ff53")
+    let index = octet(id * 8)
+    ptr(slot,error)
+
+// RBX holds the function table and RSI holds persistent GPU state.
+fn resolve_api(index)
+    let arg = code("488b0eba")
+    let name = imm(0x500540 + 32 * index)
+    let call = code("ff1425400150004885c00f84")
+    let missing = rel(stop(4))
+    let save = code("488943")
+    octet(index * 8)
+
+fn query(top,key,expected)
+    let device = code("488b4e08ba")
+    let property = imm(key)
+    let buffer = code("41b80002000041b90032610048c744242000000000ff531085c00f85")
+    let error = rel(top)
+    if expected
+        let cmp = code("833c2500326100")
+        let compare = octet(expected)
+        let test = code("0f85")
+        rel(top)
+    else
+        let cmp = code("803c2500326100000f84")
+        rel(top)
+
+fn gpu_select(n)
+    // Default to the first device of each platform. An optional
+    // one-based ordinal pins the executable to one GPU across platforms.
+    let list = code("b920000000baa030610041b810306100")
+    let count = checked(0,4)
+    let start = code("c7042508366100")
+    let remaining = imm(get(3) - (get(3) > 0))
+    let top = code("4531f6")
+    let test = code("443b76100f83")
+    let done = rel(stop(4))
+    let cmp = code("4183fe200f83")
+    let cap = rel(stop(4))
+    let device = code("4a8b8cf6a000000048898e6804000041ffc6ba04000000")
+    let next = gpu_device(top)
+    let wide = query(next,0x100d,64)
+    let little = query(next,0x1026,1)
+    query(next,0x105b,0)
+
+fn gpu_device(top)
+    if get(3)
+        let list = code("41b82000000041b90035610048c744242000366100ff530883f8ff0f84")
+        let missing = rel(top)
+        let test = code("85c00f85")
+        let valid = rel(stop(4))
+        let subtract = code("8b04250836610089c12b0c2500366100890c25083661000f83")
+        let advance = rel(top)
+        let select = code("488b04c50035610048894608")
+        stop(4)
+    else
+        let call = code("41b80100000041b90830610048c744242000000000ff530885c00f85")
+        let skip = rel(top)
+        top
+
+fn gpu_init(length)
+    let loader = code("b92005500031d241b800080000ff142538015000")
+    let dll = ptr(0,4)
+    let functions = for i in 0..13 with done = 0
+        resolve_api(i)
+    let selected = gpu_select(0)
+    let context = code("48c7866004000084100000b960346100ba0100000041b8083061004531c90f57c00f29442420")
+    let opened = handle(3,24,5)
+    let queue = code("488b4e18488b56084531c04531c9")
+    let created = handle(4,32,5)
+    gpu_program(length)
+
+fn gpu_program(length)
+    let args = code("488b4e18ba0008500041b8")
+    let size = imm(length)
+    let unused = code("4531c9")
+    let program = handle(5,40,6)
+    let compile = code("488b4e28ba0100000041b8083061004531c90f57c00f29442420")
+    let built = checked(6,6)
+    let kernel = code("488b4e28ba300550004531c0")
+    handle(7,48,6)
+
+// The adapter checks addresses and products in lanes before this call.
+// RDI carries the 64-bit arena base. Stack offsets address the original
+// arguments in reverse order, starting with the pitch at RBP + 16.
+fn gpu_buffer(index, dim1, dim2, arg)
+    let context = code("488b4e184c8b45")
+    let first = octet(dim1)
+    let mul = gpu_length(dim2)
+    let bytes = code("49c1e00248c744242000000000")
+    let host = gpu_pointer(arg)
+    handle(8,56 + 8 * index,7)
+
+// The adapter supplies B's checked lane count at RBP + 72. For A,
+// use only the low word of the packed width to form the byte count.
+fn gpu_length(dim)
+    if dim
+        let op = code("8b45")
+        let lane = octet(dim)
+        code("4c0fafc0")
+    else
+        get(0)
+
+fn gpu_pointer(offset)
+    if offset
+        let address = code("488b45")
+        let arg = octet(offset)
+        code("4c8d0c87ba24000000")
+    else
+        code("4531c9ba02000000")
+
+fn gpu_argument(index, off)
+    let kernel = code("488b4e30ba")
+    let number = imm(index)
+    let size = code("41b80800000041b9")
+    let ptr_value = imm(0x613000 + off)
+    checked(9,8)
+
+fn gpu_bind(n)
+    let base = code("488b3c2500106100")
+    let a = gpu_buffer(0,24,32,48)
+    let b = gpu_buffer(1,72,0,56)
+    let c = gpu_buffer(2,24,40,0)
+    let buffers = for i in 0..3 with done = 0
+        gpu_argument(i,56 + 8 * i)
+    let width = gpu_argument(3,96)
+    gpu_argument(4,80)
+
+fn gpu_dispatch(n)
+    // After binding N, dispatch one softmax work item per row.
+    let softmax = code("837e640a750848c7465001000000")
+    let axes = code("488b4e20488b563041b8020000004531c9")
+    let empty = code("0f57c00f294424200f294424300f2944244048c744242050306100")
+    checked(10,9)
+
+// Read the rectangular tile directly to its destination. The two origins
+// share a zero triplet at 0x613088. Host pitch includes inter-tile gaps.
+fn gpu_receive(n)
+    let args = code("488b4e20488b564841b80100000041b988306100")
+    let clear = code("0f57c00f294424200f294424300f294424400f294424500f29442460")
+    let region = code("4c894c242048c744242870306100488b46684889442440")
+    let host = code("488b4540488d04874889442450")
+    checked(11,9)
+
+fn gpu_release(id)
+    let arg = code("488b4e")
+    let slot = octet(56 + 8 * id)
+    checked(12,9)
+
+fn gpu_bridge(raw,length)
+    let base = put(1,raw)
+    let exits = for i in 4..10 with next = 0
+        error_exit(i)
+    let cursor = put(0,raw + 256)
+    // Retain the stub prologue's RBP. Reserve home space and ten Win64
+    // stack arguments. RBX, RSI, RDI and R14 are scratch on this target.
+    let stack = code("4883e4f04881ec80000000bb00206100be00306100")
+    let dims = code("488b45284889465048c1e00248894670488b45184889465848894678")
+    let last = code("488b452048894660488b451048c1e0024889466848c7868000000001000000")
+    let cache = code("48837e30000f85")
+    let jump = imm(0)
+    let built = gpu_init(length)
+    let target = write_u32_le(cache,built - jump)
+    let bind = gpu_bind(0)
+    let launch = gpu_dispatch(0)
+    let receive = gpu_receive(0)
+    gpu_finish(0)
+
+fn gpu_finish(n)
+    let released = for i in 0..3 with end = 0
+        gpu_release(i)
+    code("31c0c9c3")
+
+// Keep the existing import addresses, extend the IAT by two entries
+// and relocate the lookup table into an enlarged .data file section.
+fn gpu_imports(data,raw)
+    let dll = write_bytes(data + 1216,"KERNEL32.dll")
+    let loader = write_bytes(data + 1250,"LoadLibraryExA")
+    let resolve = write_bytes(data + 1282,"GetProcAddress")
+    let api = write_bytes(data + 1312,"OpenCL.dll")
+    let kernel = write_bytes(data + 1328,"product")
+    let table = write_bytes(data + 1024,bytes(get(2) + raw + 64,120))
+    let first = write_i64_le(table,0x1004e0)
+    let second = write_i64_le(first,0x100500)
+    let thunk = write_i64_le(data + 312,0x1004e0)
+    let other = write_i64_le(thunk,0x100500)
+    let end = write_i64_le(other,0)
+    let lookup = write_u32_le(data,0x100400)
+    write_u32_le(data + 12,0x1004c0)
+
+fn gpu_names(start)
+    let platforms = write_bytes(start,"clGetPlatformIDs")
+    let devices = write_bytes(start + 32,"clGetDeviceIDs")
+    let info = write_bytes(start + 64,"clGetDeviceInfo")
+    let context = write_bytes(start + 96,"clCreateContext")
+    let queue = write_bytes(start + 128,"clCreateCommandQueue")
+    let il = write_bytes(start + 160,"clCreateProgramWithIL")
+    let build = write_bytes(start + 192,"clBuildProgram")
+    let kernel = write_bytes(start + 224,"clCreateKernel")
+    let buffer = write_bytes(start + 256,"clCreateBuffer")
+    let argument = write_bytes(start + 288,"clSetKernelArg")
+    let dispatch = write_bytes(start + 320,"clEnqueueNDRangeKernel")
+    let receive = write_bytes(start + 352,"clEnqueueReadBufferRect")
+    write_bytes(start + 384,"clReleaseMemObject")
+
+fn gpu_headers(data,site)
+    let size = write_u32_le(92,data - 4096)
+    let stored = write_u32_le(96,6144)
+    let zero = write_u32_le(100,0x300000 - 6144)
+    let thunk = write_u32_le(300,144)
+    let raw = write_u32_le(344,data - 4096)
+    let bytes_count = write_u32_le(384,6144)
+    let address = write_u32_le(388,data)
+    let branch = write_byte(site,233)
+    write_u32_le(branch,data - 4096 + 256 - branch - 4)
+
+fn gpu_link(raw,site)
+    let data = raw + 4096
+    let code_end = write_bytes(0,bytes(get(2),raw))
+    let data_end = write_bytes(data,bytes(get(2) + raw,1024))
+    let imports = gpu_imports(data,raw)
+    let names = gpu_names(data + 1344)
+    let length = product_kernel(data + 2048) - data - 2048
+    let end = gpu_bridge(raw,length)
+    if (end > data) + (length > 4096)
+        fail "OpenCL program exceeds reserved space."
+    else
+        let patches = gpu_headers(data,site)
+        data + 6144
+
+fn gpu_stub(image: [byte], site)
+    let text = "Windows OpenCL tensor bridge is not linked."
+    let bad = for i in 0..len(text) with mismatch = 0
+        mismatch + (at(image,site + 17 + i) != at(text,i))
+    let lea = read_i64_le(image,site)
+    let trap = read_u32_le(image,site + 13) + site + 17 - 4294967296
+    if bad + (lea != -5044031582483673784) + (read_u32_le(image,site + 8) != len(text) + 1) + (at(image,site + 12) != 233) + (trap != 4647)
+        fail "Expected the Windows OpenCL adapter first."
+    else
+        site
+
+fn main(n)
+    let id = read(0)
+    let prefix = put(2,(id > 0) * (id <= 32))
+    let selected = put(3,id * prefix)
+    gpu_input(n - prefix)
+
+fn gpu_input(n)
+    if (n < 10240) + (n > 1039360)
+        fail "Invalid PE size."
+    else
+        let file = bytes(get(2),n)
+        let raw = read_u32_le(file,388)
+        let shape = (read_u32_le(file,64) != 0x4550) + (read_u32_le(file,68) != 0x28664) + (read_i64_le(file,112) != 0x400000)
+        let layout = (read_u32_le(file,104) != 4697) + (read_u32_le(file,380) != 0x100000) + (read_u32_le(file,384) != 1024)
+        if shape + layout + (raw + 1024 != n) + (raw / 512 * 512 != raw)
+            fail "Expected a Windows server executable."
+        else
+            gpu_link(raw,gpu_stub(file,gpu_find(file,raw)))
+
+// Locate the first generated prologue immediately after the final
+// runtime primitive. Compare the saved-frame sequence as well as the
+// compiler's stack-guard destination. Runtime size can vary by build.
+fn gpu_candidate(image: [byte],site,prior)
+    if at(image,site) != 0x48
+        prior
+    else
+        let previous = read_u32_le(image,site - 17)
+        let frame = read_u32_le(image,site - 4)
+        let stack = read_u32_le(image,site - 13)
+        let guard = read_u32_le(image,site - 8) + site - 4 - 4294967296
+        if (previous == 0xc3b20489) * (stack == 0x0fec394c) * (frame == 0xe5894855) * (at(image,site - 9) == 0x82) * (guard == 4480)
+            if prior
+                fail "Duplicate Windows runtime marker."
+            else
+                site
+        else
+            prior
+
+fn gpu_find(image: [byte],raw)
+    let site = for pos in 4700..raw - 64 with found = 0
+        gpu_candidate(image,pos,found)
+    if site
+        site
+    else
+        fail "Missing Windows runtime marker."

@@ -1,0 +1,90 @@
+// One row of signed 64-bit scratch slots per class. Bias precedes weights.
+fn perceptron_slots(width, classes)
+    if (width < 1) + (width > 256) + (classes < 2) + (classes > 256)
+        fail "Invalid perceptron dimensions."
+    else
+        let size = (width + 1) * classes
+        if size > 65536
+            fail "Perceptron exceeds scratch space."
+        else
+            size
+
+fn learn_end(base, width, classes)
+    let size = perceptron_slots(width, classes)
+    if (base < 0) + (base > 65536 - size)
+        fail "Perceptron outside scratch space."
+    else
+        base + size
+
+fn learn_clear(row, width)
+    let bias = put(row, 0)
+    for i in 0..width with done = bias
+        put(row + i + 1, 0)
+
+fn perceptron_clear(base, width, classes)
+    let end = learn_end(base, width, classes)
+    let cleared = for label in 0..classes with done = 0
+        learn_clear(base + label * (width + 1), width)
+    end
+
+fn learn_label(label, classes)
+    if (label < 0) + (label >= classes)
+        fail "Perceptron label outside class range."
+    else
+        label
+
+fn learn_input(base, width, classes, data: [byte], offset)
+    let end = learn_end(base, width, classes)
+    if (offset < 0) + (offset > len(data) - width)
+        fail "Incomplete perceptron input."
+    else
+        offset
+
+fn learn_i8(byte)
+    byte - 256 * (byte >= 128)
+
+fn learn_score(row, width, data: [byte], offset)
+    for i in 0..width with total = get(row)
+        total + get(row + i + 1) * learn_i8(at(data, offset + i))
+
+fn perceptron_score(base, width, classes, data: [byte], offset, label)
+    let start = learn_input(base, width, classes, data, offset)
+    let row = base + learn_label(label, classes) * (width + 1)
+    learn_score(row, width, data, start)
+
+// Keep the lowest class index on ties. Each row is evaluated exactly once.
+fn learn_best(base, width, classes, data: [byte], offset, next, best, highest)
+    if next == classes
+        best
+    else
+        let score = learn_score(base + next * (width + 1), width, data, offset)
+        if score > highest
+            learn_best(base, width, classes, data, offset, next + 1, next, score)
+        else
+            learn_best(base, width, classes, data, offset, next + 1, best, highest)
+
+fn perceptron_predict(base, width, classes, data: [byte], offset)
+    let start = learn_input(base, width, classes, data, offset)
+    let first = learn_score(base, width, data, start)
+    learn_best(base, width, classes, data, start, 1, 0, first)
+
+// Read each feature once to update both the expected and predicted rows.
+fn learn_move(up, down, value)
+    let raised = put(up, get(up) + value)
+    put(down, get(down) - value)
+
+fn learn_update(up, down, width, data: [byte], offset)
+    let bias = learn_move(up, down, 1)
+    let weights = for i in 0..width with done = bias
+        learn_move(up + i + 1, down + i + 1, learn_i8(at(data, offset + i)))
+    1
+
+fn perceptron_train(base, width, classes, data: [byte], offset, label)
+    let predicted = perceptron_predict(base, width, classes, data, offset)
+    let target = learn_label(label, classes)
+    if predicted == target
+        0
+    else
+        let up = base + target * (width + 1)
+        let down = base + predicted * (width + 1)
+        learn_update(up, down, width, data, offset)

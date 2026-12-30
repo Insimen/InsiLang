@@ -1,0 +1,6 @@
+fn add(a, b)
+    a + b
+
+fn ramp(start, count)
+    for index in 0..count with total = start
+        add(total, index)

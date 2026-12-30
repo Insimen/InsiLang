@@ -1,0 +1,437 @@
+// IDB1. Loaded snapshot in slots 1024..33791, sorted index 33792..50175,
+// staged records 50176..65519. The caller owns slots below 1000 and above
+// 65519. Each operation copies its arguments before returning.
+fn db_count(n)
+    get(1002)
+
+fn db_generation(n)
+    get(1003)
+
+fn db_error(n)
+    get(1005)
+
+fn db_words(bytes_count)
+    (bytes_count + 7) / 8
+
+fn db_slot(row)
+    if (row < 1) + (row > get(1002))
+        fail "Database row outside the index."
+    else
+        33790 + row * 2
+
+fn db_offset(desc)
+    desc - desc / 65536 * 65536
+
+fn db_width(desc)
+    desc / 65536 - desc / 16777216 * 256
+
+fn db_payload(desc)
+    db_words(db_width(desc) + desc / 16777216)
+
+fn db_version(row)
+    if row == 0
+        0
+    else
+        get(db_slot(row) + 1)
+
+fn db_key_size(row)
+    db_width(get(db_slot(row)))
+
+fn db_value_size(row)
+    get(db_slot(row)) / 16777216
+
+// Floor division recovers unsigned octets even for signed 64-bit words.
+fn db_octet(word, scale)
+    let truncated = word / scale
+    let floor = truncated - (word < truncated * scale)
+    let low = floor - floor / 256 * 256
+    low + 256 * (low < 0)
+
+fn db_scale(i)
+    let pair = i / 2
+    let quad = pair / 2
+    (1 + 255 * (i - 2 * pair)) * (1 + 65535 * (pair - 2 * quad)) * (1 + 4294967295 * quad)
+
+fn db_byte(desc, i)
+    let word = i / 8
+    db_octet(get(1024 + db_offset(desc) + word), db_scale(i - 8 * word))
+
+fn db_value_byte(row, i)
+    let desc = get(db_slot(row))
+    if (i < 0) + (i >= desc / 16777216)
+        fail "Database value index out of bounds."
+    else
+        db_byte(desc,db_width(desc) + i)
+
+fn db_key_byte(row, i)
+    let desc = get(db_slot(row))
+    if (i < 0) + (i >= db_width(desc))
+        fail "Database key index out of bounds."
+    else
+        db_byte(desc,i)
+
+fn db_slice(index, desc, start, count)
+    if count <= 256
+        for i in 0..count with pos = index
+            write_byte(pos,db_byte(desc,start + i))
+    else
+        let half = count / 2
+        let mid = db_slice(index,desc,start,half)
+        db_slice(mid,desc,start + half,count - half)
+
+fn db_write_key(index, row)
+    let desc = get(db_slot(row))
+    db_slice(index,desc,0,db_width(desc))
+
+fn db_write_value(index, row)
+    let desc = get(db_slot(row))
+    db_slice(index,desc,db_width(desc),desc / 16777216)
+
+fn db_min(a, b)
+    if a < b
+        a
+    else
+        b
+
+fn db_diff(a, b, i, limit)
+    if i == limit
+        db_width(a) - db_width(b)
+    else
+        let diff = db_byte(a,i) - db_byte(b,i)
+        if diff
+            diff
+        else
+            db_diff(a,b,i + 1,limit)
+
+fn db_compare(desc, key: [byte], i, limit)
+    if i == limit
+        db_width(desc) - len(key)
+    else
+        let diff = db_byte(desc,i) - at(key,i)
+        if diff
+            diff
+        else
+            db_compare(desc,key,i + 1,limit)
+
+fn db_order(row, key: [byte])
+    let desc = get(db_slot(row))
+    db_compare(desc,key,0,db_min(len(key),db_width(desc)))
+
+fn db_search(key: [byte], first, stop)
+    if first == stop
+        first
+    else
+        let mid = (first + stop) / 2
+        if db_order(mid,key) < 0
+            db_search(key,mid + 1,stop)
+        else
+            db_search(key,first,mid)
+
+fn db_lower(key: [byte])
+    db_search(key,1,get(1002) + 1)
+
+fn db_match(row, key: [byte])
+    if row > get(1002)
+        0
+    else
+        db_order(row,key) == 0
+
+fn db_find(key: [byte])
+    let row = db_lower(key)
+    row * db_match(row,key)
+
+fn db_prefix(row, prefix: [byte])
+    if (row < 1) + (row > get(1002))
+        0
+    else
+        let desc = get(db_slot(row))
+        let width = db_width(desc)
+        if width < len(prefix)
+            0
+        else
+            let different = for i in 0..len(prefix) with count = 0
+                count + (db_byte(desc,i) != at(prefix,i))
+            different == 0
+
+// The checksum covers every word except its own slot. It detects
+// accidental damage and is not an authentication mechanism.
+fn db_mix32(hash, value)
+    let mixed = hash * 65599 + value
+    mixed - mixed / 4294967291 * 4294967291
+
+fn db_mix(hash, word)
+    let high = word / 4294967296
+    let low = word - high * 4294967296
+    let carry = low < 0
+    let first = db_mix32(hash,low + carry * 4294967296)
+    db_mix32(first,high - carry + (word < 0) * 4294967296)
+
+fn db_header(epoch, size, count)
+    db_mix(db_mix(db_mix(1,0x31424449),epoch * 4294967296 + size),count)
+
+fn db_verify(start, words, hash)
+    if words <= 256
+        for i in 0..words with acc = hash
+            db_mix(acc,get(1024 + start + i))
+    else
+        let half = words / 2
+        let first = db_verify(start,half,hash)
+        db_verify(start + half,words - half,first)
+
+fn db_check_order(row, desc)
+    if row == 1
+        1
+    else
+        let prev = get(db_slot(row - 1))
+        db_diff(prev,desc,0,db_min(db_width(prev),db_width(desc))) < 0
+
+fn db_load_row(row, hash)
+    let desc = get(1026 + row * 2)
+    let version = get(1027 + row * 2)
+    if (desc < 0) + (desc >= 1099511627776) + (version < 1) + (version > get(1003))
+        fail "Invalid database entry."
+    else
+        let start = db_offset(desc)
+        let length = db_width(desc) + desc / 16777216
+        let size = db_words(length)
+        if (start != get(1009)) + (db_width(desc) == 0) + (start + size > get(1000) / 8)
+            fail "Invalid database offsets."
+        else
+            let fill = for i in 0..size * 8 - length with invalid = 0
+                invalid + db_byte(desc,length + i)
+            if fill + (db_check_order(row,desc) == 0)
+                fail "Invalid database ordering or padding."
+            else
+                let index = put(db_slot(row),desc)
+                let revision = put(db_slot(row) + 1,version)
+                let next = put(1009,start + size)
+                db_verify(start,size,db_mix(db_mix(hash,desc),version))
+
+fn db_load_rows(start, count, hash)
+    if count <= 256
+        for i in 0..count with acc = hash
+            db_load_row(start + i,acc)
+    else
+        let half = count / 2
+        let first = db_load_rows(start,half,hash)
+        db_load_rows(start + half,count - half,first)
+
+fn db_verify_image(size)
+    let epoch = get(1025) / 4294967296
+    let length = get(1025) - epoch * 4294967296
+    let count = get(1026)
+    if (get(1024) != 0x31424449) + (length != size) + (epoch < 0) + (count < 0) + (count > 8192)
+        fail "Invalid database header."
+    else
+        let records = put(1002,count)
+        let revision = put(1003,epoch)
+        let start = put(1009,4 + 2 * count)
+        let checksum = db_load_rows(1,count,db_header(epoch,size,count))
+        if (get(1009) * 8 != size) + (checksum != get(1027))
+            fail "Database checksum or size mismatch."
+        else
+            epoch
+
+// The host supplies the byte length in slot 1000. Opening a transaction
+// again discards all uncommitted or exported changes.
+fn db_open(n)
+    let size = get(1000)
+    let clear = put(1001,0)
+    let count = put(1002,0)
+    let epoch = put(1003,0)
+    let active = put(1004,1)
+    let status = put(1005,0)
+    let length = put(1006,size + 32 * (size == 0))
+    let first = put(1007,50176)
+    let operations = put(1008,0)
+    if size == 0
+        0
+    else
+        if (size < 32) + (size > 262144) + (size / 8 * 8 != size)
+            fail "Invalid database size."
+        else
+            db_verify_image(size)
+
+fn db_pack_byte(key: [byte], value: [byte], i)
+    if i < len(key)
+        at(key,i)
+    else
+        if i < len(key) + len(value)
+            at(value,i - len(key))
+        else
+            0
+
+fn db_pack_word(key: [byte], value: [byte], pos)
+    let high = db_pack_byte(key,value,pos + 7)
+    for i in 0..7 with word = high - 256 * (high >= 128)
+        word * 256 + db_pack_byte(key,value,pos + 6 - i)
+
+fn db_pack(key: [byte], value: [byte], first, words, slot)
+    if words <= 256
+        for i in 0..words with done = 0
+            put(slot + i,db_pack_word(key,value,first + 8 * i))
+    else
+        let half = words / 2
+        let head = db_pack(key,value,first,half,slot)
+        db_pack(key,value,first + 8 * half,words - half,slot + half)
+
+// Copy full records backwards for insertion or forwards for deletion.
+fn db_shift_one(slot, step)
+    let desc = put(slot + step,get(slot))
+    put(slot + step + 1,get(slot + 1))
+
+fn db_shift(slot, step, count)
+    if count <= 256
+        for i in 0..count with done = 0
+            db_shift_one(slot - i * step,step)
+    else
+        let half = count / 2
+        let first = db_shift(slot,step,half)
+        db_shift(slot - half * step,step,count - half)
+
+fn db_reject(code)
+    let status = put(1005,code)
+    0
+
+fn db_remove(row)
+    let size = put(1006,get(1006) - 16 - 8 * db_payload(get(db_slot(row))))
+    let shift = db_shift(33792 + row * 2,-2,get(1002) - row)
+    let count = put(1002,get(1002) - 1)
+    let operations = put(1008,get(1008) + 1)
+    1
+
+fn db_replace(row, exists, key: [byte], value: [byte])
+    let slot = get(1007)
+    let words = db_words(len(key) + len(value))
+    let count = get(1002)
+    let delta = words + 2 * (1 - exists) - exists * db_payload(get(33790 + 2 * row))
+    if (slot + words > 65520) + (get(1006) + 8 * delta > 262144) + (count - exists >= 8192)
+        db_reject(4)
+    else
+        let right = db_shift(33790 + count * 2,2,(1 - exists) * (count + 1 - row))
+        let rows = put(1002,count + 1 - exists)
+        let record = db_pack(key,value,0,words,slot)
+        let next = put(1007,slot + words)
+        let descriptor = put(db_slot(row),slot - 1024 + len(key) * 65536 + len(value) * 16777216)
+        let version = put(db_slot(row) + 1,get(1003) + 1)
+        let size = put(1006,get(1006) + 8 * delta)
+        let operations = put(1008,get(1008) + 1)
+        1
+
+fn db_change(key: [byte], value: [byte], expected, remove)
+    if get(1004) != 1
+        fail "Open a database transaction first."
+    else
+        if get(1005)
+            0
+        else
+            if (len(key) < 1) + (len(key) > 255) + (len(value) > 65535) + (expected < -1)
+                db_reject(1)
+            else
+                let row = db_lower(key)
+                let exists = db_match(row,key)
+                let version = db_version(row * exists)
+                if (expected >= 0) * (expected != version)
+                    db_reject(2)
+                else
+                    if (get(1008) >= 256) + (get(1003) == 2147483647)
+                        db_reject(4)
+                    else
+                        if remove
+                            if exists
+                                db_remove(row)
+                            else
+                                db_reject(3)
+                        else
+                            db_replace(row,exists,key,value)
+
+fn db_set(key: [byte], value: [byte], expected)
+    db_change(key,value,expected,0)
+
+fn db_delete(key: [byte], expected)
+    db_change(key,"",expected,1)
+
+fn db_require(generation)
+    if (get(1004) != 1) + (get(1005) != 0)
+        0
+    else
+        if generation == get(1003)
+            1
+        else
+            db_reject(2)
+
+fn db_send(index, word)
+    let remainder = word - word / 256 * 256
+    let byte = send(index,remainder + 256 * (remainder < 0))
+    (word - byte) / 256
+
+fn db_store(index, word)
+    for i in 0..8 with rest = word
+        db_send(index + i,rest)
+
+fn db_dump_word(index, word, hash)
+    let stored = db_store(index,word)
+    db_mix(hash,word)
+
+fn db_dump(index, first, words, hash)
+    if words <= 256
+        for i in 0..words with acc = hash
+            db_dump_word(index + i * 8,get(first + i),acc)
+    else
+        let half = words / 2
+        let head = db_dump(index,first,half,hash)
+        db_dump(index + half * 8,first + half,words - half,head)
+
+fn db_save_row(row, hash)
+    let desc = get(db_slot(row))
+    let start = db_offset(desc)
+    let first = get(1009)
+    let words = db_payload(desc)
+    let index = get(1010) + 16 * (1 + row)
+    let name = db_dump_word(index,desc - start + first,hash)
+    let version = db_dump_word(index + 8,db_version(row),name)
+    let next = put(1009,first + words)
+    db_dump(get(1010) + first * 8,1024 + start,words,version)
+
+fn db_save_rows(start, count, hash)
+    if count <= 256
+        for i in 0..count with acc = hash
+            db_save_row(start + i,acc)
+    else
+        let half = count / 2
+        let first = db_save_rows(start,half,hash)
+        db_save_rows(start + half,count - half,first)
+
+fn db_export(index)
+    if (get(1004) != 1) + get(1005)
+        fail "Cannot export an inactive or failed transaction."
+    else
+        let epoch = get(1003) + (get(1008) != 0)
+        let count = get(1002)
+        let size = get(1006)
+        if (index < 0) + (index > 1048576 - size)
+            fail "Insufficient database output space."
+        else
+            let destination = put(1010,index)
+            let magic = db_store(index,0x31424449)
+            let header = db_store(index + 8,epoch * 4294967296 + size)
+            let rows = db_store(index + 16,count)
+            let data = put(1009,4 + 2 * count)
+            let hash = db_save_rows(1,count,db_header(epoch,size,count))
+            let checksum = db_store(index + 24,hash)
+            if get(1009) * 8 != size
+                fail "Database layout changed during export."
+            else
+                index + size
+
+// Publish the output length last. The host must durably store this
+// candidate while holding the transaction lock before replying.
+fn db_commit(n)
+    if (get(1004) != 1) + get(1005) + (get(1008) == 0)
+        0
+    else
+        let length = db_export(524288) - 524288
+        let closed = put(1004,0)
+        let epoch = put(1003,get(1003) + 1)
+        let committed = put(1001,length)
+        epoch

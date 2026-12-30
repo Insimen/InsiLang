@@ -1,0 +1,82 @@
+// Small server-rendered HTML components. Dynamic data is element text,
+// or a validated same-origin path. No templates, callbacks or parser state.
+fn page_text_ok(value: [byte])
+    let n = len(value)
+    n <= 1024 && (span8(value, 0, n, 1, 127) == n || (find8(value, 0, n, 0) == n && utf8_valid(value)))
+
+// All callers validate size, NUL and UTF-8 before entering this helper.
+// Ordinary text needs one bounded copy and no per-byte escape dispatch.
+fn page_escape_after_check(pos, value: [byte])
+    let n = len(value)
+    if find8(value, 0, n, 38) == n && find8(value, 0, n, 60) == n && find8(value, 0, n, 62) == n && find8(value, 0, n, 34) == n && find8(value, 0, n, 39) == n
+        copy8(pos, value)
+    else
+        web_range(pos, value, 0, n, 0)
+
+fn page_text(pos, value: [byte])
+    if page_text_ok(value)
+        page_escape_after_check(pos, value)
+    else
+        fail "Invalid page text."
+
+fn page_path_byte(c)
+    web_between(c, 65, 90) || web_between(c, 97, 122) || web_between(c, 48, 57) || c == 45 || c == 95
+
+// Only / or slash-separated nonempty simple segments. The grammar
+// excludes schemes, authorities, traversal, queries and encoded delimiters.
+fn page_path_ok(path: [byte])
+    let n = len(path)
+    if n == 0 || n > 240
+        0
+    else
+        if at(path, 0) != 47
+            0
+        else
+            if n == 1
+                1
+            else
+                if at(path, n - 1) == 47
+                    0
+                else
+                    for i in 1..n with ok = 1
+                        ok && (page_path_byte(at(path, i)) || (at(path, i) == 47 && at(path, i - 1) != 47))
+
+// Default style is fixed and optional; it never contains input data.
+fn page_head_style(pos, responsive)
+    if responsive
+        let wrap = copy8(pos, "<style>main{overflow-wrap:break-word;overflow-wrap:anywhere}")
+        copy8(wrap, "main a:focus-visible{outline:2px solid currentColor;outline-offset:2px}</style>")
+    else
+        pos
+
+fn page_open_shell(pos, title: [byte], responsive)
+    if len(title) == 0 || page_text_ok(title) == 0
+        fail "Invalid page title."
+    else
+        let head = copy8(pos, "<!doctype html><html lang='en'><head><meta charset='utf-8'>")
+        let sizing = copy8(head, "<meta name='viewport' content='width=device-width, initial-scale=1'><title>")
+        let label = page_escape_after_check(sizing, title)
+        let title_end = copy8(label, "</title>")
+        let styled = page_head_style(title_end, responsive)
+        let heading = page_escape_after_check(copy8(styled, "</head><body><main><h1>"), title)
+        copy8(heading, "</h1>")
+
+fn page_open(pos, title: [byte])
+    page_open_shell(pos, title, 1)
+
+fn page_open_plain(pos, title: [byte])
+    page_open_shell(pos, title, 0)
+
+fn page_paragraph(pos, value: [byte])
+    copy8(page_text(copy8(pos, "<p>"), value), "</p>")
+
+fn page_link(pos, path: [byte], label: [byte])
+    if page_path_ok(path) == 0 || len(label) == 0 || page_text_ok(label) == 0
+        fail "Invalid local link."
+    else
+        let target = copy8(copy8(pos, "<a href='"), path)
+        let contents = page_escape_after_check(copy8(target, "'>"), label)
+        copy8(contents, "</a>")
+
+fn page_close(pos)
+    copy8(pos, "</main></body></html>")

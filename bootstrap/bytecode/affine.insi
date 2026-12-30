@@ -1,0 +1,47 @@
+fn equal(left, right)
+    let difference = left - right
+    1 / (1 + difference * difference)
+
+fn take_digit(source: [byte], index, cursor)
+    let end = cursor / 1024
+    let digit = at(source, index) - 48
+    let next = 10 * (cursor - 1024 * end) + digit
+    if 32 * (index - end) * (index - end) + digit * (digit - 9) > 0
+        cursor
+    else
+        1024 * (end + 1) + next - 1024 * (next / 1024)
+
+fn digits(source: [byte], start)
+    for index in start..len(source) with cursor = 1024 * start
+        take_digit(source, index, cursor)
+
+fn number(source: [byte], start, negative)
+    let scanned = digits(source, start)
+    let end = scanned / 1024
+    let value = scanned - 1024 * end
+    if (end - start) / 4 + equal(end, start) + value / (128 + negative) != 0
+        fail "Expected one to three digits forming a signed byte."
+    else
+        256 * end + value * (1 - 2 * negative) + 256 * negative * (1 - equal(value, 0))
+
+fn multiplier(source: [byte])
+    let negative = equal(at(source, 2), 45)
+    if 256 * at(source, 0) + at(source, 1) != 30762
+        fail "Expected x followed by multiplication."
+    else
+        number(source, 2 + negative, negative)
+
+fn offset(source: [byte], operator)
+    let symbol = at(source, operator)
+    let scanned = number(source, operator + 1, equal(symbol, 45))
+    if equal(symbol, 43) + equal(symbol, 45) + equal(scanned / 256, len(source)) != 2
+        fail "Expected one signed offset, then end of source."
+    else
+        scanned - 256 * (scanned / 256)
+
+fn compile_affine(source: [byte]) -> [int]
+    let factor = multiplier(source)
+    let bias = offset(source, factor / 256)
+    let byte = factor - 256 * (factor / 256)
+    for index in 0..6
+        2 * equal(index, 0) + byte * equal(index, 1) + equal(index, 2) + bias * equal(index, 3)

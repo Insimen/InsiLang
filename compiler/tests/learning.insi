@@ -1,0 +1,85 @@
+fn training_check(actual, expected)
+    if actual == expected
+        1
+    else
+        fail "Unexpected perceptron result."
+
+// Three rows of three positive int8 values, one row per class.
+fn training_epoch(data: [byte])
+    for label in 0..3 with mistakes = 0
+        mistakes + perceptron_train(12, 3, 3, data, label * 3, label)
+
+// Two different, unseen rows per class. Labels are never used by predict.
+fn training_test(data: [byte])
+    for i in 0..6 with correct = 0
+        correct + (perceptron_predict(12, 3, 3, data, i * 3) == i / 2)
+
+fn training_demo(train: [byte], test: [byte])
+    let left = put(11, -1)
+    let right = put(24, 71)
+    let count = training_check(perceptron_slots(3, 3), 12)
+    let end = training_check(perceptron_clear(12, 3, 3), 24)
+    let before = training_test(test)
+    let first = training_check(training_epoch(train), 2)
+    let second = training_check(training_epoch(train), 1)
+    let third = training_check(training_epoch(train), 0)
+    let after = training_test(test)
+    let lower = training_check(get(11), left)
+    let upper = training_check(get(24), right)
+    let initial = training_check(before, 2)
+    let trained = training_check(after, 6)
+    let head = write_int(write_bytes(0, "Held-out correct = "), before)
+    let tail = write_int(write_bytes(head, "/6 before, "), after)
+    write_lf(write_bytes(tail, "/6 after"))
+
+// Input bytes 80 00 7f represent [-128, 0, 127].
+fn training_signed(data: [byte])
+    let end = training_check(perceptron_clear(65528, 3, 2), 65536)
+    let tie = training_check(perceptron_predict(65528, 3, 2, data, 0), 0)
+    let changed = training_check(perceptron_train(65528, 3, 2, data, 0, 1), 1)
+    let expected = training_check(perceptron_score(65528, 3, 2, data, 0, 1), 32514)
+    let wrong = training_check(perceptron_score(65528, 3, 2, data, 0, 0), -32514)
+    let low = training_check(get(65533), -128)
+    let high = training_check(get(65535), 127)
+    let unchanged = training_check(perceptron_train(65528, 3, 2, data, 0, 1), 0)
+    let reset = perceptron_clear(65528, 3, 2)
+    let zero = training_check(perceptron_score(65528, 3, 2, data, 0, 1), 0)
+    write_lf(write_bytes(0, "Signed input passed"))
+
+fn training_full(data: [byte])
+    let end = training_check(perceptron_clear(0, 255, 256), 65536)
+    let changed = training_check(perceptron_train(0, 255, 256, data, 0, 255), 1)
+    let last = training_check(perceptron_predict(0, 255, 256, data, 0), 255)
+    write_lf(write_bytes(0, "Full scratch passed"))
+
+// Each rejected case must fail before the pending prefix reaches stdout.
+fn training_reject(key)
+    let pending = send(0, 65)
+    if key == 65
+        perceptron_clear(0, 256, 256)
+    else
+        if key == 66
+            perceptron_clear(65529, 3, 2)
+        else
+            if key == 67
+                perceptron_train(0, 3, 2, "abc", 0, 2)
+            else
+                if key == 68
+                    perceptron_predict(0, 3, 2, "abc", -1)
+                else
+                    if key == 69
+                        perceptron_score(0, 3, 2, "abc", 1, 0)
+                    else
+                        perceptron_score(0, 3, 2, "abc", 0, -1)
+
+fn main(n)
+    if n == 0
+        training_demo("z!!!z!!!z", "x#%u01#x%0u1#%x01u")
+    else
+        if n == 3
+            training_signed(bytes(0, n))
+        else
+            if n == 255
+                training_full(bytes(0, n))
+            else
+                training_reject(read(0))

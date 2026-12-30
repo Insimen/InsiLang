@@ -1,0 +1,67 @@
+// Test on Apple Silicon only. Use trusted, unsigned InsiLang outputs.
+// Link the unmodified ARM64 buffer implementation into a macOS test.
+// No instruction translation, OS entry point or device SDK is involved.
+// Include native/binary.insi, native/io.insi and targets/apple.insi.
+fn word(pos, value)
+    write_i64_le(pos, value)
+
+fn arm_runtime(pos, input_offset)
+    write_bytes(pos, bytes(input_offset, get(0)))
+
+fn probe_text(data: [byte], start, size)
+    if (size < 256) + (start + size > len(data))
+        fail "Invalid buffer program."
+    else
+        let stored = put(0, size)
+        apple_object(runtime_offset(0) + size, start, 1, 13, 1)
+
+fn probe_elf(data: [byte])
+    let machine = read_u32_le(data, 16)
+    let entry = read_i64_le(data, 24)
+    if (machine != 0xB70003) + (read_i64_le(data, 96) != len(data))
+        fail "Expected an ARM64 InsiLang ELF."
+    else
+        if entry == 256
+            probe_text(data, 512, len(data) - 512)
+        else
+            if (entry == 0) * (read_i64_le(data, 424) == 1024)
+                probe_text(data, 1024, len(data) - 1024)
+            else
+                fail "Unknown ELF entry."
+
+// The two test fixtures have a build-version command after one or
+// two sections. Emit a macOS copy with identical payloads and relocations.
+fn probe_fixture(data: [byte])
+    let sections = read_u32_le(data, 96)
+    let version = 112 + sections * 80
+    if (sections < 1) + (sections > 2) + (read_u32_le(data, version - 8) != 50) + (read_u32_le(data, version) != 2)
+        fail "Unknown device test fixture."
+    else
+        let size = write_bytes(0, data)
+        let target = write_u32_le(version, 1)
+        let minimum = write_u32_le(target, 13 * 65536)
+        size
+
+fn probe_apple(data: [byte])
+    let offset = read_u32_le(data, 152)
+    if (read_u32_le(data, 4) != 0x100000C) + (read_u32_le(data, 12) != 1)
+        fail "Expected an ARM64 Mach-O object."
+    else
+        if offset == 400
+            probe_fixture(data)
+        else
+            if (offset == 320) * (read_u32_le(data, 192) == 2)
+                probe_text(data, offset, read_i64_le(data, 144))
+            else
+                fail "Unknown Apple object."
+
+fn main(n)
+    let data = bytes(0, n)
+    let magic = read_u32_le(data, 0)
+    if magic == 0x464C457F
+        probe_elf(data)
+    else
+        if magic == 0xFEEDFACF
+            probe_apple(data)
+        else
+            fail "Expected an InsiLang ARM64 compiler or fixture."

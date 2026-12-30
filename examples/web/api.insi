@@ -1,0 +1,42 @@
+// JSON keys and dynamic values are escaped independently.
+fn api_quote(name: [byte])
+    if (len(name) == 0) + (query_valid(name) == 0)
+        http_problem(400)
+    else
+        let start = write_byte(http_begin(200, 1), 123)
+        let field = write_json_string(start, "name")
+        let value = write_query_json(write_byte(field, 58), name)
+        http_finish(write_byte(value, 125))
+
+fn api_sum(a, b)
+    if (a < 0) + (b < 0)
+        http_problem(400)
+    else
+        let start = write_byte(http_begin(200, 1), 123)
+        let field = write_json_string(start, "sum")
+        let total = write_int(write_byte(field, 58), a + b)
+        http_finish(write_byte(total, 125))
+
+fn api_echo(body: [byte])
+    if utf8_valid(body)
+        http_finish(write_json_string(http_begin(200, 1), body))
+    else
+        http_problem(400)
+
+fn route(method, body: [byte])
+    if method == 3
+        if http_path_is("/echo")
+            api_echo(body)
+        else
+            http_problem(404)
+    else
+        if http_path_is("/health")
+            http_text(200, "ok")
+        else
+            if http_path_is("/sum")
+                api_sum(query_number("a", 1000000000), query_number("b", 1000000000))
+            else
+                if http_path_is("/name")
+                    api_quote(query_value("name"))
+                else
+                    http_problem(404)

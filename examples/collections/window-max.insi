@@ -1,0 +1,52 @@
+// The first input byte is window width minus one. Return the maximum
+// byte in each complete window. The deque stores input indices in order
+// of arrival. Their values decrease strictly from front to back.
+fn prefix_to_keep(q, size, value)
+    if size
+        if read(queue_at(q,size - 1)) <= value
+            prefix_to_keep(q,size - 1,value)
+        else
+            size
+    else
+        0
+
+// Use one front lookup for both the previous result and its expiry.
+fn emit_window(q, size, first)
+    if first > 0
+        let front = queue_front(q)
+        let output = send(first - 1,read(front))
+        if front == first
+            let dropped = queue_pop(q)
+            size - 1
+        else
+            size
+    else
+        size
+
+fn window_step(q, width, position, size)
+    let live = emit_window(q,size,position - width)
+    let remaining = prefix_to_keep(q,live,read(position))
+    let stored = queue_replace_tail(q,remaining,position)
+    remaining + 1
+
+fn window_run(q, width, first, count, size)
+    if count <= 256
+        for i in 0..count with used = size
+            window_step(q,width,first + i,used)
+    else
+        let half = count / 2
+        let left = window_run(q,width,first,half,size)
+        window_run(q,width,first + half,count - half,left)
+
+fn main(n)
+    if n == 0
+        fail "Missing window width."
+    else
+        let width = read(0) + 1
+        if n <= width
+            0
+        else
+            let q = queue_init(0,width)
+            let scanned = window_run(q,width,1,n - 1,0)
+            let final = emit_window(q,scanned,n - width)
+            n - width

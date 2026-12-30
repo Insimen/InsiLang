@@ -1,0 +1,18 @@
+// Use only with the ABI test fixture. No CUDA operations are executed.
+fn main(n)
+    let scratch = accelerator(0)
+    let base = accelerator(-1)
+    let memory = arena(1)
+    let data = accelerator(-1)
+    let module = accelerator(-2)
+    let kernel = accelerator(-3)
+    if n
+        accelerator(22)
+    else
+        let last = put(1034,90)
+        let bad = for i in 1..22 with mismatch = 0
+            mismatch + (accelerator(i) != 90 + i)
+        if bad + (scratch < 1) + (base != 0) + (data < 1) + (module != 0x3FD200) + (kernel != 0x3FCA28)
+            fail "Incorrect CUDA bridge."
+        else
+            write_lf(write_bytes(0,"ELF driver ABI checked"))

@@ -1,0 +1,46 @@
+fn take_digit(source: [byte], position, state)
+    let end = state / 1024
+    let digit = at(source, position) - 48
+    let next = 10 * (state - 1024 * end) + digit
+    if 32 * (position - end) * (position - end) + digit * (digit - 9) > 0
+        state
+    else
+        1024 * (end + 1) + next - 1024 * (next / 1024)
+
+fn scan_digits(source: [byte], start)
+    for position in start..len(source) with state = 1024 * start
+        take_digit(source, position, state)
+
+fn decimal(source: [byte], start)
+    let token = scan_digits(source, start)
+    let width = token / 1024 - start
+    if (width - 1) * (width - 3) > 0
+        fail "Expected one to three decimal digits."
+    else
+        token
+
+fn signed_multiplier(source: [byte])
+    if at(source, 2) == 45
+        65536 + decimal(source, 3)
+    else
+        decimal(source, 2)
+
+fn affine_parameters(source: [byte])
+    let multiplier = signed_multiplier(source)
+    let separator = multiplier / 1024 - 64 * (multiplier / 65536)
+    let bias = decimal(source, separator + 1)
+    if 2 * (256 * at(source, 0) + at(source, 1) - 30762) * (256 * at(source, 0) + at(source, 1) - 30762) + 2 * (bias / 1024 - len(source)) * (bias / 1024 - len(source)) + (at(source, separator) - 43) * (at(source, separator) - 45) != 0
+        fail "Expected x*multiplier followed by + or - and a decimal bias."
+    else
+        2048 * (1000 + (multiplier - 1024 * (multiplier / 1024)) * (1 - 2 * (multiplier / 65536))) + 1000 + (bias - 1024 * (bias / 1024)) * (44 - at(source, separator))
+
+fn word(value) -> i64le
+    value
+
+fn multiplier_word(source: [byte]) -> i64le
+    let parameters = affine_parameters(source)
+    3228125328 + 4294967296 * (parameters / 2048 - 1000)
+
+fn bias_word(source: [byte]) -> i64le
+    let parameters = affine_parameters(source)
+    88641680 + 4294967296 * (parameters - 2048 * (parameters / 2048) - 1000)

@@ -1,0 +1,27 @@
+// A row with 65,536 small contributions after one dominant value.
+// A naive FP32 reduction loses all of the small terms in either test.
+fn precision_check(actual, expected)
+    let error = fsub(actual,expected)
+    let tolerance = fdiv(real(1),real(1000000))
+    if fgt(fmul(error,error),fmul(tolerance,tolerance))
+        fail "OpenCL row reduction lost small contributions."
+    else
+        1
+
+fn main(n)
+    let count = 65537
+    let memory = arena(count + 1)
+    let first = st(0,real(1))
+    let small = fdiv(real(1),real(33554432))
+    let values = for i in 1..count with done = 0
+        st(i,small)
+    let sum = gpumat(count,0,0,1,11 * 4294967296 + count,1)
+    let checked = precision_check(ld(count),fadd(real(1),fmul(real(count - 1),small)))
+    let score = st(0,real(0))
+    let tail = real(-17)
+    let logits = for i in 1..count with done = 0
+        st(i,tail)
+    let scaled = gpumat(0,count,0,count,10 * 4294967296 + count,1)
+    let expected = fdiv(real(1),fadd(real(1),fmul(real(count - 1),fexp(tail))))
+    let normalized = precision_check(ld(0),expected)
+    write_lf(write_bytes(0,"OpenCL row precision passed"))

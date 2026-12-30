@@ -1,0 +1,10 @@
+fn origin(n)
+    601
+
+fn target_offset(n)
+    n
+
+fn finish(size, entry)
+    let head = elf(size)
+    let runtime = startup(entry)
+    size

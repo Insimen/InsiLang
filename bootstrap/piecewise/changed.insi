@@ -1,0 +1,5 @@
+fn piece(x)
+    if x < 25
+        x*8-1
+    else
+        x*-2+999

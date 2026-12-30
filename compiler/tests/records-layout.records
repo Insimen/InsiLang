@@ -1,0 +1,2 @@
+record Row(tag: byte, enabled: bool, cost: int, count: uint, x, y, last_value)
+record Flag(is_enabled: bool)

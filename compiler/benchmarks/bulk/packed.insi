@@ -1,0 +1,2 @@
+fn total(data: [byte])
+    sum8(data)

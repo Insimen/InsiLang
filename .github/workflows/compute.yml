@@ -1,0 +1,142 @@
+name: Parallel compute checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/compute.yml'
+      - 'compiler/core.insi'
+      - 'compiler/seeds/**'
+      - 'compiler/server/**'
+      - 'compiler/targets/**'
+      - 'examples/compute/**'
+      - 'stdlib/compute/**'
+      - 'stdlib/native/**'
+      - 'stdlib/web/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compute:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check portable analytics, HTTP and concurrent rank jobs
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          tr a-f A-F < "compiler/seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+          grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 "$seed"
+          cat stdlib/native/io.insi stdlib/compute/{portable,ranges,events,buffer}.insi > portable.insi
+          cat portable.insi examples/compute/{request,report,metrics}.insi | "./$seed" > serial
+          cat portable.insi stdlib/native/binary.insi stdlib/compute/shards.insi examples/compute/{report,shards}.insi | "./$seed" > shards
+          cat portable.insi examples/compute/{request,report}.insi stdlib/web/{views,request,response}.insi examples/compute/http.insi stdlib/web/app.insi | "./$seed" > http
+          chmod 700 serial shards http
+          wc -c serial shards http
+          printf '\001\002\144\000\127\002\012\000' > header
+          printf '\000\000\310\000\013\000\177\177\001\000\365\001\023\000\001\000\000\000\224\001\000\000\000\000' > sample
+          cat header sample | ./serial > small
+          grep -F '"count":2,"status":[0,1,0,1,0],"bytes":32639,"slow":1,"sumMs":11,"meanUs":5500,"minMs":0,"p50Ms":0,"p95Ms":11,"p99Ms":11,"maxMs":11' small
+          grep -F '"route":1,"count":1,"status":[0,0,0,0,1]' small
+          ./serial < header | grep -Fx '{"rows":0,"matched":0,"groups":[]}'
+          printf 'POST /metrics HTTP/1.1\r\nHost: localhost\r\nContent-Length: 32\r\n\r\n' > prefix
+          cat prefix header sample | ./http > response
+          grep '^HTTP/1.1 200 ' response
+          tail -n 1 response | cmp - small
+          { cat prefix header; head -c 24 /dev/zero; } | ./http | grep '^HTTP/1.1 400 '
+          printf '\003\002\144\000\127\002\012\000' > query
+          head -c 8 sample > r0
+          tail -c 16 sample > r1
+          : >r2
+          for rank in 0 1 2; do
+            printf "\\$(printf '%03o' "$rank")" > "id$rank"
+            { printf a; cat query "id$rank" "r$rank"; } | ./shards > "a$rank" &
+            jobs[$rank]=$!
+          done
+          for pid in "${jobs[@]}"; do wait "$pid"; done
+          { printf b; cat a0 a1 a2; } | ./shards > broadcast
+          for rank in 0 1 2; do
+            { printf c; cat broadcast "id$rank" "r$rank"; } | ./shards > "c$rank" &
+            jobs[$rank]=$!
+          done
+          for pid in "${jobs[@]}"; do wait "$pid"; done
+          { printf d; cat a0 a1 a2 c0 c1 c2; } | ./shards | cmp - small
+          reject_shard() {
+            status=0
+            ./shards > unexpected || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+          }
+          { printf b; cat a0 a0 a2; } | reject_shard
+          { printf c; cat broadcast id0; tail -c 8 r1; } | reject_shard
+          { printf d; cat a0 a1 a2 c0 c2 c1; } | reject_shard
+          { printf d; cat a0 a1 a2 c0 c1; } | reject_shard
+      - name: Check native workers, bounded file reads and maximum rank inputs
+        if: runner.arch == 'X64'
+        run: |
+          set -euo pipefail
+          cat compiler/core.insi compiler/targets/{x64,elf-x64}.insi compiler/server/{numeric,random,runtime,workers}.insi | ./insic-linux-x64 > server
+          chmod 700 server
+          cat stdlib/native/io.insi stdlib/compute/{linux,ranges}.insi > base.insi
+          cat base.insi compiler/server/tests/compute-range.insi | ./server > range-check
+          cat stdlib/native/binary.insi compiler/server/tests/compute-fixture.insi | ./server > fixture
+          cat base.insi stdlib/compute/{events,buffer}.insi examples/compute/{request,report,metrics}.insi | ./server > metrics
+          cat base.insi stdlib/compute/{events,file}.insi examples/compute/{report,file}.insi | ./server > file-metrics
+          chmod 700 range-check fixture metrics file-metrics
+          ./range-check < /dev/null | grep -Fx 'Compute ranges passed'
+          ./fixture < /dev/null > batch
+          test "$(wc -c <batch)" = 1048576
+          cat batch batch > rows
+          for workers in 1 2 3 4 7 16; do
+            printf "\\$(printf '%03o' "$workers")\002\144\000\127\002\000\300" > query
+            ./file-metrics < query 3<rows > "result-$workers"
+            cat query rows | ./metrics | cmp - result-1
+            cmp result-1 "result-$workers"
+          done
+          grep -F '"rows":262144,"matched":262144' result-1
+          grep -F '"status":[0,65536,0,32768,32768],"bytes":8589803520,"slow":32768,"sumMs":4294901760,"meanUs":32767500,"minMs":0,"p50Ms":32767,"p95Ms":62259,"p99Ms":64880,"maxMs":65535' result-1
+          printf '\003\002\364\001\127\002\000\300' > filter
+          ./file-metrics < filter 3<rows > filtered
+          grep -F '"matched":65536' filtered
+          grep -F '"minMs":49152,"p50Ms":57343,"p95Ms":64716,"p99Ms":65372,"maxMs":65535' filtered
+          ./file-metrics < header 3<sample | cmp - small
+          cp rows broken
+          printf '\000\000' | dd of=broken bs=1 seek=2097146 conv=notrunc status=none
+          for suffix in valid-size partial; do
+            if test "$suffix" = partial; then printf x >>broken; fi
+            status=0
+            ./file-metrics < filter 3<broken > unexpected || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+          done
+          printf '\007\004\144\000\127\002\000\300' > query
+          mkdir pairs
+          for rank in {0..6}; do
+            printf "\\$(printf '%03o' "$rank")" > "pairs/id$rank"
+            dd if=batch bs=65464 count=1 skip="$rank" status=none > "pairs/rows$rank"
+            { printf a; cat query "pairs/id$rank" "pairs/rows$rank"; } | ./shards > "pairs/a$rank"
+          done
+          { printf b; cat pairs/a*; } | ./shards > pairs/b
+          for rank in {0..6}; do
+            { printf c; cat pairs/b "pairs/id$rank" "pairs/rows$rank"; } | ./shards > "pairs/c$rank"
+          done
+          { printf d; cat pairs/a* pairs/c*; } | ./shards > combined
+          cat query pairs/rows* | ./metrics | cmp - combined
+          grep -F '"rows":57281,"matched":57281' combined

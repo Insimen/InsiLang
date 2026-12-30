@@ -1,0 +1,3 @@
+*.insi text eol=lf
+compiler/tests/*.txt text eol=lf
+examples/selfhost/*.txt text eol=lf

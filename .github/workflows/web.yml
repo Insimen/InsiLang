@@ -1,0 +1,280 @@
+name: Native web checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/web.yml'
+      - 'compiler/tools/**'
+      - 'compiler/tests/trim.insi'
+      - 'compiler/tests/config*'
+      - 'stdlib/bytes.insi'
+      - 'stdlib/config/**'
+      - 'examples/config/**'
+      - 'stdlib/native/*.insi'
+      - 'stdlib/web/**'
+      - 'examples/web/**'
+      - 'compiler/web/**'
+      - 'compiler/server/tests/web-*.insi'
+      - 'compiler/seeds/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 4
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build native handlers, linker and test programs
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          tr a-f A-F < "compiler/seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+          grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 "$seed"
+          cat stdlib/native/io.insi stdlib/web/{views,request,response}.insi > basic.insi
+          cat stdlib/native/{io,utf8,web}.insi stdlib/web/{views,request,response,query}.insi > fields.insi
+          cat basic.insi examples/web/hello.insi stdlib/web/app.insi | "./$seed" > hello
+          cat fields.insi examples/web/api.insi stdlib/web/app.insi | "./$seed" > api
+          cat fields.insi compiler/server/tests/web-values.insi | "./$seed" > values
+          cat basic.insi compiler/server/tests/web-recovery.insi stdlib/web/app.insi | "./$seed" > recovery
+          cat stdlib/native/{io,binary}.insi stdlib/web/views.insi compiler/web/linux.insi | "./$seed" > link
+          chmod 700 hello api values link
+          { printf '38451\n'; cat api; } | ./link > api-live
+          { printf '38452\n'; cat recovery; } | ./link > recovery-live
+          chmod 700 api-live recovery-live
+          test "$(wc -c < api-live)" -le "$(($(wc -c < api) + 1024))"
+          test "$(wc -c < api-live)" -lt 32768
+          wc -c hello api api-live
+          for input in api-live fields.insi; do
+            status=0
+            { printf '38451\n'; cat "$input"; } | ./link > unexpected || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+          done
+      - name: Check views, escaped JSON and exact content lengths
+        run: |
+          set -euo pipefail
+          { printf '%0300d' 0; printf '!'; } | ./values > values.out
+          printf '%s\n' '&lt;&amp;&gt; &#39;&quot;' '"\"\\\u000A"' | cmp - values.out
+          printf 'GET / HTTP/1.1\r\nHost: example.org\r\n\r\n' | ./hello | tail -c 16 | grep -Fx 'Hello, InsiLang!'
+          printf 'GET /sum?a=13&b=29 HTTP/1.1\r\nhOsT: localhost\r\n\r\n' | ./api > full
+          printf 'HEAD /sum?a=13&b=29 HTTP/1.1\r\nHost: localhost\r\n\r\n' | ./api > headers
+          grep -F 'Content-Length: 10' headers
+          { cat headers; printf '%s' '{"sum":42}'; } | cmp - full
+          { printf 'GET /name?name=%0255d' 0; printf '%s\r\nHost: localhost\r\n\r\n' '%C3%A9 HTTP/1.1'; } | ./api > wide
+          printf '{"name":"%0255dé"}' 0 | cmp - <(tail -c 268 wide)
+      - name: Reject ambiguous framing, invalid values and over-limit requests
+        run: |
+          set -euo pipefail
+          reject() {
+            printf '%b' "$2" | ./api > response
+            grep -q "^HTTP/1.1 $1 " response
+          }
+          reject 400 'GET /health HTTP/1.1\r\n\r\n'
+          reject 400 'GET /health HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n'
+          reject 400 'GET /health HTTP/1.1\r\nHost: a\r\n folded\r\n\r\n'
+          reject 400 'GET /health HTTP/1.1\r\nHost: a\r\n\r\nx'
+          reject 400 'GET /health HTTP/1.1\nHost: a\n\n'
+          reject 400 'POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nx'
+          reject 400 'POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\nx'
+          reject 400 'POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: 0\r\n\r\n'
+          reject 400 'GET /sum?a=1&b=2&a=3 HTTP/1.1\r\nHost: a\r\n\r\n'
+          reject 400 'GET /name?name=%E0%80 HTTP/1.1\r\nHost: a\r\n\r\n'
+          reject 404 'GET /missing HTTP/1.1\r\nHost: a\r\n\r\n'
+          reject 405 'DELETE /health HTTP/1.1\r\nHost: a\r\n\r\n'
+          reject 411 'POST /echo HTTP/1.1\r\nHost: a\r\n\r\n'
+          reject 413 'POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 65536\r\n\r\n'
+          reject 417 'POST /echo HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\n\r\n'
+          printf 'GET /%02048d HTTP/1.1\r\nHost: a\r\n\r\n' 0 | ./api | grep '^HTTP/1.1 414 '
+          printf 'GET / HTTP/1.1\r\nHost: a\r\nX: %08192d\r\n\r\n' 0 | ./api | grep '^HTTP/1.1 431 '
+          printf 'GET /health HTTP/1.1\r\nHost: localhost\r\nX: \r\n\r\n' > prefix
+          spaces=$((8192 - $(wc -c <prefix)))
+          printf 'GET /health HTTP/1.1\r\nHost: localhost\r\nX: %*s\r\n\r\n' "$spaces" '' | ./api | grep '^HTTP/1.1 200 '
+      - name: Exercise split requests, loopback limits and independent memory per connection
+        run: |
+          set -euo pipefail
+          ./api-live &
+          live=$!
+          ./recovery-live &
+          recovery=$!
+          trap 'kill "$live" "$recovery" 2>/dev/null || :' EXIT
+          request() {
+            curl --noproxy '*' --silent --show-error --max-time 4 --retry 2 --retry-connrefused "$@"
+          }
+          addr=http://127.0.0.1:38451
+          test "$(request --fail "$addr/health")" = ok
+          test "$(request --fail "$addr/sum?a=9&b=8")" = '{"sum":17}'
+          test "$(request -o response -w '%{http_code}' -H 'Host: remote.example' "$addr/health")" = 400
+          exec 4<>/dev/tcp/127.0.0.1/38451
+          printf 'POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r' >&4
+          sleep .05
+          printf '\n\r\na' >&4
+          sleep .05
+          printf 'bc' >&4
+          timeout 4 cat <&4 > echoed
+          exec 4>&-
+          printf '"abc"' | cmp - <(tail -c 5 echoed)
+          printf 'POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 65473\r\n\r\n' > large
+          head -c 65473 /dev/zero | tr '\000' a >> large
+          test "$(wc -c < large)" = 65536
+          exec 4<>/dev/tcp/127.0.0.1/38451
+          cat large >&4
+          timeout 4 cat <&4 > echoed
+          exec 4>&-
+          ./api < large | cmp - echoed
+          grep -F 'Content-Length: 65475' echoed
+          test "$(request --fail "$addr/health")" = ok
+          addr=http://127.0.0.1:38452
+          test "$(request -o response -w '%{http_code}' "$addr/abort")" = 500
+          test ! -s response
+          for i in 1 2; do
+            request --fail "$addr/ok" > clean
+            test "$(wc -c <clean)" -gt 7
+            cmp clean <(head -c "$(wc -c <clean)" /dev/zero)
+          done
+      - name: Run independent workers on one loopback port
+        run: |
+          set -euo pipefail
+          { printf '+38454\n'; cat api; } | ./link > pool
+          chmod 700 pool
+          ./pool &
+          first=$!
+          ./pool &
+          second=$!
+          trap 'kill "$first" "$second" 2>/dev/null || :' EXIT
+          sleep .1
+          curl --noproxy '*' --parallel --parallel-max 8 -fsS --max-time 5 \
+            'http://127.0.0.1:38454/sum?a=[1-3000]&b=7' > replies
+          seq 8 3007 | sed 's/.*/{"sum":&}/' | LC_ALL=C sort > want
+          sed 's/}/}\n/g' replies | LC_ALL=C sort | cmp - want
+          for pid in "$first" "$second"; do
+            test "$(awk '/^syscr:/ {print $2}' "/proc/$pid/io")" -gt 20
+          done
+          kill "$second"
+          wait "$second" || :
+          trap 'kill "$first" 2>/dev/null || :' EXIT
+          curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:38454/health | grep -Fx ok
+      - name: Check typed configuration and trim portable applications
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) ic=./insic-linux-x64 ;;
+            aarch64) ic=./insic-arm64 ;;
+          esac
+          cat stdlib/bytes.insi stdlib/native/{decimal,io}.insi stdlib/config/settings.insi > settings.insi
+          cat settings.insi compiler/tests/config.insi | "$ic" > config
+          cat settings.insi compiler/tests/config-reuse.insi | "$ic" > reuse
+          cat stdlib/native/io.insi compiler/tools/trim.insi | "$ic" > trim
+          chmod 700 config reuse trim
+          ./config < compiler/tests/config.txt | grep -Fx 'Settings checks passed'
+          ./reuse < examples/config/service.conf | grep -Fx 8853127168
+          cat settings.insi examples/config/service.insi > service.insi
+          cat fields.insi examples/web/api.insi stdlib/web/app.insi > web.insi
+          cat stdlib/native/io.insi compiler/tests/trim.insi | sed 's/$/\r/' > calls.insi
+          for name in service web calls; do
+            "$ic" < "$name.insi" > "$name.full"
+            ./trim < "$name.insi" > "$name.slim"
+            ./trim < "$name.slim" | cmp - "$name.slim"
+            "$ic" < "$name.slim" > "$name.small"
+            chmod 700 "$name.full" "$name.small"
+            test "$(wc -c < "$name.small")" -lt "$(wc -c < "$name.full")"
+          done
+          if grep -E '^fn (unused|bA)\(' calls.slim; then exit 1; fi
+          ./calls.small < /dev/null | grep -Fx 'unused(0) bA(1) 42'
+          ./service.small < examples/config/service.conf | grep -Fx 'https://api.example.test:8443'
+          printf 'GET /sum?a=13&b=29 HTTP/1.1\r\nHost: localhost\r\n\r\n' | ./web.small | cmp - full
+          for input in 'a=1\na=2' 'port=9223372036854775808' 'tls=maybe' 'bad key=ok'; do
+            status=0
+            printf '%b' "$input" | ./service.small > invalid || status=$?
+            test "$status" = 2
+            test ! -s invalid
+          done
+      - name: Check authentication, route parameters and conditional requests
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) ic=./insic-linux-x64 ;;
+            aarch64) ic=./insic-arm64 ;;
+          esac
+          cat stdlib/native/{io,utf8,web}.insi stdlib/web/{views,request,response,rest}.insi compiler/server/tests/web-rest.insi > rest.insi
+          "$ic" < rest.insi > rest
+          ./trim < rest.insi | "$ic" > rest-small
+          chmod 700 rest rest-small
+          auth='Authorization: Bearer fixture-only-0123456789\r\n'
+          change='Content-Type: text/plain\r\nContent-Length: 4\r\n'
+          check_rest() {
+            printf '%s /teams/%s HTTP/1.1\r\nHost: localhost\r\n%b\r\n%b' "$2" "$3" "$4" "$5" > input
+            ./rest < input > response
+            ./rest-small < input | cmp - response
+            grep -q "^HTTP/1.1 $1 " response
+          }
+          path=alpha-1/notes/2
+          check_rest 204 OPTIONS "$path" '' ''
+          grep -F 'Allow: GET, HEAD, PUT, PATCH, DELETE, OPTIONS' response
+          check_rest 401 GET "$path" '' ''
+          grep -F 'WWW-Authenticate: Bearer' response
+          check_rest 401 GET "$path" "$auth$auth" ''
+          check_rest 401 GET "$path" 'Authorization: Bearer fixture-only-0123456788\r\n' ''
+          check_rest 200 GET "$path" 'AUTHORIZATION:\tbeaRER fixture-only-0123456789 \t\r\n' ''
+          cp response expected
+          check_rest 200 HEAD "$path" "$auth" ''
+          { cat response; printf alpha-1; } | cmp - expected
+          check_rest 304 GET "$path" "$auth"'If-None-Match: "7"\r\n' ''
+          grep -F 'ETag: "7"' response
+          if grep -Fq 'Content-Length:' response; then exit 1; fi
+          check_rest 405 POST "$path" "$auth$change" test
+          check_rest 404 GET 'alpha%2Fbeta/notes/2' "$auth" ''
+          check_rest 404 GET '../notes/2' "$auth" ''
+          check_rest 400 GET 'alpha/notes/02' "$auth" ''
+          check_rest 400 GET 'alpha/notes/1001' "$auth" ''
+          check_rest 411 PUT "$path" "$auth" ''
+          check_rest 428 PATCH "$path" "$auth$change" test
+          check_rest 412 DELETE "$path" "$auth"'If-Match: "6"\r\n' ''
+          check_rest 204 DELETE "$path" "$auth"'If-Match: "7"\r\n' ''
+          if grep -Fq 'Content-Length:' response; then exit 1; fi
+          for value in '7' 'W/"7"' '"07"' '"7", "8"' '"9223372036854775808"' ''; do
+            check_rest 400 DELETE "$path" "$auth"'"If-Match": '"$value\r\n" ''
+            check_rest 400 DELETE "$path" "$auth""If-Match: $value\r\n" ''
+          done
+          check_rest 400 DELETE "$path" "$auth"'If-Match: "7"\r\nIf-Match: "7"\r\n' ''
+          check_rest 400 GET "$path" "$auth"'If-None-Match: *\r\nIf-Match: *\r\n' ''
+          check_rest 201 PUT 'alpha/notes/3' "$auth$change"'If-None-Match: *\r\n' test
+          grep -F 'ETag: "1"' response
+          check_rest 200 PATCH "$path" "$auth$change"'If-Match: "7"\r\n' test
+          grep -F 'ETag: "8"' response
+          printf '"test"' | cmp - <(tail -c 6 response)
+          check_rest 422 PATCH "$path" "$auth$change"'If-Match: "7"\r\n' '\300\200xx'
+          check_rest 415 PATCH "$path" "$auth$change"'If-Match: "7"\r\nContent-Type: text/plain\r\n' test
+      - name: Build and check the public service directory
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          bash examples/web/insimen/build.sh "$RUNNER_TEMP/directory-check" 38571
+          python3 examples/web/insimen/test.py "$RUNNER_TEMP/directory-check" 38571
+          python3 examples/web/insimen/data_test.py "$RUNNER_TEMP/directory-check/$seed"
+      - name: Verify an independent native catalogue and pricing form
+        run: |
+          set -euo pipefail
+          bash examples/web/gear-library/build.sh "$RUNNER_TEMP/gear-check" 38572
+          python3 examples/web/gear-library/test.py "$RUNNER_TEMP/gear-check" 38572

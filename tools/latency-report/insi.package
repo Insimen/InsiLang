@@ -1,0 +1,6 @@
+format 1
+target linux-x64
+source format.insi
+source tsv.insi
+source stats.insi
+entry app.insi

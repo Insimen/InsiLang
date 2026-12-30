@@ -1,0 +1,9 @@
+fn main(n)
+    let root = json_parse(0, n, 0, 65536)
+    if json_kind(root) == 5
+        write_json_text(0, root)
+    else
+        if (json_kind(root) == 6) * (json_count(root) == 32767)
+            write_lf(write_int(0, json_integer(json_at(root, 32766), -1)))
+        else
+            write_lf(write_int(0, json_integer(json_key(root, "last"), -1)))

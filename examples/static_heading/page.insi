@@ -1,0 +1,41 @@
+fn printable(value)
+    if (value - 32) * (value - 126) > 0
+        fail "Use printable ASCII text only."
+    else
+        value
+
+fn escaped_decimal(value)
+    let c = printable(value)
+    let hundreds = c / 100
+    let tens = c / 10 - hundreds * 10
+    4264961830644884262 + 4294967296 * hundreds + 1099511627776 * tens + 281474976710656 * (c - (c / 10) * 10)
+
+fn heading_byte(reading: [byte], index) -> i64le
+    if len(reading) != 8
+        fail "Provide exactly eight heading bytes."
+    else
+        escaped_decimal(at(reading, index))
+
+fn layout0(half) -> i64le
+    if half == 0
+        8104636974849335612
+    else
+        4341026308191952997
+
+fn layout1(half) -> i64le
+    if half == 0
+        7953757303426872424
+    else
+        7598764710118636903
+
+fn layout2(half) -> i64le
+    if half == 0
+        7598538257162660980
+    else
+        4496119050240536380
+
+fn layout3(half) -> i64le
+    if half == 0
+        4476613351957424188
+    else
+        2314861470701596476

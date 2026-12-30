@@ -1,0 +1,3 @@
+// Produce one NUL-terminated image for cuModuleLoadData or ptxas.
+fn main(n)
+    resident_kernel(0)

@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Build evidence only: never downloads, installs, signs, or publishes.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+
+usage() {
+    printf '%s\n' 'Usage: bash tools/release/check.sh [--require-wasi] [--out NEW_DIRECTORY]' \
+        'Linux x86-64 or ARM64, Bash and GNU coreutils. Run from any directory.' \
+        'Optional: set INSI_WASI_RUNNER to a WASI Preview 1 command (one module argument).'
+}
+die() { printf 'release check: %s\n' "$*" >&2; exit 1; }
+need_wasi=0
+dest=''
+while (($#)); do
+    case "$1" in
+        --help|-h) usage; exit 0 ;;
+        --require-wasi) need_wasi=1; shift ;;
+        --out) [[ $# -ge 2 && -n $2 && -z $dest ]] || die '--out requires one new path'
+               dest=$2; shift 2 ;;
+        *) usage >&2; die "unknown option: $1" ;;
+    esac
+done
+[[ -z $dest || ( ! -e $dest && ! -L $dest ) ]] || die 'output already exists'
+[[ $(uname -s) == Linux ]] || die 'this check requires a Linux build host'
+case "$(uname -m)" in
+    x86_64) host=insic-linux-x64 ;;
+    aarch64|arm64) host=insic-arm64 ;;
+    *) die 'expected a Linux x86-64 or ARM64 host' ;;
+esac
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+seed_dir=$root/compiler/seeds
+manifest=$seed_dir/SHA256SUMS
+runner=${INSI_WASI_RUNNER:-}
+if [[ -n $runner ]]; then
+    command -v -- "$runner" >/dev/null || die "WASI runner not found: $runner"
+elif command -v wasmedge >/dev/null 2>&1; then
+    runner=wasmedge
+elif command -v wasmtime >/dev/null 2>&1; then
+    runner=wasmtime
+elif ((need_wasi)); then
+    die 'WASI execution required; set INSI_WASI_RUNNER or install a compatible runner yourself'
+fi
+work=$(mktemp -d)
+out_tmp=''
+cleanup() {
+    rm -rf -- "$work"
+    if [[ -n $out_tmp ]]; then rm -rf -- "$out_tmp"; fi
+}
+trap cleanup EXIT
+mkdir "$work/bundle"
+expected_digest() {
+    local expected
+    expected=$(awk -v file="$1" '$2 == file {print $1}' "$manifest")
+    [[ $expected =~ ^[a-f0-9]{64}$ ]] || die "missing or ambiguous checksum: $1"
+    printf '%s' "$expected"
+}
+match_digest() {
+    local name=$1 actual expected
+    actual=$(sha256sum < "$2"); actual=${actual%% *}
+    expected=$(expected_digest "$name")
+    [[ $expected == "$actual" ]] || die "checksum mismatch: $name"
+}
+# No unverified executable is run.
+tr 'a-f' 'A-F' < "$seed_dir/$host.hex" | basenc --base16 --decode > "$work/seed"
+match_digest "$host" "$work/seed"
+chmod 700 "$work/seed"
+targets=(insic-linux-x64 insic-arm64 insic.wasm insic.exe libinsi.so insic-macos.o insic-ios.o)
+source_for() {
+    local -a names
+    case "$1" in
+        insic-linux-x64) names=(x64 elf-x64 linux-x64) ;;
+        insic-arm64) names=(arm64 elf-arm64 linux-android) ;;
+        insic.wasm) names=(wasm) ;;
+        insic.exe) names=(x64 windows) ;;
+        libinsi.so) names=(arm64 android-lib) ;;
+        insic-macos.o) names=(arm64 apple macos) ;;
+        insic-ios.o) names=(arm64 apple ios) ;;
+        *) die "unexpected target: $1" ;;
+    esac
+    cat -- "$root/compiler/core.insi"
+    local name
+    for name in "${names[@]}"; do cat -- "$root/compiler/targets/$name.insi"; done
+}
+printf 'OK\n' > "$work/expected.stdout"
+for target in "${targets[@]}"; do
+    source_for "$target" > "$work/unit"
+    # Each compiler below runs on this host and emits its chosen target.
+    "$work/seed" < "$work/unit" > "$work/cross"
+    chmod 700 "$work/cross"
+    "$work/cross" < "$work/unit" > "$work/bundle/$target"
+    match_digest "$target" "$work/bundle/$target"
+    "$work/cross" < "$work/unit" > "$work/again"
+    cmp -- "$work/again" "$work/bundle/$target"
+    printf 'REBUILT %s\n' "$target"
+    if [[ $target == "$host" ]]; then
+        chmod 700 "$work/bundle/$target"
+        "$work/bundle/$target" < "$work/unit" > "$work/self"
+        cmp -- "$work/self" "$work/bundle/$target"
+        "$work/bundle/$target" < "$root/compiler/tests/language.insi" > "$work/native-test"
+        chmod 700 "$work/native-test"
+        "$work/native-test" < /dev/null > "$work/native.stdout"
+        cmp -- "$work/native.stdout" "$work/expected.stdout"
+        printf 'RAN %s self-rebuild and native language check\n' "$target"
+    elif [[ $target == insic.wasm && -n $runner ]]; then
+        "$runner" "$work/bundle/$target" < "$work/unit" > "$work/self.wasm"
+        cmp -- "$work/self.wasm" "$work/bundle/$target"
+        "$runner" "$work/self.wasm" < "$root/compiler/tests/language.insi" > "$work/test.wasm"
+        "$runner" "$work/test.wasm" < /dev/null > "$work/wasi.stdout"
+        cmp -- "$work/wasi.stdout" "$work/expected.stdout"
+        printf 'RAN WASI Preview 1 self-rebuild and guest language check\n'
+    fi
+done
+if [[ -z $runner ]]; then printf '%s\n' 'SKIP WASI execution (cross-build verified)' ; fi
+printf '%s\n' 'NOT TESTED HERE: other native hosts, Android/iOS device loading, signing, GUI and production readiness.'
+(
+    cd "$work/bundle"
+    sha256sum -- "${targets[@]}" | sort -k2,2 > SHA256SUMS
+    sha256sum --check --strict --status SHA256SUMS
+)
+if [[ -n $dest ]]; then
+    parent=$(dirname -- "$dest"); base=$(basename -- "$dest")
+    [[ -d $parent && $base != '.' && $base != '..' ]] || die 'expected new directory below existing parent'
+    out_tmp=$(mktemp -d -- "$parent/.insi-release.XXXXXXXX")
+    cp -- "$work/bundle/"* "$out_tmp/"
+    (cd "$out_tmp" && sha256sum --check --strict --status SHA256SUMS)
+    mv -Tn -- "$out_tmp" "$dest"
+    [[ ! -e $out_tmp ]] || die 'output appeared before final rename; not overwritten'
+    out_tmp=''
+    printf 'WROTE %s (private local bundle, not published)\n' "$dest"
+fi
+printf '%s\n' 'PASS: 7 pinned target artifacts; execution coverage is listed separately above.'

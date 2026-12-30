@@ -1,0 +1,66 @@
+name: HTTP parser compatibility
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/http-corpus.yml'
+      - 'compiler/seeds/**'
+      - 'compiler/tests/http-corpus*'
+      - 'stdlib/native/io.insi'
+      - 'stdlib/web/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  corpus:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compare 2304 HTTP fixtures with the cb632ac parser
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          tr a-f A-F < "compiler/seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+          grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 "$seed"
+          cat stdlib/native/io.insi compiler/tests/http-corpus-generate.insi | "./$seed" > generate
+          cat stdlib/native/io.insi stdlib/web/{views,request,response,rest}.insi \
+            compiler/tests/http-corpus-check.insi | "./$seed" > check-message
+          chmod 700 generate check-message
+          : > fixtures
+          for group in {0..8}; do
+            for ((i=256*group; i<256*group+256; i++)); do
+              printf %s "$i" | ./generate | tee -a fixtures | ./check-message || {
+                echo "Case $i failed" >&2
+                exit 1
+              }
+            done > "group-$group"
+          done
+          # Reproduce with the previous compiler and libraries as described in http-corpus.md.
+          sha256sum --check <<'DIGESTS'
+          9753d1df2e49bc4474993fc28004a4519db71b7b6767136b7aa7b871a4a6d8d3  group-0
+          5c9ac493454ddd3c1e2548d75a6b709d96ee550bd274d2e323bf25997435d932  group-1
+          e441dac7351a1c5d5a18b5088b57f45dc33840d6c963e896a637cebb63728738  group-2
+          09595b1c8567e2d3819db863fa23309f59596c9123cb711901ed54c6bc4c3814  group-3
+          bddd0bf21af11e4a114f2f8930c097a6004cbdab2cd31c4af10cd47894df61dd  group-4
+          ed50fabad67da15708cacfe152c7d5ad20d336fcf50d28cabcdf57b5b8a76a7a  group-5
+          13ffc2a5c147b5ddde157685df37159ffa3ba3d6bc55c6b45bb16713850512e2  group-6
+          24a7b405963d4e39f9bebcfe10df4df8b204aafbf5f8ce608889b2990dfd0366  group-7
+          7dafeb843773113d2f6eae0bf7c5baaeecafef6a0cbbd6ed7f8fd4ababf098e9  group-8
+          af1adf9834a2ad73a5e28058f020bb3be9bde8e6a05eb0734c5c94daf8d5102f  fixtures
+          DIGESTS

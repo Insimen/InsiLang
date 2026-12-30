@@ -1,0 +1,20 @@
+// ab and bA collide in the symbol table.
+fn bA(n)
+    bA(n)
+
+fn unused(n)
+    0
+
+fn ab(n)
+    if n == 0
+        42
+    else
+        forward(n - 1)
+
+fn main(n)
+    // unused(0) and bA(1) must not keep either declaration.
+    let message = write_bytes(0, "unused(0) bA(1) ")
+    write_lf(write_int(message, forward(5)))
+
+fn forward(n)
+    ab(n)

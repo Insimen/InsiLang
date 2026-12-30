@@ -1,0 +1,77 @@
+name: Portable JSON
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/json.yml'
+      - 'compiler/seeds/**'
+      - 'compiler/tests/json-*'
+      - 'examples/json/**'
+      - 'stdlib/json/**'
+      - 'stdlib/native/io.insi'
+      - 'stdlib/native/utf8*.insi'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  json:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    timeout-minutes: 4
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compile and check zero-copy queries
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          tr a-f A-F < "compiler/seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+          grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 "$seed"
+          cat stdlib/native/{io,utf8,utf8_text}.insi stdlib/json/parse.insi > core.insi
+          cat core.insi compiler/tests/json-parse.insi | "./$seed" > parse
+          cat stdlib/json/query.insi >> core.insi
+          cat core.insi examples/json/order.insi | "./$seed" > order
+          for test in query scale; do
+            cat core.insi "compiler/tests/json-$test.insi" | "./$seed" > "$test"
+          done
+          chmod 700 parse order query scale
+          wc -c parse order query scale
+          ./order < examples/json/order.json | cmp - <(printf 'José\t8\n')
+          printf '1.25e+1\nA/\b\f\n\r\t"\\\000é😀' > expected
+          { printf x; cat compiler/tests/json-query.json; printf x; } | ./query | cmp - expected
+          for valid in 'true' 'false' 'null' '""' '[]' '{}' '0' '-0' '1e9' '-0.1E-9' '123.45000e+600' '"\ud800\udc00"' '"\uDBFF\udfff"' '"é😀"' ' [null, {"a": [ 1 ]}] '; do
+            printf '%s' "$valid" | ./parse | grep -x '[1-7]'
+          done
+      - name: Reject malformed JSON and non-scalar strings
+        run: |
+          set -euo pipefail
+          for invalid in '' ' ' '[' ']' '{' ',' '[,]' '[1,]' '[[]' '[1,,2]' '[1,2}' '{"x"}' '{"x":0,}' '{0:0}' '{"a"::1}' '{"a":}' 'null0' 'true false' 'Null' '1 2' 'NaN' '+1' '01' '0.' '1.e9' '1e' '1e+' '--1' '-.1' '"foo' '"\u"' '"\u000G"' '"\x20"' '"\ud800"' '"\udc00"' '"\ud800\ud800"' '"\udc00\ud800"' '"\uDFFF"' '"\0"'; do
+            printf '%s' "$invalid" | ./parse | grep -x 0
+          done
+          for invalid in '\0' '\n' '\t' '\x80' '\xc0\x80' '\xed\xa0\x80' '\xf4\x90\x80\x80' '\xe0\xa0' '\xf0\x90\x90'; do
+            printf '"%b"' "$invalid" | ./parse | grep -x 0
+          done
+      - name: Exercise full input, deep containers and large flat collections
+        run: |
+          set -euo pipefail
+          { head -c 32768 /dev/zero | tr '\0' '['; head -c 32768 /dev/zero | tr '\0' ']'; } | ./parse | grep -x 6
+          printf '%65535s0' '' | ./parse | grep -x 4
+          printf '1%065535d' 0 | ./parse | grep -x 4
+          printf '"%065534d"' 0 | ./scale | cmp - <(printf '%065534d' 0)
+          { printf '['; printf '0,%.0s' {1..32766}; printf '8]'; } | ./scale | grep -x 8
+          { printf '{'; printf '"k":0,%.0s' {1..7000}; printf '"last":64}'; } | ./scale | grep -x 64

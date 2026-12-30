@@ -1,0 +1,209 @@
+// Public, read-only directory. The application provides directory_count(0),
+// directory_page_size(0), directory_heading(0) and directory_field(row, col).
+// Input and output use the existing bounded HTTP and HTML contracts.
+fn dir_slug(row) -> text
+    directory_field(row, 0)
+
+fn dir_title(row) -> text
+    directory_field(row, 1)
+
+fn dir_description(row) -> text
+    directory_field(row, 2)
+
+fn dir_config_ok(n, size)
+    n >= 0 && n <= 128 && size > 0 && size <= 16 && len(directory_heading(0)) > 0 && page_text_ok(directory_heading(0))
+
+fn dir_record_ok(row)
+    rest_valid(dir_slug(row), 64) && len(dir_title(row)) > 0 && page_text_ok(dir_title(row)) && page_text_ok(dir_description(row))
+
+fn dir_unique(row)
+    for previous in 0..row with ok = 1
+        ok && (text_is(dir_slug(row), dir_slug(previous)) == 0)
+
+// Worst-case six output bytes per input byte (JSON control sequences, HTML
+// entities). Budget the heading twice, 8 KiB for shell/headers and 192 bytes per row for
+// links, punctuation and keys; independent of the actual rendering mode.
+fn dir_row_budget(row)
+    192 + 6 * (len(dir_slug(row)) + len(dir_title(row)) + len(dir_description(row)))
+
+fn dir_page_budget(first, stop)
+    for row in first..stop with total = 8192 + 12 * len(directory_heading(0))
+        total + dir_row_budget(row)
+
+fn dir_budgets_ok(n, size)
+    let pages = (n + size - 1) / size
+    for i in 0..pages with ok = 1
+        ok && dir_page_budget(i * size, http_limit((i + 1) * size, n)) <= 65536
+
+// Run once as a build-time check on the compiled-in public data.
+fn directory_check(unused)
+    let n = directory_count(0)
+    if dir_config_ok(n, directory_page_size(0))
+        let valid = for row in 0..n with ok = 1
+            ok && dir_record_ok(row) && dir_unique(row)
+        valid && dir_budgets_ok(n, directory_page_size(0))
+    else
+        0
+
+fn dir_candidate(slug: [byte], row, found)
+    if found < 0 && text_is(slug, dir_slug(row))
+        row
+    else
+        found
+
+fn dir_lookup(slug: [byte], n)
+    for row in 0..n with found = -1
+        dir_candidate(slug, row, found)
+
+// Render the exact segment validated by directory_at; no application name is embedded.
+fn dir_mount(unused) -> [byte]
+    rest_part(text_is(rest_part(0), "api"))
+
+fn dir_href(pos)
+    copy8(copy8(pos, "<a href='/"), dir_mount(0))
+
+fn dir_empty_label(unused) -> text
+    if text_is(dir_mount(0), "services")
+        "No services listed."
+    else
+        "No items listed."
+
+fn dir_back_label(unused) -> text
+    if text_is(dir_mount(0), "services")
+        "All services"
+    else
+        "Back to directory"
+
+fn dir_html_row(pos, row)
+    let path = copy8(write_byte(dir_href(copy8(pos, "<li>")), 47), dir_slug(row))
+    let link = page_text(copy8(path, "'>"), dir_title(row))
+    copy8(link, "</a></li>")
+
+fn dir_key(pos, separator, key: [byte])
+    write_byte(write_json_string(write_byte(pos, separator), key), 58)
+
+fn dir_json_row(pos, row)
+    let slug = write_json_string(dir_key(pos, 123, "slug"), dir_slug(row))
+    let title = write_json_string(dir_key(slug, 44, "title"), dir_title(row))
+    let desc = write_json_string(dir_key(title, 44, "description"), dir_description(row))
+    write_byte(desc, 125)
+
+fn dir_row(pos, row, first, json)
+    if dir_record_ok(row) == 0
+        fail "Invalid public directory record."
+    else
+        if json
+            if row == first
+                dir_json_row(pos, row)
+            else
+                dir_json_row(write_byte(pos, 44), row)
+        else
+            dir_html_row(pos, row)
+
+fn dir_page_link(pos, number, label: [byte])
+    let path = write_int(copy8(dir_href(pos), "/page/"), number)
+    copy8(page_text(copy8(path, "'>"), label), "</a>")
+
+fn dir_optional_link(pos, yes, number, label: [byte])
+    if yes
+        dir_page_link(copy8(pos, " "), number, label)
+    else
+        pos
+
+fn dir_nav(pos, page, pages)
+    if pages < 2
+        pos
+    else
+        let nav = copy8(pos, "<nav aria-label='Directory pages'>")
+        let first = dir_optional_link(nav, page > 1, page - 1, "Previous page")
+        let next = dir_optional_link(first, page < pages, page + 1, "Next page")
+        copy8(next, "</nav>")
+
+fn dir_html_list(head, first, stop)
+    if first == stop
+        page_paragraph(head, dir_empty_label(0))
+    else
+        let rows = for row in first..stop with pos = copy8(head, "<ul>")
+            dir_row(pos, row, first, 0)
+        copy8(rows, "</ul>")
+
+fn dir_list(page, size, n, json)
+    let pages = (n + size - 1) / size + (n == 0)
+    if page < 1 || page > pages
+        rest_problem(404)
+    else
+        let first = (page - 1) * size
+        let stop = http_limit(first + size, n)
+        if json
+            let start = write_int(dir_key(rest_begin(200, 1, 0), 123, "page"), page)
+            let total = write_int(dir_key(start, 44, "pages"), pages)
+            let count = write_int(dir_key(total, 44, "total"), n)
+            let rows = for row in first..stop with pos = write_byte(dir_key(count, 44, "items"), 91)
+                dir_row(pos, row, first, 1)
+            http_finish(copy8(rows, "]}"))
+        else
+            let head = page_open(rest_begin(200, 2, 0), directory_heading(0))
+            let rows = dir_html_list(head, first, stop)
+            let nav = dir_nav(rows, page, pages)
+            http_finish(page_close(nav))
+
+fn dir_detail(row, json)
+    if dir_record_ok(row) == 0
+        fail "Invalid public directory record."
+    else
+        if json
+            http_finish(dir_json_row(rest_begin(200, 1, 0), row))
+        else
+            let head = page_open(rest_begin(200, 2, 0), dir_title(row))
+            let body = page_paragraph(head, dir_description(row))
+            let link = page_text(copy8(dir_href(body), "'>"), dir_back_label(0))
+            http_finish(page_close(copy8(link, "</a>")))
+
+// kind: 0 is a list; 1 is one item. arg: page number or row index.
+fn dir_dispatch(kind, arg, json, method, n, size)
+    let allowed = rest_methods(67)
+    let pages = (n + size - 1) / size + (n == 0)
+    if (kind == 0 && (arg < 1 || arg > pages)) || (kind == 1 && (arg < 0 || arg >= n))
+        rest_problem(404)
+    else
+        if method == 7
+            rest_empty(204, 0)
+        else
+            if method != 1 && method != 2
+                rest_problem(405)
+            else
+                if kind == 1
+                    dir_detail(arg, json)
+                else
+                    dir_list(arg, size, n, json)
+
+fn dir_routes(method, json, segment, n, size)
+    if (json == 0 && rest_route("/:collection")) || (json && rest_route("/api/:collection"))
+        dir_dispatch(0, 1, json, method, n, size)
+    else
+        if (json == 0 && rest_route("/:collection/page/:number")) || (json && rest_route("/api/:collection/page/:number"))
+            dir_dispatch(0, rest_id(segment + 1, 128), json, method, n, size)
+        else
+            if (json == 0 && rest_route("/:collection/:slug")) || (json && rest_route("/api/:collection/:slug"))
+                let row = dir_lookup(rest_key(segment, 64), n)
+                dir_dispatch(1, row, json, method, n, size)
+            else
+                rest_problem(404)
+
+// Mount one public collection in HTML and JSON under the same segment.
+// "api" is reserved for representation negotiation. No global path registry.
+fn directory_at(method, mount: [byte])
+    let n = directory_count(0)
+    let size = directory_page_size(0)
+    if dir_config_ok(n, size) == 0 || rest_valid(mount, 64) == 0 || text_is(mount, "api")
+        fail "Invalid public directory configuration."
+    else
+        let json = text_is(rest_part(0), "api")
+        if text_is(rest_part(json), mount)
+            dir_routes(method, json, 1 + json, n, size)
+        else
+            rest_problem(404)
+
+// Retain the existing application's mount without forcing it on other apps.
+fn directory_route(method)
+    directory_at(method, "services")

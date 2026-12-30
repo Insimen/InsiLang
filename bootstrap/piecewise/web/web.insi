@@ -1,0 +1,40 @@
+fn signed_leb2(value)
+    let shifted = value + 16384
+    let bits = shifted - 16384 * (shifted / 16384)
+    let high = bits / 128
+    if value * value > 998001
+        fail "Each piece field must be between -999 and 999."
+    else
+        128 + (bits - 128 * high) + 256 * high
+
+fn module_type(part) -> i64le
+    if part == 0
+        6131245312
+    else
+        9079677967638005249
+
+fn piece_export(part) -> i64le
+    if part == 0
+        360579370835837443
+    else
+        720576375838566768
+
+fn code_header(model: [int]) -> i64le
+    if len(model) != 5
+        fail "Expected five fields for piece."
+    else
+        9145742034010407
+
+fn signed_test(model: [int]) -> i64le
+    311592800326066860 + 4294967296 * signed_leb2(at(model, 0))
+
+fn below_scale(model: [int]) -> i64le
+    4791267054676156542 + 4294967296 * signed_leb2(at(model, 1))
+
+fn branch_biases(model: [int]) -> i64le
+    let below = signed_leb2(at(model, 2))
+    let other = signed_leb2(at(model, 4))
+    2305843292773548032 + below + 1099511627776 * other
+
+fn other_scale(model: [int]) -> i64le
+    795866639768764929 + 65536 * signed_leb2(at(model, 3))

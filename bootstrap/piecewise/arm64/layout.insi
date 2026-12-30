@@ -1,0 +1,25 @@
+fn word(value) -> i64le
+    value
+
+fn pair(low, high) -> i64le
+    low + 4294967296 * high
+
+fn elf_ident(width, order, version) -> i64le
+    1179403647 + 4294967296 * width + 1099511627776 * order + 281474976710656 * version
+
+fn elf_object(machine) -> i64le
+    1 + 65536 * machine + 4294967296
+
+fn section_table(count, names) -> i64le
+    65536 * 64 + 4294967296 * count + 281474976710656 * names
+
+fn span(prefix, suffix) -> i64le
+    let instructions = 10
+    prefix + 4 * instructions + suffix
+
+fn symbol(name, info, section) -> i64le
+    name + 4294967296 * info + 281474976710656 * section
+
+fn chars(bytes: [int]) -> i64le
+    for index in 0..8 with packed = 0
+        256 * packed + at(bytes, 7 - index)

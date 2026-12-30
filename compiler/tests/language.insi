@@ -1,0 +1,69 @@
+fn check(value, expected)
+    if value == expected
+        1
+    else
+        fail "Language check failed."
+
+fn parity(n)
+    if n == 0
+        0
+    else
+        other(n - 1)
+
+fn other(n)
+    if n == 0
+        1
+    else
+        parity(n - 1)
+
+// These names collide in the modular frontend. Resolve a forward call
+// and a call to the earlier declaration without confusing the two.
+fn ab(n)
+    bA(n) + 7
+
+fn bA(n)
+    n + 1
+
+fn range_sum(start, limit)
+    for i in start..limit with value = 10
+        value + i
+
+fn selection(n) -> text
+    if n == 0
+        let selected = "OK"
+        selected
+    else
+        let selected = 1 / n
+        fail "Wrong branch."
+
+fn arguments(a, b: [int], c, d, e, f, g, h: [byte])
+    a + at(b, 1) + c + d + e + f + g + at(h, 0)
+
+fn arithmetic(n)
+    let order = check(2 + 3 * 4 - 6 / 2, 11)
+    let left = check(18 / 3 / 2, 3)
+    let truncate = check(-7 / 2, -3)
+    let negate = check(-9223372036854775807 / -1, 9223372036854775807)
+    let signed = check(-9223372036854775808 < -1, 1)
+    let zero = check(0 == 0, 1)
+    let names = check(ab(n) - bA(n), 7)
+    let short = check(-65536 + 65535, -1)
+    let wide = check(4294967295 + 1, 4294967296)
+    order + left + truncate + negate + signed + zero + names + short + wide
+
+fn main(n)
+    let seed = put(65535, 73)
+    let memory = check(get(65535), 73)
+    let forward = check(parity(7), 1)
+    let total = check(range_sum(2, 7), 30)
+    let empty = check(range_sum(4, 4), 10)
+    let mixed = check(arguments(1, [9,2], 3, 4, 5, 6, 7, "A"), 93)
+    let all = check(memory + forward + total + empty + mixed + arithmetic(n), 14)
+    let table = for i in 0..256
+        i
+    let last = check(at(table, 255), 255)
+    let text = selection(n)
+    let first = send(0, at(text, 0))
+    let second = send(1, at(text, 1))
+    let lf = send(2, 10)
+    3

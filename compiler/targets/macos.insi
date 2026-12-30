@@ -1,0 +1,33 @@
+// macOS exports _insi_run at offset 0 and a terminal entry _start at 768
+// within the section. Relative branches below use instruction indices 0..56.
+fn origin(n)
+    runtime_offset(n) + 1024
+
+fn apple_words(pos, words: [int])
+    for i in 0..len(words) with next = pos
+        write_le(next, at(words, i), 4)
+
+fn apple_cli(start)
+    // 0..11. Darwin mmap(0, 2 MiB, RW, PRIVATE | ANON, -1, 0).
+    // Save arena, input size and 64 KiB limit in x19..x21.
+    let a = apple_words(start, [3531603968,3533702145,3531604066,3531735107,2457862148,3531603973,3531610288,3556773889])
+    let b = apple_words(a, [1409287554,2852127731,3531603988,3533701173])
+    // 12..26. Read to EOF with a one-byte oversize probe. Retry EINTR.
+    let c = apple_words(b, [3531603968,2333344353,3407086242,2432697410,3531604080,3556773889])
+    let d = apple_words(c, [1409286275,4043313183,1426063104,335544351])
+    let e = apple_words(d, [3019899040,2332033684,3944022687,1426062953,335544346])
+    // 27..37. Call _insi_run 221 instructions back. A negative length
+    // selects stderr and exit code 2. Complement it to recover the length.
+    let f = apple_words(e, [2853372896,2853438433,2550136611])
+    let g = apple_words(f, [2437153395,2852127732,3531604021,3531603990])
+    let h = apple_words(g, [3069706368,2854224884,3531604053,3531604054])
+    // 38..51. Drain the selected buffer, handling EINTR and short writes.
+    let i = apple_words(h, [3019899380,2853503968,2853372897,2853438434,3531604112,3556773889])
+    let j = apple_words(i, [1409286275,4043313183,1426063136,335544325])
+    let k = apple_words(j, [3019899008,2332033651,3405775508,402653171])
+    // 52 sets failure status. 53..56 exit through the Darwin kernel.
+    apple_words(k, [3531604054,2853569504,3531604016,3556773889,3558866944])
+
+fn finish(size, entry)
+    let cli = apple_cli(runtime_offset(0) + 768)
+    apple_object(size, entry, 1, 13, 2)

@@ -1,0 +1,15 @@
+// Two basis rows, a negative key and three signed value rows.
+fn main(n)
+    let filled = for i in 0..256 with next = 0
+        fill_pattern(i)
+    let prefix = [1,0,0,1,255,0,1,2,3,254,253,127]
+    let test = for i in 0..len(prefix) with done = 0
+        send(i, at(prefix, i))
+    65536
+
+fn fill_pattern(row)
+    for j in 0..256 with end = 0
+        put_byte(row * 256 + j, row * 17 + j * 73)
+
+fn put_byte(index, value)
+    send(index, value - value / 256 * 256)

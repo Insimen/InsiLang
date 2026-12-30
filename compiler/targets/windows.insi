@@ -1,0 +1,164 @@
+// Windows x64 console target. File offsets match RVAs throughout .text.
+fn target_offset(n)
+    4096 + n
+
+fn origin(n)
+    target_offset(601)
+
+fn pe_u16(pos, value)
+    write_le(pos, value, 2)
+
+fn pe_u32(pos, value)
+    write_le(pos, value, 4)
+
+fn pe_name(pos, name: [byte])
+    for i in 0..len(name) with next = pos
+        next + 1 + 0 * send(next, at(name, i))
+
+// Fields omitted here retain their initial zeros, including the timestamp.
+fn pe_headers(raw, rva)
+    let dos = pe_name(0, "MZ")
+    let header = pe_u32(60, 64)
+    let signature = pe_name(64, "PE")
+    let machine = pe_u16(68, 34404)
+    let count = pe_u16(70, 2)
+    let optional = pe_u16(84, 240)
+    let fixed = pe_u16(86, 35)
+    let plus = pe_u16(88, 523)
+    let code = pe_u32(92, raw - 4096)
+    let data = pe_u32(96, 512)
+    let zero = pe_u32(100, 4194304 - rva - 512)
+    let start = pe_u32(104, 4096)
+    let text_base = pe_u32(108, 4096)
+    let image = word(112, 4194304)
+    pe_optional(rva)
+
+fn pe_optional(rva)
+    let section = pe_u32(120, 4096)
+    let file = pe_u32(124, 512)
+    let system = pe_u16(128, 6)
+    let required = pe_u16(136, 6)
+    let image_size = pe_u32(144, 4194304)
+    let headers = pe_u32(148, 4096)
+    let console = pe_u16(156, 3)
+    let nx = pe_u16(158, 256)
+    let stack = word(160, 2097152)
+    let commit = word(168, 65536)
+    let heap = word(176, 1048576)
+    let heap_commit = word(184, 4096)
+    let directories = pe_u32(196, 16)
+    let imports = pe_u32(pe_u32(208, rva), 40)
+    pe_u32(pe_u32(296, rva + 128), 48)
+
+// .text is executable and read-only. .data includes the IAT and zero-fill.
+fn pe_sections(size, raw, rva)
+    let code = pe_name(328, ".text")
+    let length = pe_u32(336, size - 4096)
+    let address = pe_u32(340, 4096)
+    let padded = pe_u32(344, raw - 4096)
+    let offset = pe_u32(348, 4096)
+    let rx = pe_u32(364, 1610612768)
+    let data = pe_name(368, ".data")
+    let span = pe_u32(376, 4194304 - rva)
+    let base = pe_u32(380, rva)
+    let stored = pe_u32(384, 512)
+    let start = pe_u32(388, raw)
+    pe_u32(404, 3221225536)
+
+fn pe_import(raw, rva, index, name: [byte])
+    let offset = 208 + 16 * index
+    let lookup = word(raw + 64 + 8 * index, rva + offset)
+    let thunk = word(raw + 128 + 8 * index, rva + offset)
+    pe_name(raw + offset + 2, name)
+
+fn pe_imports(raw, rva)
+    let lookup = pe_u32(raw, rva + 64)
+    let module = pe_u32(raw + 12, rva + 192)
+    let thunks = pe_u32(raw + 16, rva + 128)
+    let dll = pe_name(raw + 192, "KERNEL32.dll")
+    let handles = pe_import(raw, rva, 0, "GetStdHandle")
+    let input = pe_import(raw, rva, 1, "ReadFile")
+    let output = pe_import(raw, rva, 2, "WriteFile")
+    let done = pe_import(raw, rva, 3, "ExitProcess")
+    pe_import(raw, rva, 4, "GetLastError")
+
+// Encode fixed x64 instructions from hex pairs. Resolve branches and
+// RIP-relative calls against the final section and import table layout.
+fn pe_digit(c)
+    let value = hex_value(c)
+    if value < 0
+        fail "Invalid Windows runtime encoding."
+    else
+        value
+
+fn pe_code(offset, code: [byte])
+    let count = len(code) / 2
+    if count * 2 != len(code)
+        fail "Incomplete Windows runtime byte."
+    else
+        for i in 0..count with next = target_offset(offset)
+            pe_next(next, pe_digit(at(code, i * 2)) * 16 + pe_digit(at(code, i * 2 + 1)))
+
+fn pe_next(pos, value)
+    pos + 1 + 0 * send(pos, value)
+
+fn pe_api(pos, rva, index)
+    let op = pe_u16(pos, 5631)
+    pe_u32(op, rva + 128 + index * 8 - op - 4)
+
+fn pe_branch(site, label)
+    pe_u32(site, target_offset(label) - site - 4)
+
+// Align RSP, reserve Win64 home space and save RSP for the failure path.
+// R12 keeps the byte count. A broken input pipe is ordinary EOF.
+fn pe_input(rva)
+    let stack = pe_code(0, "4883e4f04883ec404889242510006100b9f6ffffff")
+    let handle = pe_api(stack, rva, 0)
+    let saved = pe_code(27, "4889c34531e4")
+    let loop = pe_code(33, "48c7442420000000004889d9498d94240000600041b8010001004529e04c8d4c2428")
+    let input = pe_api(loop, rva, 1)
+    let condition = pe_code(73, "85c07516")
+    let check = pe_api(condition, rva, 4)
+    let eof = pe_branch(pe_code(83, "83f86d742483f826741f0f85"), 384)
+    let limit = pe_branch(pe_code(99, "8b44242885c074114901c44181fc0000010076aae9"), 384)
+    let invoke = pe_branch(pe_code(124, "4154e8"), 576)
+    pe_branch(pe_code(131, "483d000010000f87"), 384)
+
+// RDI holds bytes remaining, RSI the current pointer and EBP the exit code.
+// Restore RSP before calling any API from a generated function's error path.
+fn pe_output(rva)
+    let buffer = pe_code(143, "89c7be0000700031edb9f5ffffff")
+    let handle = pe_api(pe_code(157, "488b24251000610085ff7447"), rva, 0)
+    let saved = pe_code(175, "4889c3")
+    let args = pe_code(178, "48c7442420000000004889d94889f24189f84c8d4c2428")
+    let output = pe_api(args, rva, 2)
+    let check = pe_branch(pe_code(207, "85c00f84"), 384)
+    let progress = pe_branch(pe_code(215, "8b44242885c00f84"), 384)
+    let advance = pe_branch(pe_code(227, "4801c629c70f82"), 384)
+    let status = pe_code(238, "75c289e9")
+    let done = pe_api(pe_code(242, "488b242510006100"), rva, 3)
+    let guard = pe_code(256, "0f0b")
+    pe_branch(pe_code(384, "b902000000e9"), 242)
+
+// Checked memory layout and argument convention match Linux x64.
+// All error exits bypass stdout. The stderr path receives RSI and EDX.
+fn pe_primitives(entry)
+    let input = pe_code(400, "488b4424084c39e073e60fb68000006000c3")
+    let load = pe_code(418, "488b442408483d0000010073d1488b04c500006200c3")
+    let store = pe_code(448, "488b4c24104881f90000010073b2488b442408488904cd00006200c3")
+    let output = pe_code(480, "488b4c24104881f9000010007392488b442408483dff0000007785888100007000c3")
+    let prefix = pe_code(528, "488b5424084881fa000010000f875effffffbe00007000")
+    let report = pe_branch(pe_code(551, "89d7bd02000000b9f4ffffffe9"), 157)
+    let init = pe_code(576, "4c8dac240000f0ff41be0000000441bf00006a00e9")
+    pe_u32(init, entry - init - 4)
+
+fn finish(size, entry)
+    let raw = (size + 511) / 512 * 512
+    let rva = (size + 4095) / 4096 * 4096
+    let headers = pe_headers(raw, rva)
+    let sections = pe_sections(size, raw, rva)
+    let imports = pe_imports(raw, rva)
+    let input = pe_input(rva)
+    let output = pe_output(rva)
+    let primitives = pe_primitives(entry)
+    raw + 512

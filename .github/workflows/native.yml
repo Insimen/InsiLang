@@ -1,0 +1,1217 @@
+name: Native compiler checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'compiler/**'
+      - 'stdlib/**'
+      - 'examples/ai/**'
+      - 'examples/llm/**'
+      - 'examples/json_exchange/request_normal.json'
+      - '.github/workflows/native.yml'
+  workflow_dispatch:
+    inputs:
+      large:
+        description: Run the dense billion-parameter training and BF16 comparison
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Rebuild the ARM64 executable on Linux
+        run: |
+          test "$(uname -m)" = aarch64
+          xxd -r -p compiler/seeds/insic-arm64.hex > insic-arm64
+          xxd -r -p compiler/seeds/libinsi.so.hex > libinsi.so
+          grep -E '  (insic-arm64|libinsi\.so)$' compiler/seeds/SHA256SUMS | sha256sum --check
+          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/elf-arm64.insi compiler/targets/linux-android.insi > arm64.insi
+          chmod 700 insic-arm64
+          ./insic-arm64 < arm64.insi > stage1
+          cmp insic-arm64 stage1
+          chmod 700 stage1
+          ./stage1 < arm64.insi > stage2
+          cmp stage1 stage2
+      - name: Rebuild the shared library twice through the Linux dynamic loader
+        run: |
+          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/android-lib.insi > android.insi
+          cat stdlib/native/binary.insi stdlib/native/io.insi compiler/targets/elf-arm64.insi compiler/device/android-check.insi | ./stage1 > build-client
+          chmod 700 build-client
+          ./build-client < /dev/null > android-check
+          echo '6edde447418be6b323787977869389acd9476ba715a73d4d3443d54eb30e9c5c  android-check' | sha256sum --check
+          chmod 700 android-check
+          mkdir rebuilt
+          /lib/ld-linux-aarch64.so.1 --library-path "$PWD" ./android-check < android.insi > rebuilt/libinsi.so
+          cmp libinsi.so rebuilt/libinsi.so
+          /lib/ld-linux-aarch64.so.1 --library-path "$PWD/rebuilt" ./android-check < android.insi > stage2.so
+          cmp rebuilt/libinsi.so stage2.so
+      - name: Check ARM64 language and library results
+        run: |
+          ./stage1 < compiler/tests/language.insi > language
+          cat stdlib/*.insi stdlib/native/*.insi compiler/tests/library.insi | ./stage1 > library
+          chmod 700 language library
+          ./language < /dev/null > language.out
+          ./library < examples/json_exchange/request_normal.json > library.out
+          printf 'OK\n' | cmp - language.out
+          printf 'Library checks passed = 50\n' | cmp - library.out
+      - &prepare-numerics
+        name: Prepare AI and high precision test sources
+        shell: bash
+        run: |
+          cat stdlib/native/io.insi stdlib/math/decay.insi stdlib/ai/tensor.insi stdlib/ai/attention.insi compiler/tests/ai.insi > ai.insi
+          cat stdlib/native/io.insi stdlib/ai/learning.insi compiler/tests/learning.insi > learning.insi
+          cat stdlib/native/io.insi stdlib/math/precision.insi compiler/tests/precision.insi > precision.insi
+          cat stdlib/math/decay.insi stdlib/math/scientific.insi compiler/tests/scientific.insi > scientific.insi
+      - name: Run the ARM64 SIMD and mathematics suites
+        run: |
+          ./stage1 < compiler/tests/ai-input.insi > ai-input
+          ./stage1 < ai.insi > ai
+          ./stage1 < learning.insi > learning
+          ./stage1 < precision.insi > precision
+          ./stage1 < scientific.insi > scientific
+          chmod 700 ai-input ai learning precision scientific
+          ./ai-input < /dev/null > ai.in
+          ./ai < ai.in > ai.out
+          ./learning < /dev/null > learning.out
+          ./precision < /dev/null > precision.out
+          ./scientific < /dev/null > scientific.out
+      - &verify-numerics
+        name: Verify SIMD, attention, learning and decimal results
+        shell: bash
+        run: |
+          test "$(wc -c < ai.in)" -eq 65536
+          printf 'AI checks passed\n' | cmp - ai.out
+          printf 'Held-out correct = 2/6 before, 6/6 after\n' | cmp - learning.out
+          printf 'OK\n' | cmp - scientific.out
+          cmp compiler/tests/precision.txt precision.out
+
+      - &arm-model-build
+        name: Build native ARM64 server compiler and platform packagers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat compiler/core.insi compiler/targets/arm64.insi compiler/server/arm-{numeric,runtime}.insi > core-server.insi
+          cat stdlib/native/{binary,io}.insi compiler/targets/{elf-arm64,apple}.insi compiler/server/arm-{cli,host}.insi > host.insi
+          cat stdlib/native/{binary,io}.insi compiler/targets/android-lib.insi compiler/server/arm-android.insi > shared-host.insi
+          cat stdlib/native/{binary,io}.insi compiler/server/{arm-cli,tests/arm-buffer}.insi > buffer-builder.insi
+          for program in core-server host shared-host buffer-builder
+          do
+            ./stage1 < "$program.insi" > "$program.build"
+            if test "$(uname)" = Darwin
+            then
+              mv "$program.build" "$program.o"
+              xcrun ld -arch arm64 -platform_version macos 13.0 "$(xcrun --sdk macosx --show-sdk-version)" -syslibroot "$(xcrun --sdk macosx --show-sdk-path)" -e _start "$program.o" -lSystem -o "$program"
+            else
+              mv "$program.build" "$program"
+            fi
+            chmod 700 "$program"
+          done
+          ./core-server < core-server.insi > core-server.raw
+          cat stdlib/native/{io,binary}.insi stdlib/llm/{serial,parallel,transformer,backward,checkpoint}.insi > transformer.insi
+          cat transformer.insi examples/llm/decoder.insi > decoder.insi
+          cat transformer.insi compiler/server/tests/gradient.insi > gradient.insi
+          cat stdlib/native/{io,binary}.insi stdlib/math/{decay,scientific}.insi stdlib/llm/{serial,parallel,llama}.insi examples/llm/llama.insi > llama.insi
+          cat stdlib/native/binary.insi compiler/server/tests/llama-fixture.insi > fixture.insi
+          cp compiler/server/tests/{numeric-test,random-test,compact,arm-scale}.insi .
+          for program in core-server numeric-test random-test compact arm-scale gradient decoder llama fixture
+          do
+            if test "$program" != core-server
+            then
+              ./core-server < "$program.insi" > "$program.raw"
+            fi
+            if test "$(uname)" = Darwin
+            then
+              { printf m; cat "$program.raw"; } | ./host > "$program-native.o"
+              xcrun ld -arch arm64 -platform_version macos 13.0 "$(xcrun --sdk macosx --show-sdk-version)" -syslibroot "$(xcrun --sdk macosx --show-sdk-path)" -e _start "$program-native.o" -lSystem -o "$program-native"
+            else
+              { printf l; cat "$program.raw"; } | ./host > "$program-native"
+            fi
+            chmod 700 "$program-native"
+          done
+      - &arm-model-rebuild
+        name: Reproduce ARM64 machine code with the server compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          for program in core-server decoder llama
+          do
+            ./core-server-native < "$program.insi" > rebuilt.raw
+            cmp "$program.raw" rebuilt.raw
+          done
+          { head -c 70000 /dev/zero | tr '\000' '\n'; cat decoder.insi; } | ./core-server-native > large-source.raw
+          cmp decoder.raw large-source.raw
+      - &arm-model-ops
+        name: Test native ARM64 floating-point, initialization and BF16 kernels
+        shell: bash
+        run: |
+          set -euo pipefail
+          for program in numeric-test random-test compact
+          do
+            "./$program-native" < /dev/null > result
+            printf 'OK\n' | cmp - result
+            case "$program" in
+              numeric-test) limit=12 ;;
+              random-test) limit=8 ;;
+              compact) limit=6 ;;
+            esac
+            for size in $(seq 1 "$limit")
+            do
+              status=0
+              head -c "$size" /dev/zero | "./$program-native" > unexpected || status=$?
+              test "$status" = 2
+              test ! -s unexpected
+            done
+          done
+      - &arm-stress
+        name: Compare unaligned ARM64 signed reductions on a large binary input
+        shell: bash
+        run: |
+          set -euo pipefail
+          head -c 1048577 /dev/zero | LC_ALL=C tr '\000' '\200' > signed.bin
+          test "$(wc -c < signed.bin)" -eq 1048577
+          ./arm-scale-native < signed.bin > result
+          printf 'OK\n' | cmp - result
+      - &arm-model-grad
+        name: Check ARM64 analytical gradients
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradient-native < /dev/null | grep -Fx '15 gradient checks passed'
+      - &arm-model-train
+        name: Train and resume on native ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'i 32 4 64 2 32 256 42\n' | ./decoder-native 4> small.ilm | grep -Fx 139264
+          cp small.ilm replay.ilm
+          printf 'e 1 8\nabcabcabc' | ./decoder-native 3< small.ilm > before
+          printf 't 1 25 20000 8\nabcabcabc' | ./decoder-native 3<> small.ilm > first
+          printf 't 1 25 20000 8\nabcabcabc' | ./decoder-native 3<> small.ilm > second
+          printf 'r 1 50 20000 8\nabcabcabc' | ./decoder-native 3<> replay.ilm > replay.loss
+          cmp small.ilm replay.ilm
+          cat first second | cmp - replay.loss
+          printf 'e 1 8\nabcabcabc' | ./decoder-native 3< small.ilm > after
+          test "$(cat after)" -lt 120000
+          test "$(cat after)" -lt "$(cat before)"
+          printf 'b\n' | ./decoder-native 3< small.ilm 4> small.ilb | grep -Fx 90112
+          for model in small.ilm small.ilb
+          do
+            printf 'g 1 8\na' | ./decoder-native 3< "$model" > ids
+            printf 'bcabcabc' | cmp - ids
+          done
+      - &arm-llama
+        name: Run Llama on native ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./fixture-native < /dev/null > model.bin
+          printf '\001\003\000\000\000\000\000\000\000\001\000\000\000' | ./llama-native 3< model.bin > predictions
+          printf '2\n3\n0\n' | cmp - predictions
+      - &arm-device-models
+        name: Package mobile model entries and compare all instructions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for program in decoder llama
+          do
+            mkdir -p "mobile/$program"
+            size=$(wc -c < "$program.raw")
+            ./shared-host < "$program.raw" > "mobile/$program/libinsi.so"
+            dd if="mobile/$program/libinsi.so" bs=1 skip=1024 count="$size" 2>/dev/null | cmp - "$program.raw"
+            { printf i; cat "$program.raw"; } | ./host > "mobile/$program/ios.o"
+            dd if="mobile/$program/ios.o" bs=1 skip=320 count="$size" 2>/dev/null | cmp - "$program.raw"
+            if test "$(uname)" = Darwin
+            then
+              xcrun ld -arch arm64 -dylib -platform_version ios 15.0 "$(xcrun --sdk iphoneos --show-sdk-version)" -syslibroot "$(xcrun --sdk iphoneos --show-sdk-path)" "mobile/$program/ios.o" -lSystem -o "$program-ios.dylib"
+            else
+              readelf -Ws "mobile/$program/libinsi.so" | grep -w insi_run
+            fi
+          done
+
+      - &arm-buffer-test
+        name: Train, export and generate with the mobile memory interface on ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./buffer-builder < decoder.raw > buffer.raw
+          size=$(wc -c < decoder.raw)
+          dd if=buffer.raw bs=1 skip=8 count="$size" 2>/dev/null | cmp - decoder.raw
+          if test "$(uname)" = Darwin
+          then
+            { printf m; cat buffer.raw; } | ./host > buffer.o
+            xcrun ld -arch arm64 -platform_version macos 13.0 "$(xcrun --sdk macosx --show-sdk-version)" -syslibroot "$(xcrun --sdk macosx --show-sdk-path)" -e _start buffer.o -lSystem -o buffer-native
+          else
+            { printf l; cat buffer.raw; } | ./host > buffer-native
+          fi
+          chmod 700 buffer-native
+          ./buffer-native < /dev/null 3<&- > buffer-result
+          printf 'bcabcabc' | cmp - buffer-result
+      - &arm-gpu-cores
+        name: Build the FP32 GPU model cores and driver test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat stdlib/native/io.insi compiler/gpu/check.insi | ./core-server > check-gpu.raw
+          cat stdlib/native/io.insi compiler/server/tests/gpu-functions.insi | ./core-server > functions-gpu.raw
+          cat stdlib/native/{io,binary}.insi compiler/gpu/{tiles,matvec}.insi stdlib/llm/{transformer,gpu-training,checkpoint}.insi > gpu-training.insi
+          cat gpu-training.insi examples/llm/decoder.insi | ./core-server > decoder-gpu.raw
+          cat gpu-training.insi compiler/server/tests/gradient.insi | ./core-server > gradient-gpu.raw
+          cat gpu-training.insi compiler/server/tests/gpu-loss.insi | ./core-server > loss-gpu.raw
+          cat gpu-training.insi stdlib/llm/{replica,distributed,distributed-gpu}.insi examples/llm/distributed.insi | ./core-server > distributed-gpu.raw
+          cat gpu-training.insi stdlib/llm/{replica,factors}.insi examples/llm/factors.insi | ./core-server > factors-gpu.raw
+          cat stdlib/native/{io,binary}.insi stdlib/math/{decay,scientific}.insi compiler/gpu/{tiles,matvec}.insi stdlib/llm/llama.insi examples/llm/llama.insi | ./core-server > llama-gpu.raw
+      - name: Check the ARM64 OpenCL host and missing driver path
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat stdlib/native/{binary,io}.insi compiler/gpu/{product,arm}.insi | ./stage1 > arm-link
+          chmod 700 arm-link
+          for name in check decoder llama distributed factors functions gradient loss
+          do
+            ./arm-link < "$name-gpu.raw" > "$name-opencl.raw"
+            ./shared-host < "$name-opencl.raw" > "$name-opencl.so"
+            readelf -Ws "$name-opencl.so" | grep -w insi_run
+          done
+          { printf l; cat check-opencl.raw; } | ./host > check-command
+          chmod 700 check-command
+          printf 1234 | ./check-command | grep -Fx 'Linked host ready'
+          status=0
+          ./check-command </dev/null > unexpected || status=$?
+          test "$status" = 2
+          test ! -s unexpected
+
+      - &scale-model
+        name: Train and reload a dense 1,108,606,976-parameter Transformer
+        if: inputs.large || contains(github.event.head_commit.message, '[llm-scale]')
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir dense-test
+          cd dense-test
+          printf 'i 2048 16 8192 22 128 256 42\n' > init.in
+          printf 't 1 1 10 4\nInsi!' > train.in
+          printf 't 1 2 100 4\nInsi!' > resume.in
+          printf 'e 1 4\nInsi!' > eval.in
+          printf 'g 1 4\nI' > generate.in
+          printf 'b\n' > pack.in
+          if test "$RUNNER_OS" = Windows
+          then
+            ../decoder.exe < init.in > size
+            mv output.ilm model.ilm
+            ../decoder.exe < train.in > first
+            ../decoder.exe < resume.in > next
+            ../decoder.exe < eval.in > evaluation
+            ../decoder.exe < generate.in > generated
+          else
+            ../decoder-native < init.in 4> model.ilm > size
+            ../decoder-native < train.in 3<> model.ilm > first
+            ../decoder-native < resume.in 3<> model.ilm > next
+            ../decoder-native < eval.in 3< model.ilm > evaluation
+            ../decoder-native < generate.in 3< model.ilm > generated
+          fi
+          test "$(wc -c < model.ilm)" -eq 4434432000
+          grep -Fx 4434432000 size
+          test "$(wc -l < next)" -eq 2
+          test "$(head -n 1 next)" -lt "$(cat first)"
+          test "$(cat evaluation)" -lt "$(tail -n 1 next)"
+          test "$(cat evaluation)" -gt 4200000
+          test "$(cat evaluation)" -lt 4300000
+          printf 's~s~' | cmp - generated
+          printf '### Dense FP32 training and reload\n\nLoss in millionths of a nat\n\n' >> "$GITHUB_STEP_SUMMARY"
+          cat first next evaluation >> "$GITHUB_STEP_SUMMARY"
+      - &scale-bf
+        name: Export a 2,218,790,912-byte BF16 checkpoint and compare predictions
+        if: inputs.large || contains(github.event.head_commit.message, '[llm-scale]')
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dense-test
+          if test "$RUNNER_OS" = Windows
+          then
+            ../decoder.exe < pack.in > packed.size
+            mv model.ilm original.ilm
+            mv output.ilm model.ilm
+            ../decoder.exe < generate.in > packed.ids
+          else
+            ../decoder-native < pack.in 3< model.ilm 4> packed.ilb > packed.size
+            mv model.ilm original.ilm
+            mv packed.ilb model.ilm
+            ../decoder-native < generate.in 3< model.ilm > packed.ids
+          fi
+          grep -Fx 2218790912 packed.size
+          test "$(wc -c < model.ilm)" -eq 2218790912
+          cmp generated packed.ids
+          rm -- original.ilm model.ilm
+
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Rebuild the x64 compiler and check all library modules together
+        run: |
+          test "$(uname -m)" = x86_64
+          xxd -r -p compiler/seeds/insic-linux-x64.hex > insic-linux-x64
+          grep -F '  insic-linux-x64' compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 insic-linux-x64
+          cat compiler/core.insi compiler/targets/x64.insi compiler/targets/elf-x64.insi compiler/targets/linux-x64.insi > linux.insi
+          ./insic-linux-x64 < linux.insi > stage1
+          cmp insic-linux-x64 stage1
+          chmod 700 stage1
+          ./stage1 < linux.insi > stage2
+          cmp stage1 stage2
+          cat stdlib/*.insi stdlib/native/*.insi stdlib/math/*.insi stdlib/ai/*.insi compiler/tests/library.insi | ./stage1 > all-modules
+          chmod 700 all-modules
+          ./all-modules < examples/json_exchange/request_normal.json > library.out
+          printf 'Library checks passed = 50\n' | cmp - library.out
+      - *prepare-numerics
+      - name: Check the AI examples and both benchmark implementations
+        run: |
+          cat stdlib/native/io.insi stdlib/ai/tensor.insi examples/ai/network.insi > network.insi
+          cat stdlib/native/io.insi stdlib/math/decay.insi stdlib/ai/tensor.insi stdlib/ai/attention.insi examples/ai/causal.insi > causal.insi
+          cat stdlib/native/io.insi stdlib/ai/learning.insi examples/ai/learn.insi > learn.insi
+          cat stdlib/native/io.insi compiler/benchmarks/packed.insi compiler/benchmarks/batch.insi > packed.insi
+          cat stdlib/native/io.insi compiler/benchmarks/scalar.insi compiler/benchmarks/batch.insi > scalar.insi
+          cp compiler/tests/ai-input.insi ai-input.insi
+          for program in ai-input ai learning precision scientific network causal learn packed scalar
+          do
+            ./stage1 < "$program.insi" > "$program"
+            chmod 700 "$program"
+          done
+          ./ai-input < /dev/null > ai.in
+          echo '872bf7fc5fd8fb8d3e844010a486f824066a29eb061bab72ba986833346b2c05  ai.in' | sha256sum --check
+          ./ai < ai.in > ai.out
+          ./learning < /dev/null > learning.out
+          ./precision < /dev/null > precision.out
+          ./scientific < /dev/null > scientific.out
+          ./packed < ai.in > packed.sum
+          ./scalar < ai.in > scalar.sum
+          cmp packed.sum scalar.sum
+          printf '%s\n' '-215387962112' | cmp - packed.sum
+          printf '\001\377\377\001\000\000\002\002\000\000\000\001\001\000\001\001' | ./network > network.out
+          printf '0\n1\n1\n0\n' | cmp - network.out
+          printf '\002\001\001\001\001\000\000\001\377\000\001\000\000\001\377\000\001\002\003\376\375\177' | ./causal > causal.out
+          printf '1000000000,2000000000\n2462117158,-924234316\n-1171506882,84176205616\n' | cmp - causal.out
+          printf '\003\003\003\003\006\000z!!\001!z!\002!!zx#%%u01#x%%0u1#%%x01u' | ./learn > learn.out
+          printf '0\n0\n1\n1\n2\n2\n' | cmp - learn.out
+      - *verify-numerics
+      - name: Require type, size, domain and aliasing errors to withhold output
+        run: |
+          status=0
+          printf 'fn main(n)\n    dot8(1, 2)\n' | ./stage1 > unexpected 2> message || status=$?
+          test "$status" = 2
+          test ! -s unexpected
+          grep -F 'Insi E16' message
+          for size in 0 1 2 3 4 5 6 7
+          do
+            status=0
+            head -c "$size" ai.in | ./ai > unexpected 2> message || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+          done
+          for program in scientific precision
+          do
+            for size in 1 2 3 4
+            do
+              status=0
+              head -c "$size" ai.in | "./$program" > unexpected 2> message || status=$?
+              test "$status" = 2
+              test ! -s unexpected
+            done
+          done
+
+      - name: Self-host the server compiler and test large inputs and process workers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat compiler/core.insi compiler/targets/{x64,elf-x64}.insi compiler/server/{numeric,random,runtime,workers}.insi > server.insi
+          ./stage1 < server.insi > server0
+          chmod 700 server0
+          ./server0 < server.insi > server1
+          chmod 700 server1
+          ./server1 < server.insi > server2
+          cmp server1 server2
+          cat stdlib/native/io.insi stdlib/llm/parallel.insi compiler/server/tests/scale.insi > scale.insi
+          ./server1 < scale.insi > scale
+          { head -c 70000 /dev/zero | tr '\000' '\n'; cat scale.insi; } | ./server1 > wide
+          cmp scale wide
+          chmod 700 scale
+          head -c 1048577 /dev/zero | tr '\000' '\200' | ./scale > sum
+          printf '17179885568\n' | cmp - sum
+          # Both the unsigned byte sum and the signed dot product exceed u32.
+          head -c 33554433 /dev/zero | tr '\000' '\200' | ./scale > sum
+          printf '549755830272\n' | cmp - sum
+          for test in numeric-test random-test compact
+          do
+            ./server1 < "compiler/server/tests/$test.insi" > "$test"
+            chmod 700 "$test"
+            "./$test" < /dev/null > out
+            printf 'OK\n' | cmp - out
+          done
+          for test in numeric-test random-test compact scale
+          do
+            case "$test" in
+              numeric-test) limit=12 ;;
+              random-test) limit=8 ;;
+              compact) limit=6 ;;
+              scale) limit=3 ;;
+            esac
+            for size in $(seq 1 "$limit")
+            do
+              status=0
+              head -c "$size" /dev/zero | "./$test" > unexpected 2> message || status=$?
+              test "$status" = 2
+              test ! -s unexpected
+            done
+          done
+      - name: Check gradients, parallel updates, resume and compact inference
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat stdlib/native/{io,binary}.insi stdlib/llm/{parallel,transformer,backward,checkpoint}.insi > transformer.insi
+          cat transformer.insi compiler/server/tests/gradient.insi | ./server1 > gradient
+          cat transformer.insi examples/llm/decoder.insi | ./server1 > decoder
+          chmod 700 gradient decoder
+          ./gradient < /dev/null | grep -Fx '15 gradient checks passed'
+          printf 's 2048 16 8192 22 128 256\n' | ./decoder | grep -Fx 4434432000
+          printf 'i 32 4 64 2 32 256 42\n' | ./decoder 4> small.ilm | grep -Fx 139264
+          printf 't 1 50 20000 8\nabcabcabc' | ./decoder 3<> small.ilm > losses
+          test "$(wc -l < losses)" = 50
+          printf 'e 1 8\nabcabcabc' | ./decoder 3< small.ilm > final
+          test "$(cat final)" -lt 120000
+          printf 'b\n' | ./decoder 3< small.ilm 4> small.ilb | grep -Fx 90112
+          for model in small.ilm small.ilb
+          do
+            printf 'g 1 8\na' | ./decoder 3< "$model" > result
+            printf 'bcabcabc' | cmp - result
+          done
+          printf 'i 512 8 1028 2 8 256 42\n' | ./decoder 4> full.ilm
+          cp full.ilm split.ilm
+          cp full.ilm recomputed.ilm
+          printf 'e 1 4\nInsi!' | ./decoder 3< full.ilm > evaluation
+          printf 't 1 2 500 4\nInsi!hello' | ./decoder 3<> full.ilm > reference
+          printf 't 3 1 500 4\nInsi!hello' | ./decoder 3<> split.ilm > resumed
+          printf 't 3 1 500 4\nInsi!hello' | ./decoder 3<> split.ilm >> resumed
+          cmp reference resumed
+          head -n 1 reference | cmp - evaluation
+          cmp full.ilm split.ilm
+          printf 'r 3 2 500 4\nInsi!hello' | ./decoder 3<> recomputed.ilm > replay.loss
+          cmp full.ilm recomputed.ilm
+          cmp reference replay.loss
+          head -c 128 full.ilm > short.ilm
+          cp small.ilm dirty.ilm
+          printf '\001' | dd of=dirty.ilm bs=1 seek=32 conv=notrunc status=none
+          for model in short.ilm dirty.ilm small.ilb
+          do
+            cp "$model" backup
+            status=0
+            printf 't 1 1 500 4\nInsi!' | ./decoder 3<> "$model" > unexpected 2> message || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+            cmp "$model" backup
+          done
+          printf 'i 8 2 12 1 8 300 42\n' | ./decoder 4> wide.ilm
+          printf 'g 1 1\n\053\001\000\000' | ./decoder 3< wide.ilm > token
+          test "$(wc -c < token)" = 4
+          cp wide.ilm backup
+          status=0
+          printf 't 1 1 500 1\n\001\000\000\000\054\001\000\000' | ./decoder 3<> wide.ilm > unexpected 2> message || status=$?
+          test "$status" = 2
+          test ! -s unexpected
+          cmp backup wide.ilm
+      - name: Validate Llama logits and build the optional OpenCL backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat stdlib/native/{io,binary}.insi stdlib/math/{decay,scientific}.insi stdlib/llm/{parallel,llama}.insi > model.insi
+          cat model.insi examples/llm/llama.insi | ./server1 > llama
+          cat model.insi compiler/server/tests/llama-check.insi | ./server1 > check-logits
+          cat stdlib/native/binary.insi compiler/server/tests/llama-fixture.insi | ./server1 > fixture
+          chmod 700 llama check-logits fixture
+          ./fixture < /dev/null > model.bin
+          ./check-logits 3< model.bin < /dev/null | grep -Fx 'Llama logits passed'
+          printf '\001\003\000\000\000\000\000\000\000\001\000\000\000' | ./llama 3< model.bin > results
+          printf '2\n3\n0\n' | cmp - results
+          cat stdlib/native/{binary,io}.insi compiler/gpu/{product,elf,host,link}.insi | ./server1 > link-gpu
+          cat stdlib/native/io.insi compiler/gpu/check.insi | ./server1 > check-static
+          cat stdlib/native/{io,binary}.insi compiler/gpu/{tiles,matvec}.insi stdlib/llm/{transformer,gpu-training,checkpoint}.insi > gpu-training.insi
+          cat gpu-training.insi examples/llm/decoder.insi | ./server1 > decoder-static
+          cat gpu-training.insi stdlib/llm/{replica,distributed,distributed-gpu}.insi examples/llm/distributed.insi | ./server1 > distributed-static
+          cat gpu-training.insi stdlib/llm/{replica,factors}.insi examples/llm/factors.insi | ./server1 > factors-static
+          cat stdlib/native/io.insi compiler/server/tests/gpu-functions.insi | ./server1 > functions-static
+          cat stdlib/native/{io,binary}.insi stdlib/math/{decay,scientific}.insi compiler/gpu/{tiles,matvec}.insi stdlib/llm/llama.insi examples/llm/llama.insi | ./server1 > llama-static
+          chmod 700 link-gpu
+          cat stdlib/native/io.insi compiler/gpu/tiles.insi compiler/server/tests/gpu-tiles.insi | ./server1 > gpu-tiles
+          chmod 700 gpu-tiles
+          ./gpu-tiles < /dev/null | grep -Fx "GPU tile checks passed"
+          for program in check decoder llama distributed factors functions
+          do
+            ./link-gpu < "$program-static" > "$program-gpu"
+            readelf -d "$program-gpu" | grep -F 'libOpenCL.so.1'
+          done
+          if ldconfig -p | grep -F 'libOpenCL.so.1' > /dev/null
+          then
+            chmod 700 check-gpu
+            printf 1234 | ./check-gpu | grep -Fx 'Linked host ready'
+          fi
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify Windows x64 seed
+        shell: bash
+        run: |
+          test "$RUNNER_ARCH" = X64
+          certutil.exe -decodehex compiler/seeds/insic.exe.hex insic.exe 12
+          grep -F '  insic.exe' compiler/seeds/SHA256SUMS | sha256sum --check
+          cat compiler/core.insi compiler/targets/x64.insi compiler/targets/windows.insi > windows.insi
+          cat stdlib/*.insi stdlib/native/*.insi compiler/tests/library.insi > library.insi
+          cat stdlib/native/*.insi compiler/tests/wire.insi > wire.insi
+          cat stdlib/native/io.insi compiler/tests/db-input.insi > general-input.insi
+          printf 'ABCDEFGH' > wire.in
+      - name: Build and run Win32 console programs
+        shell: cmd
+        run: |
+          ver
+          insic.exe < windows.insi > stage1.exe && fc /b insic.exe stage1.exe && stage1.exe < windows.insi > stage2.exe && fc /b stage1.exe stage2.exe && stage2.exe < compiler\tests\language.insi > language.exe && language.exe < NUL > language.out && stage2.exe < library.insi > library.exe && library.exe < examples\json_exchange\request_normal.json > library.out
+          if errorlevel 1 exit /b 1
+          stage2.exe < wire.insi > wire.exe && wire.exe < wire.in > wire.out
+          if errorlevel 1 exit /b 1
+          stage2.exe < general-input.insi > general-input.exe && general-input.exe < NUL > general.in
+          if errorlevel 1 exit /b 1
+          stage2.exe < compiler\tests\general.insi > general.exe && general.exe < general.in > general.out
+      - name: Compare program results
+        shell: bash
+        run: |
+          printf 'OK\n' | cmp - language.out
+          printf 'OK\n' | cmp - general.out
+          printf 'Library checks passed = 50\n' | cmp - library.out
+          printf 'ABCDEFGH\nQUJDREVGR0g=\nABCDEFGH\n\000\000\000\000\000\000\000\200\177\377\377\377\377\377\377\377' | cmp - wire.out
+          sha256sum insic.exe stage1.exe stage2.exe
+      - *prepare-numerics
+      - name: Run the Windows SSE2 and mathematics suites
+        shell: cmd
+        run: |
+          stage2.exe < compiler\tests\ai-input.insi > ai-input.exe && ai-input.exe < NUL > ai.in
+          if errorlevel 1 exit /b 1
+          stage2.exe < ai.insi > ai.exe && ai.exe < ai.in > ai.out
+          if errorlevel 1 exit /b 1
+          stage2.exe < learning.insi > learning.exe && learning.exe < NUL > learning.out
+          if errorlevel 1 exit /b 1
+          stage2.exe < precision.insi > precision.exe && precision.exe < NUL > precision.out
+          if errorlevel 1 exit /b 1
+          stage2.exe < scientific.insi > scientific.exe && scientific.exe < NUL > scientific.out
+      - *verify-numerics
+
+      - name: Prepare native Windows model builds and binary inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./stage2.exe < compiler/tools/pack.insi > pack.exe
+          for unit in compiler/core.insi compiler/targets/x64.insi compiler/server/{numeric,random,windows}.insi; do
+            ./pack.exe < "$unit"
+          done > winserver.insi
+          test "$(wc -c < winserver.insi)" -le 65536
+          cat stdlib/native/{io,binary}.insi stdlib/llm/{serial,parallel,transformer,backward,checkpoint}.insi > model.insi
+          cat model.insi examples/llm/decoder.insi > decoder.insi
+          cat model.insi compiler/server/tests/gradient.insi > gradient.insi
+          cat stdlib/native/{io,binary}.insi stdlib/math/{decay,scientific}.insi stdlib/llm/{serial,parallel,llama}.insi examples/llm/llama.insi > llama.insi
+          cat stdlib/native/binary.insi compiler/server/tests/llama-fixture.insi > fixture.insi
+          printf 'i 32 4 64 2 32 256 42\n' > init.req
+          printf 't 1 25 20000 8\nabcabcabc' > train.req
+          printf 'r 1 50 20000 8\nabcabcabc' > replay.req
+          printf 'e 1 8\nabcabcabc' > eval.req
+          printf 'g 1 8\na' > generate.req
+          printf 'b\n' > export.req
+          printf '\001\003\000\000\000\000\000\000\000\001\000\000\000' > prompt
+      - name: Bootstrap the Win32 server compiler
+        shell: cmd
+        run: stage2.exe < winserver.insi > server0.exe
+      - name: Run the Win32 server compiler on its own source
+        shell: cmd
+        run: server0.exe < winserver.insi > server1.exe
+      - name: Reproduce the Win32 compiler and build native decoders
+        shell: cmd
+        run: |
+          server1.exe < winserver.insi > server2.exe && fc /b server1.exe server2.exe
+          if errorlevel 1 exit /b 1
+          server1.exe < decoder.insi > decoder.exe && server1.exe < llama.insi > llama.exe
+          if errorlevel 1 exit /b 1
+          server1.exe < fixture.insi > fixture.exe && server1.exe < gradient.insi > gradient.exe
+      - name: Prepare the Windows resident trainer and driver bridge check
+        shell: bash
+        run: |
+          set -euo pipefail
+          src=compiler/gpu/cuda
+          cat stdlib/native/{binary,io}.insi "$src"/{imports,windows}.insi > cuda-link.insi
+          cat stdlib/native/io.insi "$src"/{kernel,emit-kernel}.insi > cuda-emit.insi
+          cat "$src/stub.insi" stdlib/native/io.insi "$src/windows-check.insi" > cuda-check.insi
+          cat "$src/stub.insi" stdlib/native/{io,binary}.insi stdlib/llm/{transformer,resident,checkpoint,replica}.insi "$src/driver.insi" examples/llm/resident.insi > resident.insi
+      - name: Link the Windows trainer and check its bridge without loading a driver
+        shell: cmd
+        run: |
+          server1.exe < cuda-link.insi > cuda-link.exe && server1.exe < cuda-emit.insi > cuda-emit.exe
+          if errorlevel 1 exit /b 1
+          cuda-emit.exe < NUL > cuda.ptx && server1.exe < cuda-check.insi > cuda-static.exe
+          if errorlevel 1 exit /b 1
+          copy /b cuda.ptx+cuda-static.exe check-input && cuda-link.exe < check-input > cuda-check.exe
+          if errorlevel 1 exit /b 1
+          cuda-check.exe < NUL > cuda-result && findstr /C:"Windows CUDA bridge checked" cuda-result
+          if errorlevel 1 exit /b 1
+          server1.exe < resident.insi > resident-static.exe && copy /b cuda.ptx+resident-static.exe trainer-input
+          if errorlevel 1 exit /b 1
+          cuda-link.exe < trainer-input > resident.exe
+      - name: Check native Windows gradients and initialize a model
+        shell: cmd
+        run: |
+          gradient.exe < NUL > checks && decoder.exe < init.req && ren output.ilm model.ilm && copy /b model.ilm initial.ilm
+      - name: Train and resume the Windows model
+        shell: cmd
+        run: |
+          decoder.exe < eval.req > before && decoder.exe < train.req > first.loss && decoder.exe < train.req > second.loss && decoder.exe < eval.req > after
+      - name: Compare Windows updates with recomputation
+        shell: cmd
+        run: |
+          ren model.ilm normal.ilm && ren initial.ilm model.ilm && decoder.exe < replay.req > replay.loss && fc /b normal.ilm model.ilm
+      - name: Export and run both Windows decoders
+        shell: cmd
+        run: |
+          decoder.exe < generate.req > generated && decoder.exe < export.req && ren model.ilm trained.ilm && ren output.ilm model.ilm
+          if errorlevel 1 exit /b 1
+          decoder.exe < generate.req > compact && ren model.ilm trained.ilb && fixture.exe < NUL > model.ilm && llama.exe < prompt > tokens
+      - name: Verify the Windows model results
+        shell: bash
+        run: |
+          grep -Fx '15 gradient checks passed' checks
+          test "$(cat after)" -lt "$(cat before)"
+          printf 'bcabcabc' | cmp - generated
+          cmp generated compact
+          printf '2\n3\n0\n' | cmp - tokens
+
+      - *scale-model
+      - *scale-bf
+      - name: Prepare the Windows OpenCL linker and device check
+        shell: bash
+        run: |
+          cat stdlib/native/{binary,io}.insi compiler/gpu/product.insi compiler/server/windows-gpu.insi > link-win.insi
+          cat compiler/server/windows-device.insi stdlib/native/io.insi compiler/gpu/check.insi > check-win.insi
+          cat compiler/server/windows-device.insi stdlib/native/{io,binary}.insi compiler/gpu/{tiles,matvec}.insi stdlib/llm/{transformer,gpu-training,checkpoint}.insi > gpu-training.insi
+          cat gpu-training.insi examples/llm/decoder.insi > train-gpu.insi
+          cat gpu-training.insi stdlib/llm/{replica,distributed,distributed-gpu}.insi examples/llm/distributed.insi > distributed-gpu.insi
+          cat gpu-training.insi stdlib/llm/{replica,factors}.insi examples/llm/factors.insi > factors-gpu.insi
+          cat compiler/server/windows-device.insi stdlib/native/io.insi compiler/server/tests/gpu-functions.insi > functions-gpu.insi
+          cat compiler/server/windows-device.insi stdlib/native/{io,binary}.insi stdlib/math/{decay,scientific}.insi compiler/gpu/{matvec,tiles}.insi stdlib/llm/llama.insi examples/llm/llama.insi > llama-gpu.insi
+          printf 1234 > host.req
+          printf 12345 > bad.req
+      - name: Link Windows GPU models and check the host without requiring a device
+        shell: cmd
+        run: |
+          server1.exe < link-win.insi > link-win.exe && server1.exe < check-win.insi > check-static.exe && link-win.exe < check-static.exe > check-opencl.exe
+          if errorlevel 1 exit /b 1
+          server1.exe < train-gpu.insi > train-static.exe && link-win.exe < train-static.exe > train-gpu.exe
+          if errorlevel 1 exit /b 1
+          server1.exe < distributed-gpu.insi > distributed-static.exe && link-win.exe < distributed-static.exe > distributed-gpu.exe
+          if errorlevel 1 exit /b 1
+          server1.exe < factors-gpu.insi > factors-static.exe && link-win.exe < factors-static.exe > factors-gpu.exe
+          if errorlevel 1 exit /b 1
+          server1.exe < functions-gpu.insi > functions-static.exe && link-win.exe < functions-static.exe > functions-gpu.exe
+          if errorlevel 1 exit /b 1
+          server1.exe < llama-gpu.insi > llama-static.exe && link-win.exe < llama-static.exe > llama-gpu.exe
+          if errorlevel 1 exit /b 1
+          check-opencl.exe < host.req > host.out && findstr /C:"Linked host ready" host.out
+          if errorlevel 1 exit /b 1
+          check-opencl.exe < bad.req > invalid.out
+          if not "%ERRORLEVEL%"=="2" exit /b 1
+          exit /b 0
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify Apple Silicon seed
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers
+          xxd -r -p compiler/seeds/insic-macos.o.hex > insic-macos.o
+          grep -F '  insic-macos.o' compiler/seeds/SHA256SUMS | shasum -a 256 -c -
+          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/apple.insi compiler/targets/macos.insi > macos.insi
+      - name: Rebuild twice on macOS and compare complete Mach-O objects
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          version=$(xcrun --sdk macosx --show-sdk-version)
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start insic-macos.o -lSystem -o insic
+          ./insic < macos.insi > stage1.o
+          cmp insic-macos.o stage1.o
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start stage1.o -lSystem -o stage1
+          ./stage1 < macos.insi > stage2.o
+          cmp stage1.o stage2.o
+          shasum -a 256 insic-macos.o stage1.o stage2.o
+      - name: Compile, link and run language and library tests
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          version=$(xcrun --sdk macosx --show-sdk-version)
+          ./stage1 < compiler/tests/language.insi > language.o
+          cat stdlib/native/io.insi compiler/tests/db-input.insi | ./stage1 > general-input.o
+          ./stage1 < compiler/tests/general.insi > general.o
+          for app in general-input general; do
+            xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start "$app.o" -lSystem -o "$app"
+          done
+          ./general-input < /dev/null | ./general | grep -Fx OK
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start language.o -lSystem -o language
+          ./language < /dev/null > language.out
+          printf 'OK\n' | cmp - language.out
+          cat stdlib/*.insi stdlib/native/*.insi compiler/tests/library.insi | ./stage1 > library.o
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start library.o -lSystem -o library
+          ./library < examples/json_exchange/request_normal.json > library.out
+          printf 'Library checks passed = 50\n' | cmp - library.out
+          cat stdlib/native/*.insi compiler/tests/wire.insi | ./stage1 > wire.o
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start wire.o -lSystem -o wire
+          printf 'ABCDEFGH' | ./wire > wire.out
+          printf 'ABCDEFGH\nQUJDREVGR0g=\nABCDEFGH\n\000\000\000\000\000\000\000\200\177\377\377\377\377\377\377\377' | cmp - wire.out
+      - *prepare-numerics
+      - name: Run the Apple Silicon SIMD and mathematics suites
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          version=$(xcrun --sdk macosx --show-sdk-version)
+          cp compiler/tests/ai-input.insi ai-input.insi
+          for program in ai-input ai learning precision scientific
+          do
+            ./stage1 < "$program.insi" > "$program.o"
+            xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start "$program.o" -lSystem -o "$program"
+          done
+          ./ai-input < /dev/null > ai.in
+          ./ai < ai.in > ai.out
+          ./learning < /dev/null > learning.out
+          ./precision < /dev/null > precision.out
+          ./scientific < /dev/null > scientific.out
+      - *verify-numerics
+      - name: Build native ARM64 test tools and verify the mobile seeds
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          version=$(xcrun --sdk macosx --show-sdk-version)
+          cat stdlib/native/binary.insi stdlib/native/io.insi compiler/device/ios-check.insi | ./stage1 > build-check.o
+          cat stdlib/native/binary.insi stdlib/native/io.insi compiler/targets/apple.insi compiler/device/apple-probe.insi | ./stage1 > build-probe.o
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start build-check.o -lSystem -o build-check
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start build-probe.o -lSystem -o build-probe
+          xxd -r -p compiler/seeds/insic-ios.o.hex > insic-ios.o
+          xxd -r -p compiler/seeds/insic-arm64.hex > insic-arm64
+          xxd -r -p compiler/seeds/libinsi.so.hex > libinsi.so
+          grep -E '  (insic-ios\.o|insic-arm64|libinsi\.so)$' compiler/seeds/SHA256SUMS | shasum -a 256 -c -
+      - name: Link the physical iOS test with the iPhoneOS SDK
+        run: |
+          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/apple.insi compiler/targets/ios.insi > ios.insi
+          ./build-check < ios.insi > runner.o
+          ./build-check < insic-ios.o > reference.o
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          version=$(xcrun --sdk iphoneos --show-sdk-version)
+          xcrun ld -arch arm64 -platform_version ios 15.0 "$version" -syslibroot "$sdk" -e _insi_selftest runner.o insic-ios.o reference.o -lSystem -o ios-check
+      - name: Run the iOS compiler buffer entry on Apple Silicon under macOS
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          version=$(xcrun --sdk macosx --show-sdk-version)
+          ./build-probe < runner.o > runner-mac.o
+          ./build-probe < reference.o > reference-mac.o
+          ./build-probe < insic-ios.o > compiler-mac.o
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _insi_selftest runner-mac.o compiler-mac.o reference-mac.o -lSystem -o check-ios
+          ./check-ios 2> verdict
+          grep -Fx 'InsiLang PASS' verdict
+          sed 's/unknown name/unbound name/' ios.insi | ./build-check | ./build-probe > changed.o
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _insi_selftest changed.o compiler-mac.o reference-mac.o -lSystem -o changed
+          result=0
+          ./changed 2> changed-verdict || result=$?
+          test "$result" = 3
+          grep -Fx 'InsiLang FAIL' changed-verdict
+      - name: Run both Android compiler buffer entries on Apple Silicon under macOS
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          version=$(xcrun --sdk macosx --show-sdk-version)
+          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/elf-arm64.insi compiler/targets/linux-android.insi | ./build-check > cli.o
+          ./build-probe < cli.o > cli-test.o
+          ./build-check < insic-arm64 | ./build-probe > cli-reference.o
+          ./build-probe < insic-arm64 > cli-compiler.o
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _insi_selftest cli-test.o cli-compiler.o cli-reference.o -lSystem -o check-cli
+          ./check-cli 2> cli-verdict
+          grep -Fx 'InsiLang PASS' cli-verdict
+          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/android-lib.insi | ./build-check > shared.o
+          ./build-probe < shared.o > shared-test.o
+          ./build-check < libinsi.so | ./build-probe > shared-reference.o
+          ./build-probe < libinsi.so > shared-compiler.o
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _insi_selftest shared-test.o shared-compiler.o shared-reference.o -lSystem -o check-shared
+          ./check-shared 2> shared-verdict
+          grep -Fx 'InsiLang PASS' shared-verdict
+      - name: Reproduce the Android dynamic loader test client
+        run: |
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          version=$(xcrun --sdk macosx --show-sdk-version)
+          cat stdlib/native/binary.insi stdlib/native/io.insi compiler/targets/elf-arm64.insi compiler/device/android-check.insi | ./stage1 > build-android-check.o
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start build-android-check.o -lSystem -o build-android-check
+          ./build-android-check < /dev/null > android-check
+          echo '6edde447418be6b323787977869389acd9476ba715a73d4d3443d54eb30e9c5c  android-check' | shasum -a 256 -c -
+      - name: Package the arm64 device check without signing
+        run: |
+          mkdir -p compiler/device/ios/InsiObjects
+          cp runner.o reference.o insic-ios.o compiler/device/ios/InsiObjects/
+          xcodebuild -project compiler/device/ios/InsiCheck.xcodeproj -target InsiCheck -configuration Debug -sdk iphoneos CODE_SIGNING_ALLOWED=NO SYMROOT="$RUNNER_TEMP/insi-build" OBJROOT="$RUNNER_TEMP/insi-obj" build
+          test -x "$RUNNER_TEMP/insi-build/Debug-iphoneos/InsiCheck.app/InsiCheck"
+      - *arm-model-build
+      - *arm-model-rebuild
+      - *arm-model-ops
+      - *arm-stress
+      - *arm-model-grad
+      - *arm-model-train
+      - *arm-llama
+      - *arm-buffer-test
+      - *arm-gpu-cores
+      - name: Link Metal matrix programs with the macOS and iPhoneOS SDKs
+        run: |
+          set -euo pipefail
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          version=$(xcrun --sdk macosx --show-sdk-version)
+          cat stdlib/native/{io,binary}.insi compiler/targets/apple.insi compiler/gpu/metal.insi | ./stage1 > metal.o
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start metal.o -lSystem -o metal
+          for name in check functions decoder gradient loss distributed factors llama
+          do
+            { printf m; cat "$name-gpu.raw"; } | ./host | ./metal > "$name-metal.o"
+            { printf i; cat "$name-gpu.raw"; } | ./host | ./metal > "$name-metal-ios.o"
+            xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start "$name-metal.o" -framework Metal -needed_framework MetalPerformanceShaders -needed_framework MetalPerformanceShadersGraph -lobjc -lSystem -o "$name-metal"
+            xcrun ld -arch arm64 -dylib -platform_version ios 15.0 "$(xcrun --sdk iphoneos --show-sdk-version)" -syslibroot "$(xcrun --sdk iphoneos --show-sdk-path)" "$name-metal-ios.o" -framework Metal -needed_framework MetalPerformanceShaders -needed_framework MetalPerformanceShadersGraph -lobjc -lSystem -o "$name-metal-ios.dylib"
+          done
+      - name: Validate the Metal host and detect GPU availability
+        id: metal
+        run: |
+          set -euo pipefail
+          printf 1234 | ./check-metal | grep -Fx 'Linked host ready'
+          for count in 1 2 3 5 6 7
+          do
+            status=0
+            head -c "$count" /dev/zero | ./check-metal > unexpected || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+          done
+          status=0
+          ./check-metal < /dev/null > gpu.out 2> gpu.err || status=$?
+          if test "$status" = 2 && grep -Fxq 'No Metal device.' gpu.err
+          then
+            echo '::notice::No Metal device. Numerical GPU results are unverified.'
+            echo 'device=no' >> "$GITHUB_OUTPUT"
+          else
+            test "$status" = 0
+            grep -Fx 'GPU checks passed' gpu.out
+            echo 'device=yes' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify Metal training tensors and in-place updates
+        if: steps.metal.outputs.device == 'yes'
+        run: |
+          set -euo pipefail
+          for op in {1..14}
+          do
+            printf "\\$(printf '%03o' "$op")" | ./functions-metal > single || { echo "::error::Metal operation $op failed"; exit 1; }
+            grep -Fx "$op" single
+          done
+          ./functions-metal < /dev/null | grep -Fx "GPU tensor checks passed"
+          for op in {15..18}
+          do
+            status=0
+            printf "\\$(printf '%03o' "$op")" | ./functions-metal > unexpected || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+          done
+      - name: Verify the full Metal backward pass against 15 finite differences
+        if: steps.metal.outputs.device == 'yes'
+        run: |
+          set -euo pipefail
+          ./gradient-metal < /dev/null | grep -Fx '15 gradient checks passed'
+          ./loss-metal < /dev/null | grep -Fx 'GPU loss checks passed'
+      - name: Run forward and backward passes, SGD and generation on Metal
+        if: steps.metal.outputs.device == 'yes'
+        run: |
+          set -euo pipefail
+          status=0
+          printf 123456789 | ./check-metal > unexpected 2> stopped || status=$?
+          test "$status" = 2
+          test ! -s unexpected
+          grep -Fx 'Stopped after a GPU product.' stopped
+          printf '\001\003\000\000\000\000\000\000\000\001\000\000\000' | ./llama-metal 3< model.bin > metal.predictions
+          cmp predictions metal.predictions
+          printf 'g 1 8\na' | ./decoder-metal 3< small.ilm > gpu.ids
+          printf 'bcabcabc' | cmp - gpu.ids
+          printf 'i 32 4 64 2 32 256 42\n' | ./decoder-metal 4> gpu.ilm
+          cp gpu.ilm gpu.replay.ilm
+          printf 't 1 3 20000 8\nabcabcabc' | ./decoder-metal 3<> gpu.ilm > gpu.loss
+          test "$(tail -n 1 gpu.loss)" -lt "$(head -n 1 gpu.loss)"
+          printf 'r 1 3 20000 8\nabcabcabc' | ./decoder-metal 3<> gpu.replay.ilm > gpu.replay.loss
+          cmp gpu.loss gpu.replay.loss
+          cmp gpu.ilm gpu.replay.ilm
+
+      - *arm-device-models
+      - *scale-model
+      - name: Compare Metal and CPU inference and resume dense training with Metal backpropagation
+        if: steps.metal.outputs.device == 'yes' && (inputs.large || contains(github.event.head_commit.message, '[llm-scale]'))
+        run: |
+          set -euo pipefail
+          cd dense-test
+          ../decoder-metal < eval.in 3< model.ilm > metal.before
+          difference=$(($(cat metal.before) - $(cat evaluation)))
+          test "${difference#-}" -lt 1000
+          ../decoder-metal < generate.in 3< model.ilm > metal.ids
+          cmp generated metal.ids
+          cp model.ilm metal.ilm
+          ../decoder-metal < train.in 3<> metal.ilm > metal.loss
+          ../decoder-metal < eval.in 3< metal.ilm > metal.after
+          ../decoder-native < eval.in 3< metal.ilm > cpu.after
+          test "$(cat metal.after)" -lt "$(cat metal.loss)"
+          difference=$(($(cat metal.after) - $(cat cpu.after)))
+          test "${difference#-}" -lt 1000
+          printf '### Metal backpropagation on the dense model\n\nBefore, after, CPU reload in millionths of a nat\n\n' >> "$GITHUB_STEP_SUMMARY"
+          cat metal.before metal.after cpu.after >> "$GITHUB_STEP_SUMMARY"
+          rm -- metal.ilm
+      - *scale-bf
+      - name: Assemble the physical device kit
+        run: |
+          mkdir -p kit/bin kit/source kit/examples/json_exchange kit/compiler/device/ios/InsiObjects
+          git archive HEAD compiler stdlib examples/llm | tar -x -C kit
+          cp insic-arm64 libinsi.so android-check kit/bin/
+          cp runner.o reference.o insic-ios.o kit/compiler/device/ios/InsiObjects/
+          cp examples/json_exchange/request_normal.json kit/examples/json_exchange/
+          cp ios.insi kit/source/
+          mkdir -p kit/bin/llm/macos kit/bin/llm/ios
+          cp core-server-native host shared-host decoder-native llama-native check-metal decoder-metal llama-metal distributed-metal factors-metal gradient-metal functions-metal loss-metal kit/bin/llm/macos/
+          cp decoder-metal-ios.o llama-metal-ios.o distributed-metal-ios.o factors-metal-ios.o kit/bin/llm/ios/
+          cp -R mobile kit/bin/llm/
+          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/elf-arm64.insi compiler/targets/linux-android.insi > kit/source/arm64.insi
+          cat compiler/core.insi compiler/targets/arm64.insi compiler/targets/android-lib.insi > kit/source/android.insi
+          git rev-parse HEAD > kit/REVISION
+          cd kit
+          find bin source compiler/device/ios/InsiObjects -type f -exec shasum -a 256 {} + > SHA256SUMS
+          shasum -a 256 -c SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: InsiLang-devices
+          path: kit/
+          if-no-files-found: error
+
+  worker:
+    needs: macos
+    if: inputs.large || contains(github.event.head_commit.message, '[llm-scale]') || contains(github.event.head_commit.message, '[llm-distributed]')
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        rank: [0, 1]
+    steps:
+      - &get-kit
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: InsiLang-devices
+      - &require-metal
+        name: Verify the requested kit and require working GPU calculations
+        env:
+          REV: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(cat REVISION)" = "$REV"
+          shasum -a 256 -c SHA256SUMS
+          chmod 700 bin/llm/macos/{check-metal,decoder-metal,distributed-metal,factors-metal,decoder-native}
+          bin/llm/macos/check-metal </dev/null | grep -Fx 'GPU checks passed'
+      - name: Take one Metal step on a private replica and publish the result
+        env:
+          RANK: ${{ matrix.rank }}
+        run: |
+          set -euo pipefail
+          mkdir send
+          window=abcabcabc
+          if test "$RANK" = 1; then window=bcabcabca; fi
+          model="send/rank$RANK.ilm"
+          printf 'i 32 4 64 2 32 256 42\n' | bin/llm/macos/decoder-metal 4>"$model" | grep -Fx 139264
+          shasum -a 256 <"$model" > "send/base$RANK.sha256"
+          printf 'f 17 0 %s 2 20000 8\n%s' "$RANK" "$window" |
+            bin/llm/macos/factors-metal 3<"$model" 4>"send/small$RANK.ilf" > factor.loss
+          shasum -a 256 <"$model" | cmp - "send/base$RANK.sha256"
+          printf 't 17 0 %s 2 20000 8\n%s' "$RANK" "$window" |
+            bin/llm/macos/distributed-metal 3<>"$model" > "send/rank$RANK.loss"
+          cmp factor.loss "send/rank$RANK.loss"
+          if test "$RANK" = 1; then
+            printf 'p 0\n' | bin/llm/macos/distributed-metal 3<"$model" 4>send/rank1.packet | grep -Fx 135256
+          fi
+      - name: Run dense Metal forward and reverse passes and send only gradient factors
+        if: inputs.large || contains(github.event.head_commit.message, '[llm-scale]')
+        env:
+          RANK: ${{ matrix.rank }}
+        run: |
+          set -euo pipefail
+          window='Insi!'
+          if test "$RANK" = 1; then window='Lang!'; fi
+          printf 'i 2048 16 8192 22 128 256 42\n' | bin/llm/macos/decoder-native 4>dense.ilm | grep -Fx 4434432000
+          printf 'f 81 0 %s 2 10 4\n%s' "$RANK" "$window" |
+            bin/llm/macos/factors-metal 3<dense.ilm 4>"send/dense$RANK.ilf" > "send/dense$RANK.loss"
+          test "$(wc -c < "send/dense$RANK.ilf")" -eq 13045864
+          rm -- dense.ilm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: worker-${{ matrix.rank }}
+          path: send/
+          retention-days: 1
+          if-no-files-found: error
+
+  reduce:
+    needs: worker
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        rank: [0, 1]
+    env:
+      RANK: ${{ matrix.rank }}
+    steps:
+      - *get-kit
+      - *require-metal
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: worker-*
+          path: received
+          merge-multiple: true
+      - name: Combine both ranks on Metal and check every parameter independently
+        run: |
+          set -euo pipefail
+          cmp received/base0.sha256 received/base1.sha256
+          cp received/rank0.ilm global.ilm
+          { printf 'r\n'; cat received/rank1.packet; } |
+            bin/llm/macos/distributed-metal 3<>global.ilm | grep -Fx complete
+          chmod 700 bin/llm/macos/{core-server-native,host}
+          cat stdlib/native/io.insi compiler/server/tests/distributed.insi |
+            bin/llm/macos/core-server-native > verify.raw
+          { printf m; cat verify.raw; } | bin/llm/macos/host > verify.o
+          xcrun ld -arch arm64 -platform_version macos 13.0 "$(xcrun --sdk macosx --show-sdk-version)" \
+            -syslibroot "$(xcrun --sdk macosx --show-sdk-path)" -e _start verify.o -lSystem -o verify
+          cat received/rank{0,1}.ilm global.ilm > combined
+          ./verify < /dev/null 3<combined | grep -Fx 'Distributed SGD checks passed'
+          printf 'e 1 8\nabcabcabc' | bin/llm/macos/decoder-metal 3<global.ilm > after0
+          printf 'e 1 8\nbcabcabca' | bin/llm/macos/decoder-metal 3<global.ilm > after1
+          for rank in 0 1; do
+            test "$(cat "after$rank")" -lt "$(cat "received/rank$rank.loss")"
+          done
+          cp global.ilm next.ilm
+          printf 't 17 1 0 2 20000 8\nabcabcabc' | bin/llm/macos/distributed-metal 3<>next.ilm
+      - name: Check factored gradients against every averaged weight and reject invalid packets
+        run: |
+          set -euo pipefail
+          printf 'i 32 4 64 2 32 256 42\n' | bin/llm/macos/decoder-native 4>small.ilm
+          cp small.ilm saved
+          cp received/small0.ilf broken
+          printf '\000' | dd of=broken bs=1 seek=80 conv=notrunc 2>/dev/null
+          reject_packet() {
+            status=0
+            { printf 'r\n'; cat "$1"; } | bin/llm/macos/factors-metal 3<>small.ilm > unexpected || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+            cmp small.ilm saved
+          }
+          reject_packet received/small1.ilf
+          reject_packet broken
+          { printf 'r\n'; cat received/small0.ilf; } | bin/llm/macos/factors-metal 3<>small.ilm | grep -Fx partial
+          cp small.ilm saved
+          reject_packet received/small0.ilf
+          { printf 'r\n'; cat received/small1.ilf; } | bin/llm/macos/factors-metal 3<>small.ilm | grep -Fx complete
+          cat received/rank{0,1}.ilm small.ilm > combined
+          ./verify < /dev/null 3<combined | grep -Fx 'Distributed SGD checks passed'
+      - name: Apply both distributed gradients to 1,108,606,976 parameters on Metal
+        if: inputs.large || contains(github.event.head_commit.message, '[llm-scale]')
+        run: |
+          set -euo pipefail
+          printf 'i 2048 16 8192 22 128 256 42\n' | bin/llm/macos/decoder-native 4>dense.ilm | grep -Fx 4434432000
+          { printf 'r\n'; cat received/dense0.ilf; } | bin/llm/macos/factors-metal 3<>dense.ilm | grep -Fx partial
+          { printf 'r\n'; cat received/dense1.ilf; } | bin/llm/macos/factors-metal 3<>dense.ilm | grep -Fx complete
+          printf 'e 1 4\nInsi!' | bin/llm/macos/decoder-native 3<dense.ilm > eval0
+          printf 'e 1 4\nLang!' | bin/llm/macos/decoder-native 3<dense.ilm > eval1
+          for rank in 0 1; do
+            test "$(cat "eval$rank")" -lt "$(cat "received/dense$rank.loss")"
+          done
+          test "$(cat eval0)" -gt 5459000
+          test "$(cat eval0)" -lt 5462000
+          test "$(cat eval1)" -gt 6406000
+          test "$(cat eval1)" -lt 6409000
+          printf '### Distributed Metal SGD\n\nBefore and after for each window in millionths of a nat\n\n' >> "$GITHUB_STEP_SUMMARY"
+          cat received/dense0.loss eval0 received/dense1.loss eval1 >> "$GITHUB_STEP_SUMMARY"
+          mkdir resume
+          shasum -a 256 <dense.ilm > "resume/base$RANK.sha256"
+          window='Insi!'
+          if test "$RANK" = 1; then window='Lang!'; fi
+          printf 'f 81 1 %s 2 10 4\n%s' "$RANK" "$window" |
+            bin/llm/macos/factors-metal 3<dense.ilm 4>"resume/next$RANK.ilf" > "resume/next$RANK.loss"
+          test "$(wc -c < "resume/next$RANK.ilf")" -eq 13045864
+          rm -- dense.ilm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: inputs.large || contains(github.event.head_commit.message, '[llm-scale]')
+        with:
+          name: resume-${{ matrix.rank }}
+          path: resume/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.rank == 0
+        with:
+          name: distributed-ILM1
+          path: global.ilm
+          retention-days: 1
+          if-no-files-found: error
+
+  resume:
+    needs: reduce
+    if: inputs.large || contains(github.event.head_commit.message, '[llm-scale]')
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - *get-kit
+      - *require-metal
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: worker-*
+          path: received
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: resume-*
+          path: resume
+          merge-multiple: true
+      - name: Replay the first round, verify both replicas and commit a second dense step
+        run: |
+          set -euo pipefail
+          cmp resume/base0.sha256 resume/base1.sha256
+          printf 'i 2048 16 8192 22 128 256 42\n' | bin/llm/macos/decoder-native 4>dense.ilm | grep -Fx 4434432000
+          apply_pair() {
+            { printf 'r\n'; cat "${1}0.ilf"; } | bin/llm/macos/factors-metal 3<>dense.ilm | grep -Fx partial
+            { printf 'r\n'; cat "${1}1.ilf"; } | bin/llm/macos/factors-metal 3<>dense.ilm | grep -Fx complete
+          }
+          apply_pair received/dense
+          shasum -a 256 <dense.ilm | cmp - resume/base0.sha256
+          apply_pair resume/next
+          test "$(od -An -tu4 -j36 -N4 dense.ilm)" -eq 2
+          printf 'e 1 4\nInsi!' | bin/llm/macos/decoder-native 3<dense.ilm > eval0
+          printf 'e 1 4\nLang!' | bin/llm/macos/decoder-native 3<dense.ilm > eval1
+          for rank in 0 1; do
+            test "$(cat "eval$rank")" -lt "$(cat "resume/next$rank.loss")"
+            printf 'Rank %s, step 2, loss before %s, loss after %s (millionths of a nat)\n' \
+              "$rank" "$(cat "resume/next$rank.loss")" "$(cat "eval$rank")" >> "$GITHUB_STEP_SUMMARY"
+          done

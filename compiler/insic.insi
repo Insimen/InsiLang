@@ -1,0 +1,1182 @@
+// InsiLang native compiler. One process compiles one source buffer.
+// Slots 0..9 hold input size, cursor, code size, symbol end, relocation end,
+// entry address, parameter count, bound names, spare and function result type.
+// Names and kinds use 16..38 and 48..70. Function records start at 128.
+
+fn low(value)
+    let remainder = value - ((value / 256) * 256)
+    if remainder < 0
+        remainder + 256
+    else
+        remainder
+
+fn write_le(at_byte, value, count)
+    if count == 0
+        at_byte
+    else
+        write_next(at_byte, value, count, send(at_byte, low(value)))
+
+fn write_next(at_byte, value, count, byte)
+    write_le(at_byte + 1, (value - byte) / 256, count - 1)
+
+fn word(position, value)
+    write_le(position, value, 8)
+
+// The output buffer starts zeroed. Fill only the nonzero ELF64 fields.
+fn elf(size)
+    let identity = word(0, 282584257676671)
+    let target = word(16, 4299030530)
+    let entry = word(24, 4194560)
+    let headers = word(32, 64)
+    let widths = word(48, 15762873573703680)
+    let count = word(56, 3)
+    let text = segment(64, 5, 4194304, size, size)
+    let scratch = segment(120, 6, 6291456, 0, 2097152)
+    let stack = word(176, 27455186257)
+    word(224, 16)
+
+fn segment(pos, flags, base, stored, memory)
+    let kind = word(pos, (flags * 4294967296) + 1)
+    let virtual = word(pos + 16, base)
+    let physical = word(pos + 24, base)
+    let filesz = word(pos + 32, stored)
+    let memsz = word(pos + 40, memory)
+    word(pos + 48, 4096)
+
+// Linux x86-64 instruction words, little endian. See native.md for the map.
+// Offsets 256..383 read stdin to EOF, invoke main(size), then drain stdout.
+fn startup(entry)
+    let a = word(256, 5332035185370476869)
+    let b = word(a, 0 - 5043926029536283507)
+    let c = word(b, 1144522627340107777)
+    let d = word(c, 0 - 4573997555901758715)
+    let e = word(d, 4738914121187352184)
+    let f = word(e, 0 - 3209377680159867775)
+    let g = word(f, 290169404083947)
+    let h = word(g, 8574871282703484928)
+    let i = word(h, 31525200592013631)
+    let j = word(i, 1920277467781)
+    let k = word(j, 0 - 218280524161447680)
+    let l = word(k, 92361720152323956)
+    let m = word(l, 0 - 5116315796686886458)
+    let n = word(m, 5561982648380)
+    primitives(entry)
+
+// Shared failure exit at 384. Checked read, get and put at 400, 418 and 448.
+fn primitives(entry)
+    let a = word(384, 17090808742150847)
+    let b = word(a, 12159137284096)
+    let c = word(b, 0 - 2289715337689265336)
+    let d = word(c, 6917529580451391091)
+    let e = word(d, 5190438447357674240)
+    let f = word(e, 5247101484717310013)
+    let g = word(f, 0 - 4395405484161170293)
+    let h = word(448, 0 - 468013652104148152)
+    let i = word(h, 0 - 8410276097123352576)
+    let j = word(i, 57707357891208260)
+    let k = word(j, 3271582208)
+    output_ops(entry)
+
+// send and error at 480 and 528. Set stack floor, call budget and array arena at 576.
+fn output_ops(entry)
+    let a = word(480, 0 - 468013652104148152)
+    let b = word(a, 0 - 8410311281494458368)
+    let c = word(b, 280638666581060)
+    let d = word(c, 8070451088589158144)
+    let e = word(d, 49920)
+    let f = word(528, 0 - 395956092425434296)
+    let g = word(f, 0 - 45450447731818496)
+    let h = word(g, 0 - 4683620467150487553)
+    let i = word(h, 1889785610242)
+    let j = word(i, 0 - 786364559616)
+    let stack_limit = word(576, 0 - 4503599012082356)
+    let fuel = word(stack_limit, -4665443340932563391)
+    let arena = write_le(fuel, 1000734326784, 5)
+    write_le(arena, entry - 601, 4)
+
+fn decimal(pos, value)
+    if value < 10
+        write_le(pos, value + 48, 1)
+    else
+        write_le(decimal(pos, value / 10), 48 + value - ((value / 10) * 10), 1)
+
+fn syntax_reason(code) -> text
+    if code == 1
+        "expected punctuation"
+    else
+        if code == 2
+            "expected end of line"
+        else
+            if code == 3
+                "unexpected indentation"
+            else
+                if code == 4
+                    "expected an identifier"
+                else
+                    if code == 5
+                        "duplicate or reserved name"
+                    else
+                        "unknown name"
+
+fn limit_reason(code) -> text
+    if code == 7
+        "too many functions"
+    else
+        if code == 8
+            "invalid argument count or types"
+        else
+            if code == 9
+                "expression or block too deep"
+            else
+                if code == 10
+                    "invalid signed integer"
+                else
+                    if code == 11
+                        "expected a function declaration"
+                    else
+                        "too many locals"
+
+fn type_reason(code) -> text
+    if code == 13
+        "expected else"
+    else
+        if code == 14
+            "invalid text literal"
+        else
+            if code == 15
+                "missing main(n)"
+            else
+                if code == 16
+                    "incompatible types or forward view result"
+                else
+                    if code == 17
+                        "too many array elements"
+                    else
+                        "expected a loop range"
+
+fn reason(code) -> text
+    if code < 7
+        syntax_reason(code)
+    else
+        if code < 13
+            limit_reason(code)
+        else
+            type_reason(code)
+
+fn diagnostic(pos, message: [byte])
+    for i in 0..len(message) with next = pos
+        next + 1 + 0 * send(next, at(message, i))
+
+fn reject(code)
+    let label = write_le(0, 76005510442569, 6)
+    let end = decimal(label, code)
+    let prefix = word(end, 7310601557487411488)
+    let number = decimal(write_le(prefix, 32, 1), get(1))
+    let detail = diagnostic(write_le(number, 8250, 2), reason(code))
+    error(write_le(detail, 10, 1))
+
+fn require(condition, code)
+    if condition == 0
+        reject(code)
+    else
+        condition
+
+fn emit(value, width)
+    put(2, write_le(get(2), value, width))
+
+fn byte(value)
+    emit(value, 1)
+
+fn target(site, address)
+    write_le(site, address - site - 4, 4)
+
+fn jump_on(condition)
+    let opcode = emit(15 + (condition * 256), 2)
+    let next = emit(0, 4)
+    target(opcode, 384)
+
+fn prologue(pos)
+    let stack = emit(15481164, 3)
+    let checked = jump_on(130)
+    let fuel = emit(13565761, 3)
+    let charged = jump_on(132)
+    emit(3850979413, 4)
+
+fn constant(value)
+    if value < 0
+        wide(value)
+    else
+        if value < 4294967296
+            small(value)
+        else
+            wide(value)
+
+fn wide(value)
+    let op = emit(47176, 2)
+    emit(value, 8)
+
+fn small(value)
+    let op = byte(184)
+    emit(value, 4)
+
+fn load_local(displacement)
+    let op = emit(4557640, 3)
+    byte(displacement)
+
+fn compare(condition)
+    let pop_cmp = emit(3258533978, 4)
+    let set = emit(15 + (condition * 256), 2)
+    emit(3233157056, 4)
+
+// Handle division by -1 using checked negation, avoiding a hardware exception.
+fn divide(pos)
+    let swap = emit(1217480793, 3)
+    let zero = emit(13206856, 3)
+    let valid = jump_on(132)
+    let minus = emit(4294542152, 4)
+    let normal = emit(2933, 2)
+    let neg = emit(14219080, 3)
+    let checked = jump_on(128)
+    let done = emit(1515, 2)
+    let extend = byte(72)
+    emit(4193732761, 4)
+
+fn binary(op)
+    if op == 43
+        jump_on_after(emit(3489744986, 4))
+    else
+        if op == 45
+            difference(emit(3257485402, 4))
+        else
+            if op == 42
+                product(emit(2937014362, 4))
+            else
+                if op == 47
+                    divide(get(2))
+                else
+                    compare(condition_code(op))
+
+fn jump_on_after(position)
+    jump_on(128)
+
+fn difference(position)
+    let guard = jump_on(128)
+    emit(13666632, 3)
+
+fn product(position)
+    let reg = byte(194)
+    jump_on(128)
+
+fn condition_code(op)
+    if op == 61
+        148
+    else
+        if op == 33
+            149
+        else
+            if op == 60
+                156
+            else
+                if op == 62
+                    159
+                else
+                    if op == 1
+                        158
+                    else
+                        157
+
+fn char(pos)
+    if pos < get(0)
+        read(pos)
+    else
+        0 - 1
+
+fn peek(offset)
+    char(get(1) + offset)
+
+// Scan long whitespace and comments in chunks to bound call depth.
+fn run_end(pos, comment, left)
+    let c = char(pos)
+    if (left == 0) + (c < 0) + (c == 10) + (c == 13)
+        pos
+    else
+        if comment + (c == 32)
+            run_end(pos + 1, comment, left - 1)
+        else
+            pos
+
+fn run(pos, comment)
+    let stop = run_end(pos, comment, 128)
+    if stop == pos + 128
+        run(stop, comment)
+    else
+        stop
+
+fn skip(pos)
+    let start = run(pos, 0)
+    if (char(start) == 47) * (char(start + 1) == 47)
+        run(start + 2, 1)
+    else
+        start
+
+fn advance(count)
+    put(1, skip(get(1) + count))
+
+fn expect(mark)
+    if peek(0) == mark
+        advance(1)
+    else
+        reject(1)
+
+fn newline(pos)
+    if char(pos) == 10
+        pos + 1
+    else
+        if char(pos) == 13
+            crlf(pos)
+        else
+            reject(2)
+
+fn crlf(pos)
+    if char(pos + 1) == 10
+        pos + 2
+    else
+        reject(2)
+
+fn line_group(first, left)
+    let pos = skip(first)
+    let c = char(pos)
+    if c < 0
+        pos
+    else
+        if left == 0
+            first
+        else
+            if (c == 10) + (c == 13)
+                line_group(newline(pos), left - 1)
+            else
+                first
+
+fn lines(first)
+    let next = line_group(first, 128)
+    if next == first
+        first
+    else
+        lines(next)
+
+fn end_line(pos)
+    if pos == get(0)
+        pos
+    else
+        new_line(newline(pos))
+
+fn new_line(pos)
+    put(1, lines(pos))
+
+fn indent(width)
+    let pos = get(1)
+    if skip(pos) == (pos + width)
+        put(1, pos + width)
+    else
+        reject(3)
+
+fn digit(c)
+    if (c - 48) * (c - 57) > 0
+        0
+    else
+        1
+
+fn letter(c)
+    if c == 95
+        1
+    else
+        if (c - 65) * (c - 90) > 0
+            if (c - 97) * (c - 122) > 0
+                0
+            else
+                1
+        else
+            1
+
+fn name_end(pos, limit)
+    let c = char(pos)
+    if (digit(c) + letter(c)) == 0
+        pos
+    else
+        if pos == limit
+            reject(4)
+        else
+            name_end(pos + 1, limit)
+
+fn identifier(pos)
+    let valid = require(letter(char(pos)), 4)
+    let end = name_end(pos, pos + 48)
+    let next = put(1, skip(end))
+    pos
+
+// Pack keywords exactly. User names always compare their complete bytes.
+fn key(pos, remaining)
+    let c = char(pos)
+    if (letter(c) + digit(c)) == 0
+        0
+    else
+        if remaining == 0
+            1
+        else
+            c + (256 * key(pos + 1, remaining - 1))
+
+fn keyword(pos)
+    key(pos, 6)
+
+fn name(pos)
+    let start = identifier(pos)
+    let token = keyword(start)
+    let allowed = require(((token == 7499622) + (token == 1752459639) + (token == 28265)) == 0, 4)
+    if token == 28262
+        reject(4)
+    else
+        if token == 26217
+            reject(4)
+        else
+            if token == 7628140
+                reject(4)
+            else
+                if token == 1702063205
+                    reject(4)
+                else
+                    if token == 1818845542
+                        reject(4)
+                    else
+                        start
+
+fn same_name(a, b)
+    let x = char(a)
+    let y = char(b)
+    if (digit(x) + letter(x)) == 0
+        (digit(y) + letter(y)) == 0
+    else
+        if x == y
+            same_name(a + 1, b + 1)
+        else
+            0
+
+fn find_local(pos, count)
+    if count == 0
+        0
+    else
+        if same_name(pos, get(15 + count))
+            count
+        else
+            find_local(pos, count - 1)
+
+fn bind(pos, kind)
+    let count = get(7)
+    let fresh = require(find_local(pos, count) == 0, 5)
+    let saved = put(16 + count, pos)
+    let typed = put(48 + count, kind)
+    put(7, count + 1)
+
+fn variable(pos)
+    let index = find_local(pos, get(7))
+    let known = require(index, 6)
+    let params = get(6)
+    let load = read_slot(index, params)
+    get(47 + index)
+
+fn read_slot(index, params)
+    if index > params
+        load_local((params - index) * 8)
+    else
+        load_local((params - index + 2) * 8)
+
+// Each symbol stores name offset, argument signature and emitted address.
+// Result kinds live at slot + 1024. Unresolved calls default to scalar results.
+fn find_function(pos, slot)
+    if slot == get(3)
+        0
+    else
+        if same_name(pos, get(slot))
+            slot
+        else
+            find_function(pos, slot + 3)
+
+fn new_function(pos, count)
+    let slot = get(3)
+    let room = require(slot < 896, 7)
+    let saved = put(slot, pos)
+    let arity = put(slot + 1, count)
+    let next = put(3, slot + 3)
+    slot
+
+fn function_slot(pos, count)
+    let slot = find_function(pos, 128)
+    if slot == 0
+        new_function(pos, count)
+    else
+        if get(slot + 1) == count
+            slot
+        else
+            reject(8)
+
+fn primitive(code)
+    if code == 1684104562
+        400
+    else
+        if code == 7628135
+            418
+        else
+            if code == 7632240
+                448
+            else
+                if code == 1684956531
+                    480
+                else
+                    if code == 491496043109
+                        528
+                    else
+                        0
+
+fn declare(pos, signature, kind)
+    let code = keyword(pos)
+    let free = require(primitive(code) == 0, 5)
+    let available = require(view_op(code) == 0, 5)
+    let existing = find_function(pos, 128)
+    let forward = require((existing * kind) == 0, 16)
+    let slot = function_slot(pos, signature)
+    let fresh = require(get(slot + 2) == 0, 5)
+    let address = put(slot + 2, get(2))
+    let result_type = put(slot + 1024, kind)
+    let active = put(9, kind)
+    if code == 1852399981
+        if (signature == 65536) * (kind == 0)
+            put(5, address)
+        else
+            reject(8)
+    else
+        address
+
+fn parameter_count(address)
+    if address < 448
+        1
+    else
+        if address == 528
+            1
+        else
+            2
+
+fn link_call(pos, signature, site, address)
+    if address == 0
+        pending(function_slot(pos, signature), site)
+    else
+        if parameter_count(address) * 65536 == signature
+            scalar(target(site, address))
+        else
+            reject(8)
+
+fn pending(slot, site)
+    let index = get(4)
+    let saved = put(index, slot)
+    let patch = put(index + 1, site)
+    let next = put(4, index + 2)
+    get(slot + 1024)
+
+// Split the fixup range in half each time to keep recursion logarithmic.
+fn resolve(first, last)
+    if first == last
+        0
+    else
+        if first + 1 == last
+            patch_call(2048 + (2 * first))
+        else
+            halves(first, (first + last) / 2, last)
+
+fn halves(first, middle, last)
+    let done = resolve(first, middle)
+    resolve(middle, last)
+
+fn patch_call(index)
+    let slot = get(index)
+    let address = get(slot + 2)
+    if address == 0
+        unknown(put(1, get(slot)))
+    else
+        target(get(index + 1), address)
+
+fn unknown(pos)
+    reject(6)
+
+fn operator(c, next)
+    if c == 61
+        if next == 61
+            61
+        else
+            0
+    else
+        if c == 33
+            if next == 61
+                33
+            else
+                0
+        else
+            if c == 60
+                if next == 61
+                    1
+                else
+                    60
+            else
+                if c == 62
+                    if next == 61
+                        2
+                    else
+                        62
+                else
+                    arithmetic(c)
+
+fn arithmetic(c)
+    if c == 43
+        c
+    else
+        if c == 45
+            c
+        else
+            if c == 42
+                c
+            else
+                if c == 47
+                    c
+                else
+                    0
+
+fn precedence(op)
+    if op == 0
+        0
+    else
+        if op == 42
+            3
+        else
+            if op == 47
+                3
+            else
+                if arithmetic(op)
+                    2
+                else
+                    1
+
+// Expression parsers emit the value in RAX and return a compile-time kind.
+// 0 = signed integer, 1 = bytes, 2 = immutable integers.
+fn expression(level, depth)
+    let bounded = require(depth < 48, 9)
+    let left = atom(peek(0), depth)
+    more(level, depth, 0, left)
+
+fn more(level, depth, count, kind)
+    let op = operator(peek(0), peek(1))
+    let rank = precedence(op)
+    if rank < level
+        kind
+    else
+        if kind == 0
+            infix(level, depth, count, op, rank)
+        else
+            reject(16)
+
+fn infix(level, depth, count, op, rank)
+    let bounded = require(count < 128, 9)
+    let right = advance(1 + (rank == 1) * (peek(1) == 61))
+    let left = byte(80)
+    let operand = require(expression(rank + 1, depth + 1) == 0, 16)
+    let result = binary(op)
+    more(level, depth, count + 1, 0)
+
+fn atom(c, depth)
+    if c == 34
+        text_literal(get(1) + 1)
+    else
+        if c == 40
+            group(advance(1), depth)
+        else
+            if c == 45
+                integer(get(1) + 1, 1)
+            else
+                if c == 91
+                    array(advance(1), depth)
+                else
+                    if digit(c)
+                        integer(get(1), 0)
+                    else
+                        named(name(get(1)), depth)
+
+fn text_literal(start)
+    let stop = message_end(start, start + 96)
+    let next = put(1, skip(stop + 1))
+    let length = stop - start
+    let address = 4194304 + get(2) + 15
+    let value = wide(address * 4294967296 + length)
+    let skip_data = byte(233)
+    let jump = emit(length, 4)
+    let data = copy_message(start, stop)
+    1
+
+fn group(pos, depth)
+    let value = expression(1, depth + 1)
+    let close = expect(41)
+    value
+
+fn integer(pos, minus)
+    let valid = require(digit(char(pos)), 10)
+    digits(pos, 0, minus, 0)
+
+fn digits(pos, value, minus, width)
+    let c = char(pos)
+    if digit(c)
+        next_digit(pos, value, minus, width, c - 48)
+    else
+        literal(put(1, skip(pos)), value, minus)
+
+fn next_digit(pos, value, minus, width, lane)
+    let bounded = require(width < 19, 10)
+    let fits = require(value > (0 - 922337203685477581), 10)
+    if value == (0 - 922337203685477580)
+        if lane > (7 + minus)
+            reject(10)
+        else
+            digits(pos + 1, (value * 10) - lane, minus, width + 1)
+    else
+        digits(pos + 1, (value * 10) - lane, minus, width + 1)
+
+fn literal(end, value, minus)
+    if minus
+        scalar(constant(value))
+    else
+        scalar(constant(0 - value))
+
+fn scalar(position)
+    0
+
+fn named(pos, depth)
+    if peek(0) == 40
+        call(pos, depth, advance(1))
+    else
+        variable(pos)
+
+fn call(pos, depth, start)
+    let signature = arguments(depth, 1, 0)
+    let end = expect(41)
+    let builtin = view_op(keyword(pos))
+    if builtin
+        view_call(builtin, signature)
+    else
+        normal_call(pos, signature)
+
+fn normal_call(pos, signature)
+    let site = byte(232)
+    let next = emit(0, 4)
+    let linked = link_call(pos, signature, site, primitive(keyword(pos)))
+    let cleanup = emit(12878664 + (signature / 65536 * 134217728), 4)
+    linked
+
+// The signature stores arity above eight two-bit parameter kinds.
+fn arguments(depth, index, types)
+    let bounded = require(index < 9, 8)
+    let value = expression(1, depth + 1)
+    let saved = byte(80)
+    let packed = types * 4 + value
+    if peek(0) == 44
+        arguments(depth, index + 1, packed + 0 * advance(1))
+    else
+        index * 65536 + packed
+
+fn parameters(index, types)
+    let bounded = require(index < 9, 8)
+    let start = name(get(1))
+    let kind = annotation(peek(0))
+    let bound = bind(start, kind)
+    let packed = types * 4 + kind
+    if peek(0) == 44
+        parameters(index + 1, packed + 0 * advance(1))
+    else
+        index * 65536 + packed
+
+fn declaration(pos)
+    let valid = require(keyword(pos) == 28262, 11)
+    let mark = identifier(pos)
+    let start = name(get(1))
+    let open = expect(40)
+    let reset = put(7, 0)
+    let signature = parameters(1, 0)
+    let count = put(6, signature / 65536)
+    let close = expect(41)
+    let kind = return_type(peek(0))
+    let line = end_line(get(1))
+    let address = declare(start, signature, kind)
+    let entry = prologue(address)
+    body(4)
+
+fn body(width)
+    let bounded = require(width < 100, 9)
+    let pos = indent(width)
+    let code = keyword(pos)
+    if code == 7628140
+        binding(width, identifier(pos))
+    else
+        if code == 26217
+            branch(width, identifier(pos))
+        else
+            if code == 1818845542
+                failure(identifier(pos))
+            else
+                if code == 7499622
+                    result(loop(width, identifier(pos)))
+                else
+                    result(expression(1, 0))
+
+fn binding(width, start)
+    let room = require((get(7) - get(6)) < 15, 12)
+    let pos = name(get(1))
+    let equals = expect(61)
+    let value = initializer(width)
+    let local = bind(pos, value)
+    let saved = byte(80)
+    body(width)
+
+fn branch(width, mark)
+    let test = require(expression(1, 0) == 0, 16)
+    let line = end_line(get(1))
+    let check = emit(264275272, 4)
+    let site = byte(132)
+    let next = emit(0, 4)
+    let locals = get(7)
+    let yes = body(width + 4)
+    let restore = put(7, locals)
+    let pos = indent(width)
+    let required = require(keyword(pos) == 1702063205, 13)
+    let word_start = identifier(pos)
+    let start = end_line(get(1))
+    let linked = target(site, get(2))
+    body(width + 4)
+
+fn result(value)
+    let checked = require(value == get(9), 16)
+    let end = end_line(get(1))
+    emit(50121, 2)
+
+fn failure(mark)
+    let quote = require(peek(0) == 34, 14)
+    let start = get(1) + 1
+    let stop = message_end(start, start + 96)
+    let end = end_line(put(1, skip(stop + 1)))
+    let count = stop - start
+    let checked = require(count, 14)
+    let pointer = emit(171281736, 7)
+    let op = byte(186)
+    let length = emit(count + 1, 4)
+    let site = byte(233)
+    let patch = emit(0, 4)
+    let linked = target(site, 551)
+    let contents = copy_message(start, stop)
+    byte(10)
+
+fn copy_message(pos, stop)
+    if pos == stop
+        get(2)
+    else
+        copy_after(byte(read(pos)), pos, stop)
+
+fn copy_after(written, pos, stop)
+    copy_message(pos + 1, stop)
+
+fn message_end(pos, limit)
+    let c = char(pos)
+    if c == 34
+        pos
+    else
+        if pos == limit
+            reject(14)
+        else
+            if (c - 32) * (c - 126) > 0
+                reject(14)
+            else
+                message_end(pos + 1, limit)
+
+fn functions(pos)
+    if pos == get(0)
+        finalize(get(5))
+    else
+        next_declaration(declaration(pos))
+
+fn next_declaration(end)
+    functions(get(1))
+
+fn finalize(entry)
+    let found = require(entry, 15)
+    let linked = resolve(0, (get(4) - 2048) / 2)
+    let size = get(2)
+    let head = elf(size)
+    let runtime = startup(entry)
+    size
+
+fn main(n)
+    let length = put(0, n)
+    let output = put(2, 601)
+    let names = put(3, 128)
+    let patches = put(4, 2048)
+    functions(new_line(0))
+
+fn two(a, b)
+    emit(a + 256 * b, 2)
+
+fn three(a, b, c)
+    emit(a + 256 * b + 65536 * c, 3)
+
+fn four(a, b, c, d)
+    emit(a + 256 * b + 65536 * c + 16777216 * d, 4)
+
+fn annotation(c)
+    if c == 58
+        view_type(advance(1))
+    else
+        0
+
+fn return_type(c)
+    if c == 45
+        output_type(arrow(advance(1)))
+    else
+        0
+
+fn output_type(pos)
+    if keyword(pos) == 1954047348
+        1 + 0 * identifier(pos)
+    else
+        view_type(pos)
+
+fn arrow(pos)
+    expect(62)
+
+fn view_type(pos)
+    let open = expect(91)
+    let kind = keyword(identifier(get(1)))
+    let close = expect(93)
+    if kind == 1702132066
+        1
+    else
+        if kind == 7630441
+            2
+        else
+            reject(16)
+
+fn view_op(code)
+    if code == 495623371106
+        1
+    else
+        if code == 7234924
+            2
+        else
+            if code == 29793
+                3
+            else
+                0
+
+fn view_call(op, signature)
+    if op == 1
+        if signature == 131072
+            byte_view(two(89, 88))
+        else
+            reject(16)
+    else
+        if op == 2
+            view_length(signature - 65536)
+        else
+            view_at(signature - 131072)
+
+// A byte view combines a checked address in the upper half with a 32-bit size.
+fn byte_view(pos)
+    let start = three(76, 57, 224)
+    let check_start = jump_on(135)
+    let total = three(76, 137, 226)
+    let remaining = three(72, 41, 194)
+    let count = three(72, 57, 209)
+    let check_count = jump_on(135)
+    let add = two(72, 5)
+    let base = emit(6291456, 4)
+    let shift = four(72, 193, 224, 32)
+    let pack = three(72, 9, 200)
+    1
+
+fn view_length(kind)
+    let pop = byte(88)
+    if kind == 1
+        scalar(two(137, 192))
+    else
+        if kind == 2
+            scalar(three(72, 139, 0))
+        else
+            reject(16)
+
+fn view_at(types)
+    let args = two(89, 88)
+    if types == 4
+        byte_at(two(137, 194))
+    else
+        if types == 8
+            int_at(three(72, 59, 8))
+        else
+            reject(16)
+
+fn byte_at(pos)
+    let compare = three(72, 57, 209)
+    let checked = jump_on(131)
+    let offset = four(72, 193, 232, 32)
+    scalar(four(15, 182, 4, 8))
+
+fn int_at(pos)
+    let checked = jump_on(131)
+    let load = four(72, 139, 68, 200)
+    scalar(byte(8))
+
+// R15 advances through zeroed storage. One length word precedes each vector.
+fn allocate_vector(pos)
+    let next = four(73, 141, 76, 199)
+    let header = byte(8)
+    let compare = three(72, 129, 249)
+    let ceiling = emit(7340032, 4)
+    let checked = jump_on(135)
+    let base = three(76, 137, 248)
+    three(73, 137, 207)
+
+fn array(start, depth)
+    let count = elements(depth, 1)
+    let close = expect(93)
+    let alloc = allocate_vector(constant(count))
+    let set = three(72, 199, 0)
+    let length = emit(count, 4)
+    let done = fill(count)
+    2
+
+fn elements(depth, count)
+    let fit = require(count < 257, 17)
+    let value = require(expression(1, depth + 1) == 0, 16)
+    let saved = byte(80)
+    if peek(0) == 44
+        elements(depth, count + 1 + 0 * advance(1))
+    else
+        count
+
+fn fill(count)
+    if count == 0
+        get(2)
+    else
+        fill_next(two(143, 128), count)
+
+fn fill_next(pos, count)
+    let offset = emit(count * 8, 4)
+    fill(count - 1)
+
+fn initializer(width)
+    if keyword(get(1)) == 7499622
+        initialized(loop(width, identifier(get(1))))
+    else
+        initialized(expression(1, 0))
+
+fn initialized(kind)
+    let end = end_line(get(1))
+    kind
+
+fn take_keyword(expected)
+    let start = identifier(get(1))
+    require(keyword(start) == expected, 18)
+
+// The loop stack holds index, exclusive limit and accumulator or vector address.
+// Bounds execute once, before the loop variables enter scope.
+fn loop(width, mark)
+    let locals = get(7)
+    let space = require(locals - get(6) < 13, 12)
+    let index = name(get(1))
+    let token = take_keyword(28265)
+    let begin = require(expression(1, 0) == 0, 16)
+    let lower = byte(80)
+    let dots = require((peek(0) == 46) * (peek(1) == 46), 18)
+    let start = advance(2)
+    let limit = require(expression(1, 0) == 0, 16)
+    let checked = loop_range(get(2))
+    let accumulator = loop_initial(keyword(get(1)))
+    let top = byte(80)
+    let body_start = loop_scope(index, accumulator, width)
+    let done = loop_body(top, accumulator)
+    let restore = put(7, locals)
+    if accumulator
+        0
+    else
+        2
+
+fn loop_range(pos)
+    let cmp = two(72, 61)
+    let limit = emit(256, 4)
+    let check_limit = jump_on(135)
+    let compare = four(72, 57, 4, 36)
+    let check_start = jump_on(135)
+    byte(80)
+
+fn loop_initial(token)
+    if token == 1752459639
+        fold_initial(take_keyword(token))
+    else
+        vector_initial(get(2))
+
+fn fold_initial(mark)
+    let accumulator = name(get(1))
+    let equals = expect(61)
+    let initial = require(expression(1, 0) == 0, 16)
+    accumulator
+
+fn vector_initial(pos)
+    let diff = four(72, 43, 68, 36)
+    let offset = byte(8)
+    let nonempty = jump_on(132)
+    let allocated = allocate_vector(get(2))
+    0
+
+fn loop_scope(index, accumulator, width)
+    let line = end_line(get(1))
+    let a = bind(index, 0)
+    let b = bind(get(0), 0)
+    let c = bind_accumulator(accumulator)
+    indent(width + 4)
+
+fn bind_accumulator(pos)
+    if pos
+        bind(pos, 0)
+    else
+        hide_slot(get(7))
+
+fn hide_slot(count)
+    let hidden = put(16 + count, get(0))
+    put(7, count + 1)
+
+fn loop_body(top, accumulator)
+    let load = four(72, 139, 68, 36)
+    let index = byte(16)
+    let test = four(72, 59, 68, 36)
+    let limit = byte(8)
+    let site = two(15, 131)
+    let placeholder = emit(0, 4)
+    let operand = require(expression(1, 0) == 0, 16)
+    let updated = update_loop(accumulator)
+    let inc = four(72, 255, 68, 36)
+    let offset = byte(16)
+    let back = byte(233)
+    let repeat = emit(top - back - 4, 4)
+    let end = target(site, get(2))
+    let pop = byte(88)
+    four(72, 131, 196, 16)
+
+fn update_loop(accumulator)
+    if accumulator
+        four(72, 137, 4, 36)
+    else
+        append_lane(four(72, 139, 12, 36))
+
+fn append_lane(pos)
+    let length = three(72, 139, 17)
+    let place = four(72, 137, 68, 209)
+    let offset = byte(8)
+    three(72, 255, 1)

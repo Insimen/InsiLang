@@ -1,0 +1,16 @@
+fn raw_weighted_sum(weights: [int], features: [int])
+    for lane in 0..len(weights) with total = 0
+        total + at(weights, lane) * at(features, lane)
+
+fn score_hundredths(weights: [int], features: [int])
+    if len(weights) == len(features)
+        raw_weighted_sum(weights, features) / 100
+    else
+        fail "Weights and features must have the same length."
+
+fn classify_hundredths(weights: [int], features: [int]) -> text
+    let score = score_hundredths(weights, features)
+    if score >= 100
+        "at or above threshold"
+    else
+        "below threshold"

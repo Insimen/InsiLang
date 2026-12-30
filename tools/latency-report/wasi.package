@@ -1,0 +1,6 @@
+format 1
+target wasi
+source format.insi
+source tsv.insi
+source stats.insi
+entry app.insi

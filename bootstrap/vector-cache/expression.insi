@@ -1,0 +1,54 @@
+fn grow_decimal(source: [byte], position, end)
+    let byte = at(source, position)
+    if position == end
+        end + (byte + 208) / 256 - (byte + 198) / 256
+    else
+        end
+
+fn scan_decimal(source: [byte], start)
+    for position in start..len(source) with end = start
+        grow_decimal(source, position, end)
+
+fn decimal_value(source: [byte], start, end)
+    for position in start..end with value = 0
+        10 * value + at(source, position) - 48
+
+fn read_decimal(source: [byte], start)
+    let end = scan_decimal(source, start)
+    let width = end - start
+    if (width - 1) * (width - 3) > 0
+        fail "Expected a decimal token of one to three digits."
+    else
+        1024 * end + decimal_value(source, start, end)
+
+fn read_operator(source: [byte], position)
+    let byte = at(source, position)
+    if (byte - 42) * (byte - 43) != 0
+        fail "Expected + or * between decimal tokens."
+    else
+        43 - byte
+
+fn extend(source: [byte], state, position)
+    let next = read_decimal(source, position + 1)
+    let product = state / 16 - 1073741824 * (state / 16 / 1073741824)
+    let value = next - 1024 * (next / 1024)
+    if read_operator(source, position) == 1
+        16 * (state / 16 + product * (value - 1)) + next / 1024
+    else
+        16 * (state / 16 + 1073741823 * product + value) + next / 1024
+
+fn advance(source: [byte], state)
+    let position = state - 16 * (state / 16)
+    if position == len(source)
+        state
+    else
+        extend(source, state, position)
+
+fn calculate(source: [byte])
+    let first = read_decimal(source, 0)
+    let state = advance(source, advance(source, 16 * first - 16383 * (first / 1024)))
+    let payload = state / 16
+    if state - 16 * payload != len(source)
+        fail "Expected end of input after one to three decimal operands."
+    else
+        payload - 1073741823 * (payload / 1073741824)

@@ -1,0 +1,5 @@
+fn sample_band(values: [int]) -> text
+    if variance_numerator(values) > 4 * len(values) * len(values)
+        "variable"
+    else
+        "steady"

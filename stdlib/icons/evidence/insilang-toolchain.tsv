@@ -1,0 +1,12 @@
+repository_commit	4fc236082da2b90778a5d4ddbef695dddca8d4c1
+stdlib/native/io.insi	a8d4c59f451fcdde9ba2dc8bba16eb89492b7a1a
+stdlib/native/utf8.insi	2b631ce05edb9e19e3c9d1b25c7a65c107657367
+stdlib/native/web.insi	464da18a20aa0112f06d3cccbd63ac84577d6d0d
+stdlib/native/binary.insi	c962de098158680961a0bc1b014089a715d66c84
+stdlib/web/views.insi	266705a1e1c1c1468a9b848edea5fe5738676aff
+stdlib/web/request.insi	51797417ebb20f034a8fbfaba7b2326985ba21df
+stdlib/web/response.insi	3b1c77faf6c36e795d49d2e71175d099c41625f0
+stdlib/web/query.insi	ce4446820d701d9537f615149134f2bef163e0ea
+compiler/web/linux.insi	ab6a7a4f18448b411e2c20cdbf876e7e6ccd5d16
+compiler/seeds/insic-linux-x64.hex	65b08e429f48d8ef30d8d622206df450715d369c
+compiler/seeds/SHA256SUMS	ff14667c1399b4eab48bdf099cd3065f880b3bdf

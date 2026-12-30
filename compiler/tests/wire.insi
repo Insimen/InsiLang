@@ -1,0 +1,23 @@
+// Input is the eight bytes ABCDEFGH. Mix the two byte orders with raw
+// output and Base64. Exercise both edges of the signed integer range.
+fn wire_check(value, expected)
+    if value == expected
+        1
+    else
+        fail "Unexpected integer or byte order."
+
+fn main(n)
+    let data = bytes(0, n)
+    let prefix = wire_check(read_u16_le(data, 1), 0x4342)
+    let suffix = wire_check(read_u16_be(data, 5), 0x4647)
+    let middle = wire_check(read_u32_be(data, 2), 0x43444546)
+    let little = wire_check(read_u32_le(data, 4), 0x48474645)
+    let total = wire_check(read_i64_be(data, 0), 0x4142434445464748)
+    let reversed = wire_check(read_i64_le(data, 0), 0x4847464544434241)
+    let header = write_u16_le(0, 0x4241)
+    let field = write_u32_be(header, 0x43444546)
+    let label = write_u16_be(field, 0x4748)
+    let encoded = write_base64(write_lf(label), data)
+    let decoded = write_decoded_base64(write_lf(encoded), "QUJDREVGR0g=")
+    let minimum = write_i64_le(write_lf(decoded), -9223372036854775808)
+    write_i64_be(minimum, 0x7fffffffffffffff)

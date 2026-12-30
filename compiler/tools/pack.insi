@@ -1,0 +1,31 @@
+// Remove blank and comment-only lines before joining source modules.
+// Preserve all other bytes, including literal spaces and inline comments.
+// The state combines the next input line with the current output size.
+fn pack_line(data: [byte], start, n, out)
+    let lf = find8(data, start, n, 10)
+    let next = lf + (lf < n)
+    let text = span8(data, start, lf, 32, 32)
+    if text == lf || text + 1 == lf && at(data, text) == 13
+        next * 1048576 + out
+    else
+        if text + 1 < lf && at(data, text) == 47 && at(data, text + 1) == 47
+            next * 1048576 + out
+        else
+            let end = copy8(out, slice(data, start, next - start))
+            if lf == n
+                let newline = send(end, 10)
+                next * 1048576 + end + 1
+            else
+                next * 1048576 + end
+
+fn pack_next(data: [byte], i, state)
+    if state / 1048576 == i
+        pack_line(data, i, len(data), state % 1048576)
+    else
+        state
+
+fn main(n)
+    let data = bytes(0,n)
+    let state = for i in 0..n with cursor = 0
+        pack_next(data,i,cursor)
+    state % 1048576

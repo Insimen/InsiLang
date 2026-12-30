@@ -1,0 +1,5 @@
+// Reject: the first branch is indented with only two spaces.
+if true
+  "pass"
+else
+    "try again"

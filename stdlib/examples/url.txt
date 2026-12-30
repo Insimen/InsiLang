@@ -1,0 +1,5 @@
+percent_decode("a+b%20c")
+percent_decode("%2f%2B%25")
+percent_decode("%C3%A9")
+percent_decode("%00%FF")
+percent_decode("%2541")

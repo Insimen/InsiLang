@@ -1,0 +1,12 @@
+fn calibrated_reading(tag: [byte], reading)
+    let outside = reading / 10001
+    let wrong = len(tag) - 2
+    if outside * outside + wrong * wrong > 0
+        fail "Use two ASCII tag bytes and a reading between -10000 and 10000."
+    else
+        2 * reading - 6
+
+fn calibrated_json(tag: [byte], reading) -> [int]
+    let value = calibrated_reading(tag, reading)
+    for index in 0..32
+        json_literal(37633081483899, index, 6) + json_tag_window(tag, index - 6) + json_literal(63919685250082, index - 18, 6) + json_number_window(value, index - 24) + json_literal(2685, index - 30, 2)

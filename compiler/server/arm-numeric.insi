@@ -1,0 +1,313 @@
+// AArch64 numerical kernels. The last argument is at [sp] and earlier
+// arguments are 16 bytes apart. x28 points at the arena base and lane
+// count. Kernels are leaves and never change the callee-saved registers.
+fn an_finite(n)
+    let exponent = arm_pair(0xD374F804,0xF11FFC9F)
+    trap_if(0)
+
+fn an_result(n)
+    let bits = arm(0x9E660000)
+    let check = an_finite(n)
+    arm(0xD65F03C0)
+
+fn an_math(label: [byte], op)
+    let name = register(label,2)
+    let values = arm_three(0xFD400BE0,0xFD4003E1,op)
+    an_result(0)
+
+// A PC-relative binary64 constant followed by a branch over its storage.
+fn an_double(reg, bits)
+    let load = arm_pair(0x5C000040 + reg,0x14000003)
+    emit(bits,8)
+
+fn an_scalar(n)
+    let cast = register("real",1)
+    let integer = arm_pair(0xF94003E0,0x9E620000)
+    let done = an_result(n)
+    let convert = register("trunc",1)
+    let range = an_double(1,0x43E0000000000000)
+    let compare = arm_pair(0xFD4003E0,0x1E612000)
+    let high_or_nan = trap_if(10)
+    let low = arm_pair(0x1E614021,0x1E612000)
+    let min = trap_if(11)
+    let end = arm_pair(0x9E780000,0xD65F03C0)
+    let greater = register("fgt",2)
+    let cmp = arm_three(0xFD400BE0,0xFD4003E1,0x1E612000)
+    let ordered = trap_if(6)
+    arm_pair(0x9A9FD7E0,0xD65F03C0)
+
+// Horner evaluation in D3, variable in D0, descending coefficients in D4.
+fn an_series(coefficients: [int])
+    let first = an_double(3,at(coefficients,0))
+    for i in 1..len(coefficients) with cursor = first
+        an_coefficient(at(coefficients,i))
+
+fn an_coefficient(bits)
+    let literal = an_double(4,bits)
+    arm(0x1F401063)
+
+// Reduce x = k*ln(2) + r with k rounded to the nearest integer.
+// Subtract the high and low parts separately to retain small remainders.
+fn an_exp(n)
+    let name = register("fexp",1)
+    let input = arm(0xF94003E0)
+    let check = an_finite(n)
+    let inverse = an_double(1,0x3FF71547652B82FE)
+    let nearest = arm_four(0x9E670000,0x1E610801,0x1E644021,0x9E780022)
+    let high = arm(0xF110005F)
+    let overflow = trap_if(12)
+    let underflow = arm_four(0xB110CC5F,0x5400006A,0xD2800000,0xD65F03C0)
+    let hi = an_double(2,0x3FE62E42FEE00000)
+    let first = arm_pair(0x1E620822,0x1E623800)
+    let lo = an_double(2,0x3DEA39EF35793C76)
+    let reduced = arm_pair(0x1E620822,0x1E623800)
+    an_exp_series(n)
+
+fn an_exp_series(n)
+    // 1/14! through 1/0!. The reduced argument is at most ln(2)/2.
+    let series = an_series([0x3DA93974A8C07C9D,0x3DE6124613A86D09,0x3E21EED8EFF8D898,0x3E5AE64567F544E4,0x3E927E4FB7789F5C,0x3EC71DE3A556C734,0x3EFA01A01A01A01A,0x3F2A01A01A01A01A,0x3F56C16C16C16C17,0x3F81111111111111,0x3FA5555555555555,0x3FC5555555555555,0x3FE0000000000000,0x3FF0000000000000,0x3FF0000000000000])
+    // Split the power so neither scale factor is infinite or subnormal.
+    let max = arm_three(0xD2807FE3,0xEB03005F,0x9A83D044)
+    let min = arm_three(0x92807FA3,0xEB03009F,0x9A83A084)
+    let other = arm_three(0xCB040042,0x910FFC42,0x910FFC84)
+    let shift = arm_four(0xD34C2C42,0xD34C2C84,0x9E670041,0x9E670082)
+    let scaled = arm_pair(0x1E610860,0x1E620800)
+    an_result(n)
+
+// Normalize positive x as 2^k * m, sqrt(1/2) <= m <= sqrt(2).
+// Scale subnormal inputs first, compensating in k.
+fn an_log(n)
+    let name = register("flog",1)
+    let input = arm(0xF94003E0)
+    let check = an_finite(n)
+    let compare = arm(0xF100001F)
+    let positive = trap_if(13)
+    let scaling = an_double(1,0x4350000000000000)
+    let normal = arm_three(0xD374FC02,0xD2807FE3,0xB50000A2)
+    let subnormal = arm_four(0x9E670000,0x1E610800,0x9E660000,0x9100D863)
+    let exponent = arm_three(0xD374FC02,0xCB030042,0xD340CC00)
+    let fraction = arm_three(0xD2E7FE04,0xAA040000,0x9E670000)
+    let limit = an_double(1,0x3FF6A09E667F3BCD)
+    let halve = arm_words([0x1E612000,0x5400008D,0x1E6C1001,0x1E610800,0x91000442])
+    an_log_series(n)
+
+fn an_log_series(n)
+    // log(m) = 2*(z + z^3/3 + z^5/5 + ...), z = (m-1)/(m+1).
+    let one = arm(0x1E6E1001)
+    let z = arm_four(0x1E613802,0x1E612800,0x1E601842,0x1E620840)
+    let series = an_series([0x3FA642C8590B2164,0x3FA8618618618618,0x3FAAF286BCA1AF28,0x3FAE1E1E1E1E1E1E,0x3FB1111111111111,0x3FB3B13B13B13B14,0x3FB745D1745D1746,0x3FBC71C71C71C71C,0x3FC2492492492492,0x3FC999999999999A,0x3FD5555555555555,0x3FF0000000000000])
+    let ln = an_double(1,0x3FE62E42FEFA39EF)
+    let total = arm_four(0x1E622842,0x1E620863,0x9E620040,0x1F410C00)
+    an_result(n)
+
+fn arm_numeric(n)
+    let plus = an_math("fadd",0x1E612800)
+    let minus = an_math("fsub",0x1E613800)
+    let multiply = an_math("fmul",0x1E610800)
+    let divide = an_math("fdiv",0x1E611800)
+    let root = register("fsqrt",1)
+    let sqrt = arm_pair(0xFD4003E0,0x1E61C000)
+    let done = an_result(0)
+    let scalar = an_scalar(n)
+    let exponential = an_exp(n)
+    let logarithm = an_log(n)
+    let access = an_access(n)
+    let zero = an_zero(n)
+    let regular = an_dot("fdot",0)
+    let packed = an_dot("bdot",1)
+    an_updates(n)
+
+// Validate one lane using an unsigned comparison. x1 points at the lane.
+fn an_lane(index)
+    let base = arm_three(0xA9401784,0xF94003E1 + 2048 * index,0xEB05003F)
+    let valid = trap_if(2)
+    arm(0x8B010881)
+
+fn an_access(n)
+    let raw = register("raw",1)
+    let read = an_lane(0)
+    let bits = arm_pair(0xB9800020,0xD65F03C0)
+    let poke = register("poke",2)
+    let write = an_lane(1)
+    let done = arm_three(0xF94003E0,0xB9000020,0xD65F03C0)
+    let load = register("ld",1)
+    let src = an_lane(0)
+    let number = arm_pair(0xBD400020,0x1E22C000)
+    let widened = an_result(n)
+    let store = register("st",2)
+    let dst = an_lane(1)
+    let narrow = arm_three(0xFD4003E0,0x1E624000,0x1E260004)
+    let check = an_fp32(n)
+    arm_three(0xBD000020,0xF94003E0,0xD65F03C0)
+
+fn an_fp32(n)
+    let exponent = arm_pair(0x53177884,0x7103FC9F)
+    trap_if(0)
+
+// Return x0 = output or left pointer, x1 = right pointer, x2 = count.
+// Verify each range against the arena size before converting to addresses.
+fn an_ranges(index, paired, packed)
+    let start = arm_three(0xA9401784,0xF94003E2 + 2048 * index,0xEB0200A5)
+    let length = trap_if(3)
+    let src = an_source(index,paired)
+    let half = an_pack_range(packed)
+    let dst = arm_pair(0xF9400BE0 + 2048 * (index + paired),0xEB05001F)
+    let fits = trap_if(8)
+    arm(0x8B000880)
+
+fn an_source(index, paired)
+    if paired
+        let src = arm_pair(0xF9400BE1 + 2048 * index,0xEB05003F)
+        let checked = trap_if(8)
+        arm(0x8B010881)
+    else
+        get(2)
+
+fn an_pack_range(packed)
+    if packed
+        let count = arm(0xF100005F)
+        let positive = trap_if(0)
+        let aligned = arm(0xF240045F)
+        let group = trap_if(1)
+        arm(0x8B4204A5)
+    else
+        get(2)
+
+fn an_skip(site, condition)
+    write_le(site,0x54000000 + 32 * delta(site,get(2),0x80000) + condition,4)
+
+fn an_zero(n)
+    let name = register("fzero",2)
+    let bounds = an_ranges(0,0,0)
+    let count = arm_pair(0xF100105F,0)
+    let group = arm_three(0xA8817C1F,0xD1001042,0xF100105F)
+    let more = arm_if(2,count)
+    let tail = an_skip(count - 4,3)
+    let rest = arm_four(0xB4000082,0xB800441F,0xF1000442,0x54FFFFC1)
+    arm_pair(0xD2800000,0xD65F03C0)
+
+// Expand four weights at a time. Packed BF16 rows use SHLL to supply
+// the missing low 16 bits in registers without a separate FP32 buffer.
+fn an_dot_load(packed)
+    if packed
+        arm_pair(0xFC408402,0x2E613842)
+    else
+        arm(0x3CC10402)
+
+fn an_dot(label: [byte], packed)
+    let name = register(label,3)
+    let bounds = an_ranges(0,1,packed)
+    let clear = arm_pair(0x6E201C00,0x6E211C21)
+    let top = arm_pair(0xF100105F,0)
+    let weights = an_dot_load(packed)
+    let src = arm(0x3CC10423)
+    let pairs = arm_four(0x0E617844,0x0E617865,0x4E617842,0x4E617863)
+    // A widened FP32 product fits exactly in FP64, including the smallest
+    // subnormal pair. FMLA preserves the four-lane summation order.
+    let sums = arm_pair(0x4E65CC80,0x4E63CC41)
+    let advance = arm_pair(0xD1001042,0xF100105F)
+    let again = arm_if(2,top)
+    let short = an_skip(top - 4,3)
+    let reduce = arm_pair(0x4E61D400,0x7E70D800)
+    let tail = an_dot_tail(packed)
+    an_result(0)
+
+fn an_dot_tail(packed)
+    if packed
+        get(2)
+    else
+        let top = arm(0xB4000122)
+        let load = arm_four(0xBC404401,0xBC404422,0x1E22C021,0x1E22C042)
+        let advance = arm_three(0x1E620821,0x1E612800,0xF1000442)
+        arm_if(1,top)
+
+// FP32 updates use two rounding steps (multiply, then add). A horizontal
+// maximum of absolute values propagates NaNs and exposes infinite lanes.
+fn an_updates(n)
+    let pack = an_pack(n)
+    let random = an_random(n)
+    let name = register("axpy",4)
+    let bounds = an_ranges(1,1,0)
+    let distance = arm_four(0xEB010003,0x54000080,0xDA835463,0xEB02087F)
+    let alias = trap_if(3)
+    let factor = arm_three(0xFD4003E0,0x1E624000,0x4E040400)
+    let top = arm_pair(0xF100105F,0)
+    let group = arm_four(0x3CC10421,0x3DC00002,0x6E20DC21,0x4E22D421)
+    let peak = arm_three(0x4EA0F823,0x6E30F863,0x1E260064)
+    let valid = an_fp32(n)
+    let store = arm_three(0x3C810401,0xD1001042,0xF100105F)
+    let again = arm_if(2,top)
+    let tail = an_skip(top - 4,3)
+    an_ax_tail(n)
+
+fn an_ax_tail(n)
+    let top = arm_pair(0xF100005F,0)
+    let update = arm_four(0xBC404421,0xBD400002,0x1E200821,0x1E222821)
+    let result = arm(0x1E260024)
+    let finite = an_fp32(n)
+    let store = arm_pair(0xBC004401,0xF1000442)
+    let again = arm_if(1,top)
+    let skip = an_skip(top - 4,0)
+    arm_pair(0xD2800000,0xD65F03C0)
+
+// BF16 round to nearest, ties to even. Exclude overlap between the two
+// ranges and reject values with magnitude at or above 0x7f7f8000.
+fn an_pack(n)
+    let name = register("bpack",3)
+    let bounds = an_ranges(0,1,1)
+    let left = arm_three(0x8B020403,0xEB01007F,0x54000089)
+    let right = arm_pair(0x8B020823,0xEB00007F)
+    let disjoint = trap_if(8)
+    let threshold = arm_three(0x52900004,0x72AFEFE4,0x528FFFE5)
+    let masks = arm_three(0x4E040CA5,0x52800026,0x4E040CC6)
+    let top = get(2)
+    let peak = arm_four(0x3CC10421,0x4EA0F823,0x6E30F863,0x1E260066)
+    let magnitude = arm(0x6B0400DF)
+    let valid = trap_if(2)
+    let round = arm_four(0x6F300422,0x4E261C42,0x4EA58421,0x4EA28421)
+    let store = arm_three(0x0F108421,0xFC008401,0xF1001042)
+    let again = arm_if(1,top)
+    arm_pair(0xD2800000,0xD65F03C0)
+
+// Use the same 32-bit generator and odd midpoint bins as x86-64. The
+// upper and lower bounds on the scale also reject NaN and infinity.
+fn an_random(n)
+    let name = register("randf",4)
+    let bounds = an_ranges(2,0,0)
+    let exponent = arm_three(0xF94003E3,0xD374FC64,0xF10E6C9F)
+    let min = trap_if(3)
+    let limit = arm(0xF111F89F)
+    let max = trap_if(2)
+    let scale = arm_four(0x9E670060,0x1E624000,0x52A68004,0x1E270081)
+    let step = arm(0x1E210800)
+    let seed = arm_three(0xF9400BE3,0xD2C00026,0xEB06007F)
+    let valid = trap_if(8)
+    let factors = arm_four(0x528CC1A4,0x72A00324,0x529E6BE5,0x72A78DC5)
+    let vector = an_rand_vector(n)
+    an_rand_fill(n)
+
+fn an_rand_fill(n)
+    let top = arm_pair(0xF100005F,0)
+    let next = arm_three(0x1B041463,0x13087C67,0x320000E7)
+    let value = arm_four(0x1E2200E1,0x1E200821,0xBC004401,0xF1000442)
+    let again = arm_if(1,top)
+    let skip = an_skip(top - 4,0)
+    arm_three(0x7100007F,0x9A861060,0xD65F03C0)
+
+// Seed four consecutive states, advancing all of them four steps per
+// iteration. Composing s = 1664525*s + 1013904223 four times modulo
+// 2^32 yields multiplier 0x0979e791 and increment 0xaaf95334.
+fn an_rand_vector(n)
+    let short = arm_pair(0xF100105F,0)
+    let states = arm_four(0x1B041467,0x1B0414E8,0x1B041509,0x1B04152A)
+    let init = arm_four(0x4E041CE2,0x4E0C1D02,0x4E141D22,0x4E1C1D42)
+    let mult = arm_three(0x529CF227,0x72A12F27,0x4E040CE3)
+    let inc = arm_three(0x528A6687,0x72B55F27,0x4E040CE4)
+    let scales = arm_three(0x52800027,0x4E040CE5,0x4E040400)
+    let top = get(2)
+    let convert = arm_four(0x4F380441,0x4EA51C21,0x4E21D821,0x6E20DC21)
+    let advance = arm_four(0x3C810401,0xD1001042,0xF100105F,0x54000083)
+    let update = arm_pair(0x4EA39C42,0x4EA48442)
+    let more = jump(top)
+    let last = arm(0x0E1C3C43)
+    an_skip(short - 4,3)

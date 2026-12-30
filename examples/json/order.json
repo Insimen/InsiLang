@@ -1,0 +1,5 @@
+{
+  "customer": {"name": "Jos\u00e9"},
+  "items": [{"sku": "a-27", "units": 8}, {"sku": "c-5", "units": 4}],
+  "priority": true
+}

@@ -1,0 +1,12 @@
+fn main(n)
+    let root = json_parse(0, n, 0, 65536)
+    if root
+        let required = json_after(root)
+        let kind = json_kind(root)
+        let high = json_parse(0, n, 65536 - required, required)
+        if (high == 0) + (json_kind(high) != kind) + (json_after(high) != 65536)
+            fail "The last available slot must remain usable."
+        else
+            write_lf(write_int(0, kind))
+    else
+        write_lf(write_int(0, 0))

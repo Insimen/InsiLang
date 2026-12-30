@@ -1,0 +1,211 @@
+// One case number on stdin, one raw HTTP/1.1 request on stdout.
+// In fixture strings | denotes CRLF, ~ is a tab, { is LF and } is CR.
+fn fixture_byte(pos, c)
+    if c == 124
+        write_lf(write_byte(pos, 13))
+    else
+        if c == 126
+            write_byte(pos, 9)
+        else
+            if c == 123 || c == 125
+                write_byte(pos, 10 + 3 * (c == 125))
+            else
+                write_byte(pos, c)
+
+fn fixture(pos, text: [byte])
+    for i in 0..len(text) with out = pos
+        fixture_byte(out, at(text, i))
+
+fn fill(pos, c, size)
+    for i in 0..size with out = pos
+        write_byte(out, c)
+
+// Select one field from a semicolon-delimited literal, including empty fields.
+fn select_field(table: [byte], index) -> [byte]
+    let first = for i in 0..index with cursor = 0
+        find8(table, cursor, len(table), 59) + 1
+    let last = find8(table, first, len(table), 59)
+    slice(table, first, last - first)
+
+fn line(pos)
+    let host = fixture(pos, "GET /items/7?a=1&b=2 HTTP/1.1|")
+    fixture(host, "hOsT: localhost|")
+
+fn mutate(kind, c)
+    if kind == 0
+        fixture(write_byte(fixture(0, "GE"), c), " / HTTP/1.1|Host: localhost||")
+    else
+        if kind == 1
+            fixture(write_byte(fixture(0, "GET /items/alpha"), c), "x?a=b HTTP/1.1|Host: localhost||")
+        else
+            if kind == 2
+                fixture(write_byte(fixture(line(0), "X-Custom-"), c), "Key: 9||")
+            else
+                if kind == 3
+                    fixture(write_byte(fixture(line(0), "X: prefix"), c), "suffix||")
+                else
+                    if kind == 4
+                        fixture(write_byte(fixture(0, "GET / HTTP/1.1|Host: localhos"), c), ":443||")
+                    else
+                        fixture(write_byte(fixture(0, "GET / HTTP/1."), c), "|Host: localhost||")
+
+fn pad_fields(group, width)
+    if group == 0
+        fixture(fill(fixture(0, "GET /"), 65, width), "?a=1 HTTP/1.1|Host: localhost||")
+    else
+        if group == 1
+            fixture(fill(fixture(0, "GET /"), 65, width), "# HTTP/1.1|Host: localhost||")
+        else
+            if group == 2
+                fixture(fill(fixture(line(0), "X"), 97, width), ": value||")
+            else
+                if group == 3
+                    fixture(fill(fixture(line(0), "X"), 97, width), "(: value||")
+                else
+                    if group == 4
+                        fixture(fill(fixture(line(0), "X:"), 126, width), "||")
+                    else
+                        if group == 5
+                            fixture(write_byte(fill(fixture(line(0), "X:"), 97, width), 127), "||")
+                        else
+                            padded_value(group, width)
+
+fn padded_value(group, width)
+    if group <= 9
+        let c = 32 - 23 * (group % 2)
+        let pos = fixture(line(0), "x:")
+        let start = fill(pos, c, width * (group <= 7))
+        let end = fill(fixture(start, "value"), c, width * (group >= 8))
+        fixture(end, "||")
+    else
+        if group <= 11
+            let pos = fixture(0, "GET / HTTP/1.1|Host:")
+            let host = fill(pos, 32, width)
+            let end = fill(fixture(host, "LOCALHOST"), 9, width * (group == 11))
+            fixture(end, "||")
+        else
+            if group <= 13
+                let pos = fixture(0, "POST / HTTP/1.1|Host: localhost|Content-Length:")
+                let end = fill(pos, 48 + (group == 13), width)
+                fixture(end, "1||a")
+            else
+                let pos = fixture(0, "GET / HTTP/1.1|Host: ")
+                let end = fill(pos, 65, width)
+                if group == 14
+                    fixture(end, ".test:1||")
+                else
+                    fixture(end, "_test:1||")
+
+fn verbs(code)
+    let verb = select_field("GET;HEAD;POST;PUT;PATCH;DELETE;OPTIONS;get", code % 8)
+    let start = fixture(fixture(0, verb), " /items/17?x=%00 HTTP/1.1|HOST: 127.0.0.1:8080|")
+    let choice = code / 8
+    if choice < 4
+        fixture(start, select_field("|;Content-Length: 0||;cOnTeNt-LeNgTh: 2||ab;Content-Length: 2||a", choice))
+    else
+        if choice < 6
+            fixture(start, select_field("Content-Length: 1||ab;Content-Length: 1|Content-Length: 1||a", choice - 4))
+        else
+            fixture(start, select_field("TrAnSfEr-EnCoDiNg: chunked||0||;Content-Length: -1||", choice - 6))
+
+fn host_case(code)
+    let prefix = fixture(0, "GET / HTTP/1.1|Host:")
+    let host = select_field("localhost;127.0.0.1;site.test;", code / 8)
+    let port = select_field(";:0;:1;:65535;:65536;:;:8080:1;:+1", code % 8)
+    fixture(fixture(fixture(prefix, host), port), "||")
+
+fn header_text(index) -> [byte]
+    if index < 4
+        select_field("Host: localhost;Host:;ExPeCt: 100-continue;ExPECT:", index)
+    else
+        if index < 8
+            select_field("UpGraDe: protocol;TRANSFER-ENCODING: identity;X: a|X: b; Folded: x", index - 4)
+        else
+            if index < 12
+                select_field("X;: value;X : a;X: ~a~b~~", index - 8)
+            else
+                select_field("X: bad{line;X: bad}line;X: bad| continued;Content-Length: 000", index - 12)
+
+fn header_case(code)
+    let start = fill(fixture(line(0), "X-Pad:"), 65, 15 * (code / 16))
+    fixture(fixture(fixture(start, "|"), header_text(code % 16)), "||")
+
+fn limits(group, delta)
+    if group < 2
+        let start = fixture(0, "GET /")
+        let end = fill(start, 65, 2047 + delta)
+        if group == 0
+            fixture(end, " HTTP/1.1|Host: localhost||")
+        else
+            fixture(end, " HTTP/1.0|Host: localhost||")
+    else
+        if group < 4
+            let start = fixture(line(0), "X:")
+            let edge = fill(start, 32 + 33 * (group == 2), 8192 - start - 4 + delta)
+            fixture(edge, "||")
+        else
+            if group < 6
+                let pos = for i in 0..63 + delta with out = line(0)
+                    fixture(out, "X: value|")
+                if group == 4
+                    fixture(pos, "|")
+                else
+                    fixture(pos, "Expect: go|")
+            else
+                let head = fixture(0, "POST / HTTP/1.1|Host: localhost|Content-Length: ")
+                let announced = 65536 - head - 9 + delta
+                let body = fixture(write_int(head, announced), "||")
+                fill(body, 0, (65536 - body) * (group == 6))
+
+fn other(code)
+    if code < 64
+        verbs(code)
+    else
+        if code < 96
+            host_case(code - 64)
+        else
+            if code < 128
+                header_case(code - 96)
+            else
+                if code < 192
+                    limits((code - 128) / 8, code % 8 - 4)
+                else
+                    let size = fixture(0, "POST /p?q HTTP/1.1|Host: localhost|Content-Length: 4||data")
+                    if code - 192 < size
+                        code - 192
+                    else
+                        fill(size, 33, code - 192 - size)
+
+// Move one control or delimiter through each lane of two full blocks.
+// Both sides of the candidate byte stay inside a longer field.
+fn scan_lanes(code)
+    let group = code / 32
+    let lane = code % 32
+    let candidates = [32,35,92,127,9,31,127,255]
+    let candidate = at(candidates, group)
+    if group < 4
+        let prefix = fill(fixture(0, "GET /"), 97, lane)
+        let suffix = fill(write_byte(prefix, candidate), 97, 63 - lane)
+        fixture(suffix, " HTTP/1.1|Host: localhost||")
+    else
+        let prefix = fill(fixture(line(0), "X:"), 98, lane)
+        let suffix = fill(write_byte(prefix, candidate), 98, 63 - lane)
+        fixture(suffix, "||")
+
+fn main(n)
+    let code = for i in 0..n with number = 0
+        number * 10 + read(i) - 48
+    if code < 0 || code >= 2304
+        fail "Expected a case number from 0 through 2303."
+    else
+        if code < 1536
+            mutate(code / 256, code % 256)
+        else
+            if code < 1792
+                let widths = [0,1,7,8,14,15,16,17,30,31,32,33,63,64,127,255]
+                pad_fields((code - 1536) / 16, at(widths, code % 16))
+            else
+                if code < 2048
+                    other(code - 1792)
+                else
+                    scan_lanes(code - 2048)

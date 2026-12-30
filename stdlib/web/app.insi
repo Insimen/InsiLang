@@ -1,0 +1,10 @@
+// The route receives the method code and a view of the request body.
+fn main(n)
+    let status = http_parse(n)
+    if status == 200
+        route(get(65520), http_body(n))
+    else
+        if status == 0
+            0
+        else
+            http_problem(status)

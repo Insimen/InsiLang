@@ -1,0 +1,54 @@
+// Analytic two-position check for the untied fixture. The first two
+// embeddings are orthogonal unit vectors. Only residual lanes 4 and 5
+// can receive a nonzero update. Avoid all dot and matrix routines here.
+fn fixture_square(x)
+    fmul(x, x)
+
+fn fixture_scale(a, b)
+    let sum = fadd(real(1), fadd(fixture_square(a), fixture_square(b)))
+    let norm = fsqrt(fadd(fdiv(sum, real(8)), fdiv(real(1), real(100000))))
+    fdiv(real(1), norm)
+
+fn fixture_gate(x, divisor)
+    let divisor_silu = fadd(real(1), fexp(fsub(real(0), x)))
+    fdiv(fixture_square(x), fmul(real(divisor), divisor_silu))
+
+fn fixture_close(actual, expected)
+    let delta = fsub(actual, expected)
+    let tolerance = fdiv(real(1), real(100000))
+    if fgt(delta, tolerance) + fgt(fsub(real(0), delta), tolerance)
+        fail "Unexpected Llama value."
+    else
+        1
+
+fn fixture_validate(index, expected)
+    fixture_close(ld(get(1030) + index), expected)
+
+fn fixture_logits(x, y)
+    let s = fixture_scale(x, y)
+    let a = fadd(x, fixture_gate(fmul(x, s), 2))
+    let b = fadd(y, fixture_gate(fmul(y, s), 2))
+    let c = fadd(b, fixture_gate(fixture_scale(a, b), 4))
+    let r = fixture_scale(a, c)
+    let first = fixture_validate(0, real(0))
+    let second = fixture_validate(1, fmul(a, r))
+    let third = fixture_validate(2, fmul(c, r))
+    fixture_validate(3, real(0))
+
+fn main(n)
+    let opened = llama_open(2, 1)
+    let previous = llama_next(0, 0)
+    let current = llama_next(1, 1)
+    // The second pair rotates by 1 / sqrt(10000) radians at position 1.
+    let cosine = fixture_close(ld(get(1032) + 2), fdiv(real(999950000), real(1000000000)))
+    let sine_pair = fixture_close(ld(get(1032) + 3), fdiv(real(9999833), real(1000000000)))
+    if (previous != 1) + (current != 2)
+        fail "Unexpected Llama token."
+    else
+        // Self score r^2/8, previous score -sin(1)*r^2/8.
+        let r = fixture_scale(real(0), real(0))
+        let sine = fdiv(real(841470985), real(1000000000))
+        let gap = fmul(fadd(real(1), sine), fdiv(fixture_square(r), real(8)))
+        let x = fdiv(r, fadd(real(1), fexp(gap)))
+        let valid = fixture_logits(x, fsub(r, x))
+        write_lf(write_bytes(0, "Llama logits passed"))

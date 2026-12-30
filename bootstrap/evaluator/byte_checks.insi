@@ -1,0 +1,5 @@
+fn byte_at(text: [byte], offset)
+    at(text, offset)
+
+fn first_sum(numbers: [int], text: [byte])
+    at(numbers, 0) + byte_at(text, 0)

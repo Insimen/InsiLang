@@ -1,0 +1,288 @@
+// A node owns one word. Low to high: start (16 bits), end (17),
+// next sibling or subtree boundary (17), kind. During parsing, open
+// containers keep a parent link in the boundary field.
+fn json_pack(start, end, after, kind)
+    start + 65536 * end + 8589934592 * after + 1125899906842624 * kind
+
+fn json_kind(node)
+    if node
+        get(node) / 1125899906842624
+    else
+        0
+
+fn json_start(node)
+    let word = get(node)
+    word - 65536 * (word / 65536)
+
+fn json_end(node)
+    let word = get(node) / 65536
+    word - 131072 * (word / 131072)
+
+fn json_after(node)
+    let word = get(node) / 8589934592
+    word - 131072 * (word / 131072)
+
+fn json_peek(source: [byte], pos)
+    if pos >= len(source)
+        -1
+    else
+        at(source, pos)
+
+fn json_batch(size)
+    if size > 256
+        256
+    else
+        size
+
+fn json_hex(n, c)
+    if n < 0
+        -1
+    else
+        if (c >= 48) * (c <= 57)
+            n * 16 + c - 48
+        else
+            if (c >= 65) * (c <= 70)
+                n * 16 + c - 55
+            else
+                if (c >= 97) * (c <= 102)
+                    n * 16 + c - 87
+                else
+                    -1
+
+fn json_hex4(source: [byte], pos)
+    if pos + 4 > len(source)
+        -1
+    else
+        for i in 0..4 with n = 0
+            json_hex(n, at(source, pos + i))
+
+// A nonnegative unit combines encoded width * 2^21 and Unicode scalar.
+fn json_unicode(source: [byte], pos)
+    let high = json_hex4(source, pos + 2)
+    if (high < 0) + (high >= 56320) * (high <= 57343)
+        -1
+    else
+        if (high < 55296) + (high > 56319)
+            6 * 2097152 + high
+        else
+            let low = json_hex4(source, pos + 8)
+            if (low < 56320) + (low > 57343) + (json_peek(source, pos + 6) != 92) + (json_peek(source, pos + 7) != 117)
+                -1
+            else
+                12 * 2097152 + 65536 + (high - 55296) * 1024 + low - 56320
+
+fn json_escaped(source: [byte], pos)
+    let c = json_peek(source, pos + 1)
+    if c == 117
+        json_unicode(source, pos)
+    else
+        if (c == 34) + (c == 47) + (c == 92)
+            2 * 2097152 + c
+        else
+            let code = 8 * (c == 98) + 12 * (c == 102) + 10 * (c == 110) + 13 * (c == 114) + 9 * (c == 116)
+            if code
+                2 * 2097152 + code
+            else
+                -1
+
+fn json_unit(source: [byte], pos, c)
+    if c == 92
+        json_escaped(source, pos)
+    else
+        if c < 32
+            -1
+        else
+            if c < 128
+                2097152 + c
+            else
+                let scalar = utf8_try_decode(source, pos)
+                if scalar < 0
+                    -1
+                else
+                    utf8_width(scalar) * 2097152 + scalar
+
+// A closing quote produces -(end + 1), a bad unit -1.
+fn json_char(source: [byte], pos)
+    if pos < 0
+        pos
+    else
+        let c = json_peek(source, pos)
+        if c == 34
+            -2 - pos
+        else
+            let unit = json_unit(source, pos, c)
+            if unit < 0
+                -1
+            else
+                pos + unit / 2097152
+
+fn json_quoted(source: [byte], start, batch)
+    let next = for i in 0..batch with pos = start
+        json_char(source, pos)
+    if next < 0
+        0 - next - 1
+    else
+        json_quoted(source, next, json_batch(2 * batch))
+
+fn json_digit(c)
+    (c >= 48) * (c <= 57)
+
+fn json_digit_run(source: [byte], pos, batch)
+    let stop = for i in 0..batch with cursor = pos
+        cursor + (cursor == pos + i) * json_digit(json_peek(source, pos + i))
+    if stop == pos + batch
+        json_digit_run(source, stop, json_batch(2 * batch))
+    else
+        stop
+
+fn json_exponent(source: [byte], pos)
+    let e = json_peek(source, pos)
+    if (e == 69) + (e == 101)
+        let sign = json_peek(source, pos + 1)
+        let first = pos + 1 + (sign == 43) + (sign == 45)
+        if json_digit(json_peek(source, first))
+            json_digit_run(source, first + 1, 4)
+        else
+            0
+    else
+        pos
+
+fn json_fraction(source: [byte], pos)
+    if json_peek(source, pos) == 46
+        if json_digit(json_peek(source, pos + 1))
+            json_exponent(source, json_digit_run(source, pos + 2, 4))
+        else
+            0
+    else
+        json_exponent(source, pos)
+
+fn json_numeric_end(source: [byte], start)
+    let pos = start + (at(source, start) == 45)
+    let first = json_peek(source, pos)
+    if json_digit(first)
+        if first == 48
+            json_fraction(source, pos + 1)
+        else
+            json_fraction(source, json_digit_run(source, pos + 1, 4))
+    else
+        0
+
+fn json_word_end(source: [byte], pos, word: [byte])
+    let diff = for i in 0..len(word) with bad = 0
+        bad + (json_peek(source, pos + i) != at(word, i))
+    (diff == 0) * (pos + len(word))
+
+fn json_token_end(source: [byte], pos, kind)
+    if kind == 5
+        json_quoted(source, pos + 1, 8)
+    else
+        if kind == 4
+            json_numeric_end(source, pos)
+        else
+            if kind == 3
+                json_word_end(source, pos, "true")
+            else
+                if kind == 2
+                    json_word_end(source, pos, "false")
+                else
+                    json_word_end(source, pos, "null")
+
+// Header slots: next free node, open parent, grammar state.
+// States: 0 value, 1 first array item, 2 first key, 3 required key,
+// 4 colon, 5 delimiter following a value.
+fn json_state(base, pos, phase)
+    let saved = put(base + 2, phase)
+    pos + 1
+
+fn json_open(base, pos, node, kind)
+    let saved = put(node, json_pack(pos, 0, get(base + 1), kind))
+    let parent = put(base + 1, node)
+    json_state(base, pos, kind - 5)
+
+fn json_close(base, pos, parent)
+    let outer = put(base + 1, json_after(parent))
+    let saved = put(parent, json_pack(json_start(parent), pos + 1, get(base), json_kind(parent)))
+    json_state(base, pos, 5)
+
+fn json_add(source: [byte], base, pos, c, key)
+    let node = get(base)
+    let next = put(base, node + 1)
+    if (c == 91) + (c == 123)
+        json_open(base, pos, node, 6 + (c == 123))
+    else
+        let kind = 4 + (c == 34) - (c == 116) - 2 * (c == 102) - 3 * (c == 110)
+        let end = json_token_end(source, pos, kind)
+        if end
+            let saved = put(node, json_pack(pos, end, next, kind))
+            let state = put(base + 2, 5 - key)
+            end
+        else
+            -1
+
+fn json_delimiter(base, pos, c, parent)
+    if parent == 0
+        -1
+    else
+        let object = json_kind(parent) == 7
+        if c == 44
+            json_state(base, pos, object * 3)
+        else
+            if c == 93 + 32 * object
+                json_close(base, pos, parent)
+            else
+                -1
+
+fn json_step(source: [byte], base, limit, pos, c)
+    if (c == 32) + (c == 9) + (c == 13) + (c == 10)
+        pos + 1
+    else
+        let phase = get(base + 2)
+        let parent = get(base + 1)
+        if phase == 5
+            json_delimiter(base, pos, c, parent)
+        else
+            if phase == 4
+                if c == 58
+                    json_state(base, pos, 0)
+                else
+                    -1
+            else
+                if (phase == 1) * (c == 93) + (phase == 2) * (c == 125)
+                    json_close(base, pos, parent)
+                else
+                    let key = phase >= 2
+                    if (get(base) >= limit) + key * (c != 34)
+                        -1
+                    else
+                        json_add(source, base, pos, c, key)
+
+fn json_advance(source: [byte], base, limit, pos)
+    if (pos < 0) + (pos >= len(source))
+        pos
+    else
+        json_step(source, base, limit, pos, at(source, pos))
+
+// Group steps by remaining bytes. Nesting never grows the call stack.
+fn json_scan(source: [byte], base, limit, first)
+    let batch = json_batch(len(source) - first)
+    let stop = for i in 0..batch with pos = first
+        json_advance(source, base, limit, pos)
+    if (stop < 0) + (get(base + 1) != 0) * (stop == len(source))
+        0
+    else
+        if stop < len(source)
+            json_scan(source, base, limit, stop)
+        else
+            (base + 3) * (get(base + 2) == 5)
+
+fn json_parse(first, count, base, slots)
+    if (first < 0) + (first > 65536) + (count <= 0) + (count > 65536) + (base < 0) + (base > 65532) + (slots < 4) + (slots > 65536)
+        0
+    else
+        if (first + count > 65536) + (base + slots > 65536)
+            0
+        else
+            let next = put(base, base + 3)
+            let parent = put(base + 1, 0)
+            let state = put(base + 2, 0)
+            json_scan(bytes(0, first + count), base, base + slots, first)

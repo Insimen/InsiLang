@@ -1,0 +1,30 @@
+fn ibp_frame(data: [byte], merges, count, encode)
+    let body = 8 + 4 * merges
+    let width = 4 - 3 * encode
+    if len(data) - body != count * width
+        fail "BPE input frame has an invalid length."
+    else
+        let dictionary = ibp_dictionary(slice(data, 8, 4 * merges), merges)
+        if encode
+            ibp_encode(slice(data, body, count), merges)
+        else
+            ibp_decode(slice(data, body, 4 * count), count, merges)
+
+fn main(n)
+    if n < 8
+        fail "BPE input header is incomplete."
+    else
+        let data = bytes(0, n)
+        let merges = read_u16_le(data, 4)
+        let count = read_u16_le(data, 6)
+        if merges > 256 || count > 1024
+            fail "BPE input dimensions exceed the supported limits."
+        else
+            let magic = slice(data, 0, 4)
+            if same8(magic, "IBE1", 0)
+                ibp_frame(data, merges, count, 1)
+            else
+                if same8(magic, "IBD1", 0)
+                    ibp_frame(data, merges, count, 0)
+                else
+                    fail "Expected an IBE1 or IBD1 frame."

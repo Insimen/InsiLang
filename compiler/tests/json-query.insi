@@ -1,0 +1,59 @@
+// Input consists of an arbitrary prefix and suffix of one byte each,
+// around the JSON fixture. Keep both edges of the scratch window live.
+fn check_slots(n)
+    let prefix = put(99, 135)
+    let suffix = put(164, 231)
+    let root = json_parse(1, n - 2, 100, 64)
+    let slots = json_after(root) - 100
+    let first = json_parse(1, n - 2, 100, slots - 1)
+    let again = json_parse(1, n - 2, 100, slots)
+    if (root != 103) + first + (again != root) + (get(99) != prefix) + (get(164) != suffix)
+        fail "Invalid scratch boundary."
+    else
+        root
+
+fn check_numbers(array)
+    let a = json_integer(json_at(array, 5), 42) != 23
+    let b = json_integer(json_at(array, 6), 42) != -9223372036854775808
+    let c = json_integer(json_at(array, 7), 42) != 9223372036854775807
+    let d = json_integer(json_at(array, 8), 42) != 42
+    let e = json_integer(json_at(array, 9), 42) != 42
+    let f = json_integer(json_at(array, 10), 42) != 0
+    let g = json_integer(json_at(array, 11), 42) != 42
+    let h = (json_is_integer(json_at(array, 6)) != 1) + json_is_integer(json_at(array, 8)) + json_is_integer(json_at(array, 11))
+    if a + b + c + d + e + f + g + h
+        fail "Incorrect signed integer conversion."
+    else
+        write_lf(write_bytes(0, json_raw(json_at(array, 11))))
+
+fn check_array(array)
+    let first = json_first(array)
+    let second = json_next(array, first)
+    let last = json_at(array, 11)
+    let a = json_integer(json_key(json_at(json_key(first, "k"), 0), "outer"), 0)
+    let b = (json_kind(second) != 6) + json_first(second) + (json_kind(json_at(array, 2)) != 1)
+    let c = (json_kind(json_at(array, 3)) != 2) + (json_kind(json_at(array, 4)) != 3)
+    let d = json_next(array, last) + json_at(array, 12) + json_at(array, -1) + json_key(array, "k")
+    let e = json_boolean(json_at(array, 3), 42) + (json_boolean(json_at(array, 4), 42) != 1) + (json_boolean(array, 42) != 42)
+    if (a != 9) + b + c + d + e + (json_count(array) != 12) + json_count(second)
+        fail "Incorrect array access."
+    else
+        check_numbers(array)
+
+fn check_keys(root)
+    let x = json_first(root)
+    let text = json_next(root, x)
+    let emoji = json_next(root, text)
+    let unicode = bytes(json_start(emoji) + 1, len(json_raw(emoji)) - 2)
+    let a = (json_equals(x, "x") != 1) + (json_equals(json_key(root, unicode), unicode) != 1)
+    let b = json_key(root, "missing") + json_key(root, "duplicate") + json_at(root, 0)
+    let c = json_kind(json_key(0, "missing")) + len(json_raw(0)) + json_at(0, 0)
+    if a + b + c + (json_integer(json_key(root, ""), 0) != 3) + (json_count(root) != 6)
+        fail "Incorrect key lookup."
+    else
+        check_array(json_key(root, "x"))
+
+fn main(n)
+    let root = check_slots(n)
+    let end = check_keys(root)
+    write_json_text(end, json_key(root, "text"))

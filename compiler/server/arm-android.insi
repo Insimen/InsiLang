@@ -1,0 +1,14 @@
+// Put the same freestanding model core in a 16 KiB aligned Android
+// shared library. The public symbol is insi_run.
+fn word(pos, value)
+    write_i64_le(pos,value)
+
+fn arm_runtime(pos, entry)
+    pos
+
+fn main(n)
+    let body = bytes(0,n)
+    if (n < 256) + (read_u32_le(body,0) != 0xA9BF7BFD)
+        fail "Expected an ARM64 server core."
+    else
+        finish(write_bytes(runtime_offset(0),body),0)

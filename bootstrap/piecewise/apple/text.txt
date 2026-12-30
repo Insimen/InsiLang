@@ -1,0 +1,5 @@
+entry(MODEL)
+constants(MODEL,1)
+constants(MODEL,2)
+select_pair(0)
+finish(0)

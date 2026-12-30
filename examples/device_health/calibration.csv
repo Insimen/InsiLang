@@ -1,0 +1,10 @@
+pattern,temperature_rise,vibration,airflow,motor_current
+normal,20,15,78,23
+normal,22,18,80,24
+normal,24,21,82,25
+cooling,72,21,18,32
+cooling,76,24,22,36
+cooling,80,27,26,40
+load,42,73,65,77
+load,45,77,68,81
+load,48,81,71,85

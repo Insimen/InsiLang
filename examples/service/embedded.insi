@@ -1,0 +1,50 @@
+// Private application boundary. Never accept this envelope from the
+// network. Only the trusted caller may supply a token and database.
+fn docs_publish(n)
+    let staged = put(901,1)
+    db_generation(0) + 1
+
+fn service_word(input: [byte],start,index)
+    put(1024 + index,read_i64_le(input,start + 8 * index))
+
+fn service_load(input: [byte],start,first,count)
+    if count <= 256
+        for i in 0..count with done = 0
+            service_word(input,start,first + i)
+    else
+        let half = count / 2
+        let head = service_load(input,start,first,half)
+        service_load(input,start,first + half,count - half)
+
+fn service_result(size)
+    if get(901)
+        db_export(size)
+    else
+        size
+
+fn service_run(input: [byte],request,db,token)
+    let length = put(1000,db)
+    let image = service_load(input,request,0,db / 8)
+    let count = put(512,token)
+    let secret = for i in 0..token with done = 0
+        put(513 + i,read(request + db + i))
+    let reply = service_request(request)
+    let end = service_result(reply)
+    let first = write_u32_le(end,reply)
+    let next = write_u32_le(first,end - reply)
+    write_bytes(next,"ISR1")
+
+fn main(n)
+    if n < 16
+        fail "Missing service envelope."
+    else
+        let input = bytes(0,n)
+        let request = read_u32_le(input,n - 16)
+        let db = read_u32_le(input,n - 12)
+        let token = read_u32_le(input,n - 8)
+        let magic = text_is(bytes(n - 4,4),"ISH1")
+        let bad = (request < 1) + (request > 65536) + (db < 32) + (db > 262144) + (db / 8 * 8 != db)
+        if bad + (magic != 1) + (token < 32) + (token > 64) + (request + db + token + 16 != n)
+            fail "Bad request, snapshot or key length."
+        else
+            service_run(input,request,db,token)

@@ -1,0 +1,677 @@
+// Build-time affine buffer profile. All source accesses are bounded.
+fn bp_token(i) -> [byte]
+    bytes(get(8 + i * 2), get(9 + i * 2))
+
+fn bp_name(j) -> [byte]
+    bytes(get(32 + j * 5), get(33 + j * 5))
+
+fn bp_width(j)
+    get(36 + j * 5)
+
+fn bp_mode(j)
+    get(35 + j * 5)
+
+fn bp_slot(j)
+    get(34 + j * 5)
+
+fn bp_number(p, n)
+    if n < 10
+        let b = send(p, n + 48)
+        p + 1
+    else
+        let q = bp_number(p, n / 10)
+        let b = send(q, n % 10 + 48)
+        q + 1
+
+fn bp_bad(message: [byte])
+    let p = copy8(0, "buffer profile line ")
+    let q = bp_number(p, get(3))
+    let end = copy8(copy8(q, ": "), message)
+    let nl = send(end, 10)
+    error(end + 1)
+
+fn bp_raw(s: [byte])
+    put(1, copy8(get(1), s))
+
+fn bp_num(n)
+    put(1, bp_number(get(1), n))
+
+fn bp_lf(n)
+    let p = get(1)
+    let b = send(p, 10)
+    put(1, p + 1)
+
+fn bp_start(n)
+    let a = bp_raw("fn buf_step_")
+    let b = bp_num(n)
+    let c = bp_raw("(n, p)")
+    let d = bp_lf(0)
+    let e = bp_raw("    buf_step_")
+    let f = bp_num(n + 1)
+    bp_raw("(n, ")
+
+// Leave room for the 19 library functions, final step and generated main
+// under the seed compiler's 256-function table. Moves/shares cost zero.
+fn bp_budget(n)
+    let total = get(16) + n
+    if total > 224
+        bp_bad("generated function budget exceeded")
+    else
+        put(16, total)
+
+fn bp_emit(verb: [byte], slot, extra, a, b, input)
+    let budget = bp_budget(1)
+    let start = bp_start(get(2))
+    let v = bp_raw(verb)
+    let open = bp_raw("(p, ")
+    let n = bp_num(slot)
+    let one = bp_extra(extra > 0, a)
+    let two = bp_extra(extra > 1, b)
+    let cnt = bp_input_arg(input)
+    let close = bp_raw("))")
+    let line = bp_lf(0)
+    put(2, get(2) + 1)
+
+fn bp_extra(enabled, n)
+    if enabled
+        let c = bp_raw(", ")
+        bp_num(n)
+    else
+        0
+
+fn bp_input_arg(enabled)
+    if enabled
+        bp_raw(", n")
+    else
+        0
+
+fn bp_letter(c)
+    c >= 97 && c <= 122
+
+fn bp_ident(text: [byte])
+    if len(text) > 0 && len(text) <= 24 && bp_letter(at(text, 0))
+        let ok = for i in 1..len(text) with valid = 1
+            valid && bp_char(at(text, i))
+        ok
+    else
+        0
+
+fn bp_char(c)
+    bp_letter(c) || c == 95 || c >= 48 && c <= 57
+
+fn bp_find(token)
+    let text = bp_token(token)
+    let n = get(0)
+    for i in 0..n with found = -1
+        bp_match(i, text, found)
+
+fn bp_match(i, text: [byte], old)
+    if same8(text, bp_name(i), 0)
+        i
+    else
+        old
+
+fn bp_cmd(k)
+    if k == 3 && bp_eq("inspect")
+        bp_inspect(0)
+    else
+        bp_builtin(k)
+
+fn bp_bind(t, slot, mode, width)
+    let n = get(0)
+    if n >= 128
+        bp_bad("too many names")
+    else
+        if bp_ident(bp_token(t)) && bp_find(t) == -1
+            let pos = 32 + n * 5
+            let s = put(pos, get(8 + 2 * t))
+            let len = put(pos + 1, get(9 + 2 * t))
+            let addr = put(pos + 2, slot)
+            let kind = put(pos + 3, mode)
+            let size = put(pos + 4, width)
+            let inc = put(0, n + 1)
+            n
+        else
+            bp_bad("invalid or reused name")
+
+fn bp_live(t)
+    let j = bp_find(t)
+    if j >= 0 && bp_mode(j) != 0
+        j
+    else
+        bp_bad("unknown or consumed name")
+
+fn bp_uses(slot)
+    let n = get(0)
+    for i in 0..n with refs = 0
+        refs + (bp_mode(i) != 0 && bp_slot(i) == slot)
+
+fn bp_free(slot)
+    if slot >= 4
+        bp_bad("more than four live regions")
+    else
+        if bp_uses(slot) == 0
+            slot
+        else
+            bp_free(slot + 1)
+
+fn bp_dec(i, max)
+    let txt = bp_token(i)
+    if len(txt) == 0 || len(txt) > 3 || span8(txt, 0, len(txt), 48, 57) != len(txt)
+        bp_bad("expected a decimal byte or capacity")
+    else
+        let v = for j in 0..len(txt) with total = 0
+            total * 10 + at(txt, j) - 48
+        if v <= max
+            v
+        else
+            bp_bad("constant outside range")
+
+fn bp_index(j)
+    let i = bp_dec(2, 63)
+    if i < bp_width(j)
+        i
+    else
+        bp_bad("index outside buffer")
+
+fn bp_open(is_input)
+    let len = bp_dec(2, 64)
+    let slot = bp_free(0)
+    let bind = bp_bind(1, slot, 1, len)
+    if is_input
+        bp_emit("sb_input", slot, 1, len, 0, 1)
+    else
+        bp_emit("sb_open", slot, 1, len, 0, 0)
+
+fn bp_set(n)
+    let j = bp_live(1)
+    if bp_mode(j) == 1
+        let i = bp_index(j)
+        let v = bp_dec(3, 255)
+        bp_emit("sb_set", bp_slot(j), 2, i, v, 0)
+    else
+        bp_bad("cannot write through a reader")
+
+fn bp_print(n)
+    let j = bp_live(1)
+    let i = bp_index(j)
+    bp_emit("sb_emit", bp_slot(j), 1, i, 0, 0)
+
+fn bp_handoff(action)
+    let j = bp_live(1)
+    let mode = bp_mode(j)
+    if action == 1 && mode != 1 || action == 2 && mode != 2
+        bp_bad("invalid handoff for this phase")
+    else
+        let addr = bp_slot(j)
+        let result = bp_bind(2, addr, bp_target_mode(action, mode), bp_width(j))
+        if action == 2
+            result
+        else
+            let drop = put(35 + j * 5, 0)
+            if action == 1
+                bp_emit("sb_freeze", addr, 0, 0, 0, 0)
+            else
+                result
+
+fn bp_target_mode(action, mode)
+    if action == 1
+        2
+    else
+        mode
+
+fn bp_close(n)
+    let j = bp_live(1)
+    let addr = bp_slot(j)
+    let drop = put(35 + j * 5, 0)
+    if bp_uses(addr) == 0
+        bp_emit("sb_close", addr, 0, 0, 0, 0)
+    else
+        0
+
+fn bp_eq(s: [byte])
+    same8(bp_token(0), s, 0)
+
+fn bp_builtin(k)
+    if k == 3 && bp_eq("open")
+        bp_open(0)
+    else
+        if k == 3 && bp_eq("input")
+            bp_open(1)
+        else
+            if k == 4 && bp_eq("set")
+                bp_set(0)
+            else
+                if k == 3 && bp_eq("emit")
+                    bp_print(0)
+                else
+                    if k == 2 && bp_eq("close")
+                        bp_close(0)
+                    else
+                        if k == 3 && bp_eq("freeze")
+                            bp_handoff(1)
+                        else
+                            if k == 3 && bp_eq("move")
+                                bp_handoff(0)
+                            else
+                                if k == 3 && bp_eq("share")
+                                    bp_handoff(2)
+                                else
+                                    bp_bad("unknown command or wrong arity")
+
+// Reader definition table: source name location, length and borrowed prefix
+// width in 1800..1847. Each reader lowers to an actual call with an integer
+// region handle. Templates only read indexed bytes and return one byte.
+fn bp_reader_base(id)
+    1800 + 3 * id
+
+fn bp_reader_name(id) -> [byte]
+    let word = bp_reader_base(id)
+    bytes(get(word), get(word + 1))
+
+fn bp_reader_equal(id, name: [byte], before)
+    if same8(name, bp_reader_name(id), 0)
+        id
+    else
+        before
+
+fn bp_reader_find(token)
+    let name = bp_token(token)
+    for id in 0..get(17) with old = -1
+        bp_reader_equal(id, name, old)
+
+fn bp_reader_start(k, indent)
+    if indent != 0 || get(19) != 0
+        bp_bad("reader declarations must precede the program")
+    else
+        if k != 3
+            bp_bad("expected reader NAME WIDTH")
+        else
+            if get(17) >= 16
+                bp_bad("more than sixteen reader definitions")
+            else
+                bp_reader_bind(bp_dec(2, 64))
+
+fn bp_reader_bind(width)
+    if width < 1
+        bp_bad("reader width must be at least one")
+    else
+        if bp_ident(bp_token(1)) && bp_reader_find(1) == -1
+            let id = get(17)
+            let word = bp_reader_base(id)
+            let a = put(word, get(10))
+            let b = put(word + 1, get(11))
+            let c = put(word + 2, width)
+            let nr = put(17, id + 1)
+            put(18, nr)
+        else
+            bp_bad("invalid or reused reader name")
+
+fn bp_reader_token(s: [byte])
+    same8(bp_token(1), s, 0)
+
+fn bp_reader_index(token, id)
+    let i = bp_dec(token, 63)
+    if i < get(bp_reader_base(id) + 2)
+        i
+    else
+        bp_bad("read outside the declared prefix")
+
+fn bp_reader_head(id)
+    let budget = bp_budget(1)
+    let a = bp_raw("fn buf_reader_")
+    let b = bp_num(id)
+    let c = bp_raw("(h)")
+    bp_lf(0)
+
+fn bp_reader_get(index)
+    let a = bp_raw("region_get(h, ")
+    let b = bp_num(index)
+    bp_raw(")")
+
+fn bp_reader_byte(id)
+    let index = bp_reader_index(2, id)
+    let head = bp_reader_head(id)
+    let spaces = bp_raw("    ")
+    let expr = bp_reader_get(index)
+    bp_lf(0)
+
+fn bp_reader_pair(id, larger)
+    let first = bp_reader_index(2, id)
+    let second = bp_reader_index(3, id)
+    let head = bp_reader_head(id)
+    let a = bp_raw("    let a = ")
+    let v = bp_reader_get(first)
+    let l = bp_lf(0)
+    let b = bp_raw("    let b = ")
+    let w = bp_reader_get(second)
+    let m = bp_lf(0)
+    bp_reader_select(larger)
+
+fn bp_text_line(s: [byte])
+    let x = bp_raw(s)
+    bp_lf(0)
+
+fn bp_reader_condition(larger)
+    if larger
+        bp_text_line("    if a > b")
+    else
+        bp_text_line("    if a < b")
+
+fn bp_reader_select(larger)
+    let condition = bp_reader_condition(larger)
+    let a = bp_text_line("        a")
+    let other = bp_text_line("    else")
+    bp_text_line("        b")
+
+fn bp_reader_check(k, id)
+    if bp_eq("return") == 0
+        bp_bad("reader body is read-only and must return a byte")
+    else
+        if k == 3 && bp_reader_token("byte")
+            bp_reader_byte(id)
+        else
+            if k == 4 && bp_reader_token("max")
+                bp_reader_pair(id, 1)
+            else
+                if k == 4 && bp_reader_token("min")
+                    bp_reader_pair(id, 0)
+                else
+                    bp_bad("reader return must be byte, min or max with indices")
+
+fn bp_reader_line(data: [byte], p, k)
+    let start = get(8)
+    if start - p != 4 || span8(data, p, start, 32, 32) != start
+        bp_bad("indent the reader return by four spaces")
+    else
+        let checked = bp_reader_check(k, get(18) - 1)
+        put(18, 0)
+
+fn bp_inspect(n)
+    let id = bp_reader_find(1)
+    if id < 0
+        bp_bad("unknown reader helper")
+    else
+        let j = bp_live(2)
+        if bp_width(j) < get(bp_reader_base(id) + 2)
+            bp_bad("buffer is shorter than the reader prefix")
+        else
+            bp_emit_call(id, bp_slot(j))
+
+fn bp_call_body(id, slot)
+    let a = bp_raw("    let result = buf_reader_")
+    let b = bp_num(id)
+    let c = bp_raw("(sb_handle(")
+    let d = bp_num(slot)
+    let e = bp_text_line("))")
+    bp_text_line("    let staged = send(p, result)")
+
+fn bp_emit_call(id, slot)
+    let budget = bp_budget(1)
+    let n = get(2)
+    let h = bp_fn("buf_step_", n)
+    let call = bp_call_body(id, slot)
+    let a = bp_raw("    buf_step_")
+    let e = bp_num(n + 1)
+    let f = bp_text_line("(n, p + 1)")
+    put(2, n + 1)
+
+// Bounded indentation stack: get(4) is the open branch count. Each frame
+// reserves 259 compile-time scratch words from 700: mode, binding count,
+// label ID, 128 incoming modes and 128 true-arm exit modes. Existing name,
+// slot and width entries are immutable. New names stay globally reserved
+// and must be consumed before leaving the arm that introduced them.
+fn bp_frame(depth)
+    700 + (depth - 1) * 259
+
+fn bp_mode_at(frame)
+    get(frame)
+
+fn bp_target(label: [byte], n)
+    let x = bp_raw(label)
+    let i = bp_num(n)
+    bp_raw("(n, p)")
+
+fn bp_fn(label: [byte], n)
+    let x = bp_raw("fn ")
+    let a = bp_target(label, n)
+    bp_lf(0)
+
+fn bp_jump(label: [byte], n)
+    let x = bp_raw("    ")
+    let a = bp_target(label, n)
+    bp_lf(0)
+
+fn bp_push_frame(n)
+    let depth = put(4, get(4) + 1)
+    let frame = bp_frame(depth)
+    let count = put(frame + 1, get(0))
+    let id = put(frame + 2, n)
+    let snap = for x in 0..count with last = 0
+        put(frame + 3 + x, bp_mode(x))
+    put(frame, 1)
+
+fn bp_begin_if(k)
+    if k != 4
+        bp_bad("expected if NAME INDEX BYTE")
+    else
+        if get(4) == 4
+            bp_bad("more than four nested decisions")
+        else
+            let j = bp_live(1)
+            let i = bp_index(j)
+            let v = bp_dec(3, 255)
+            let budget = bp_budget(4)
+            let n = get(2)
+            let pushed = bp_push_frame(n)
+            let f = bp_fn("buf_step_", n)
+            let pred = bp_predicate(bp_slot(j), i, v)
+            let arms = bp_arms(n)
+            put(2, n + 1)
+
+fn bp_predicate(slot, i, v)
+    let pred = bp_raw("    if region_get(sb_handle(")
+    let a = bp_num(slot)
+    let b = bp_raw("), ")
+    let c = bp_num(i)
+    let eq = bp_raw(") == ")
+    let d = bp_num(v)
+    bp_lf(0)
+
+fn bp_arms(n)
+    let deep = bp_raw("    ")
+    let arm = bp_jump("buf_step_", n + 1)
+    let otherwise = bp_raw("    else")
+    let lf = bp_lf(0)
+    let deep2 = bp_raw("    ")
+    bp_jump("buf_else_", n)
+
+fn bp_arm_locals(frame)
+    let active = for x in get(frame + 1)..get(0) with any = 0
+        any || bp_mode(x) != 0
+    if active
+        bp_bad("branch-local name must close before join")
+    else
+        0
+
+fn bp_restore(frame, x)
+    let save = put(frame + 131 + x, bp_mode(x))
+    put(35 + x * 5, get(frame + 3 + x))
+
+fn bp_else(frame, k)
+    if k != 1
+        bp_bad("expected else with no operands")
+    else
+        let locals = bp_arm_locals(frame)
+        let saved = for x in 0..get(frame + 1) with last = 0
+            bp_restore(frame, x)
+        let n = get(2)
+        let id = get(frame + 2)
+        let f = bp_fn("buf_step_", n)
+        let jump = bp_jump("buf_join_", id)
+        let label = bp_fn("buf_else_", id)
+        let target = bp_jump("buf_step_", n + 1)
+        let inc = put(2, n + 1)
+        put(frame, 2)
+
+fn bp_join(frame)
+    let locals = bp_arm_locals(frame)
+    let matched = for x in 0..get(frame + 1) with same = 1
+        same && bp_mode(x) == get(frame + 131 + x)
+    if matched == 0
+        bp_bad("branches disagree on live names at join")
+    else
+        let label = bp_fn("buf_join_", get(frame + 2))
+        let jump = bp_jump("buf_step_", get(2))
+        put(4, get(4) - 1)
+
+fn bp_top(k, indent)
+    if bp_eq("reader")
+        bp_reader_start(k, indent)
+    else
+        let started = put(19, 1)
+        if bp_eq("if")
+            if indent == 0
+                bp_begin_if(k)
+            else
+                bp_bad("if must start at the left margin")
+        else
+            if bp_eq("else")
+                bp_bad("else without matching if")
+            else
+                bp_cmd(k)
+
+fn bp_inside(k)
+    if bp_eq("if")
+        bp_begin_if(k)
+    else
+        if bp_eq("else")
+            bp_bad("else must align with its if")
+        else
+            bp_cmd(k)
+
+fn bp_route(k, indent)
+    let depth = get(4)
+    if depth == 0
+        bp_top(k, indent)
+    else
+        let frame = bp_frame(depth)
+        if indent == 4 * depth
+            bp_inside(k)
+        else
+            if indent > 4 * depth
+                bp_bad("indent branch commands by four spaces")
+            else
+                if bp_mode_at(frame) == 1
+                    if indent == 4 * (depth - 1) && bp_eq("else")
+                        bp_else(frame, k)
+                    else
+                        bp_bad("expected else before leaving true arm")
+                else
+                    let joined = bp_join(frame)
+                    bp_route(k, indent)
+
+fn bp_branch_line(data: [byte], p, k)
+    let start = get(8)
+    let indent = start - p
+    if get(4) == 0
+        bp_top(k, indent)
+    else
+        if indent % 4 == 0 && span8(data, p, start, 32, 32) == start
+            bp_route(k, indent)
+        else
+            bp_bad("indent branch commands by four spaces")
+
+fn bp_routed_line(data: [byte], p, k)
+    if get(18) != 0
+        bp_reader_line(data, p, k)
+    else
+        if get(17) != 0 && get(19) == 0 && get(8) != p
+            bp_bad("reader body must contain exactly one return")
+        else
+            bp_branch_line(data, p, k)
+
+fn bp_finish_branches(n)
+    let depth = get(4)
+    if depth == 0
+        0
+    else
+        let frame = bp_frame(depth)
+        if bp_mode_at(frame) == 1
+            bp_bad("expected else before end of program")
+        else
+            let joined = bp_join(frame)
+            bp_finish_branches(0)
+
+fn bp_ws(c)
+    c == 32 || c == 9 || c == 13
+
+fn bp_wordend(data: [byte], p, end)
+    if p == end || bp_ws(at(data, p))
+        p
+    else
+        bp_wordend(data, p + 1, end)
+
+fn bp_tokens(data: [byte], p, end, count)
+    if p == end
+        count
+    else
+        if bp_ws(at(data, p))
+            bp_tokens(data, p + 1, end, count)
+        else
+            if count == 4
+                bp_bad("too many tokens")
+            else
+                let next = bp_wordend(data, p + 1, end)
+                let a = put(8 + count * 2, p)
+                let b = put(9 + count * 2, next - p)
+                bp_tokens(data, next, end, count + 1)
+
+fn bp_line(data: [byte], p, end)
+    let slash = find8(data, p, end, 47)
+    if slash < end && (slash + 1 >= end || at(data, slash + 1) != 47)
+        bp_bad("unexpected slash")
+    else
+        let k = bp_tokens(data, p, slash, 0)
+        if k > 0
+            bp_routed_line(data, p, k)
+        else
+            0
+
+fn bp_lines(data: [byte], p)
+    if p < len(data)
+        let end = find8(data, p, len(data), 10)
+        let line = put(3, get(3) + 1)
+        if line > 128 || end - p > 192
+            bp_bad("program or line too long")
+        else
+            let done = bp_line(data, p, end)
+            bp_lines(data, end + 1)
+    else
+        0
+
+fn bp_finish(n)
+    if bp_uses(0) + bp_uses(1) + bp_uses(2) + bp_uses(3) != 0
+        bp_bad("unclosed buffer name")
+    else
+        let a = bp_raw("fn buf_step_")
+        let b = bp_num(get(2))
+        let c = bp_raw("(n, p)")
+        let d = bp_lf(0)
+        let e = bp_raw("    p")
+        let f = bp_lf(0)
+        let g = bp_raw("fn main(n)")
+        let h = bp_lf(0)
+        let i = bp_raw("    buf_step_0(n, 0)")
+        bp_lf(0)
+
+fn main(n)
+    if n > 8192
+        bp_bad("source exceeds 8192 bytes")
+    else
+        let parsed = bp_lines(bytes(0, n), 0)
+        if get(18) != 0
+            bp_bad("reader is missing its byte return")
+        else
+            let branches = bp_finish_branches(0)
+            bp_finish(0)

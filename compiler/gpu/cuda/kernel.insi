@@ -1,0 +1,278 @@
+// Emit the CUDA driver's PTX 7.0 intermediate representation. The
+// linker places this NUL-terminated image beside the generated host.
+// All tensor addresses are 64-bit global addresses, including peer
+// mappings. No host pointer, descriptor or shape table is dereferenced.
+fn ptx_line(pos, text: [byte])
+    write_lf(write_bytes(pos,text))
+
+fn ptx_op(pos, text: [byte])
+    write_lf(write_byte(write_bytes(pos,text),59))
+
+fn ptx_index(pos, prefix: [byte], value, suffix: [byte])
+    ptx_op(write_int(write_bytes(pos,prefix),value),suffix)
+
+fn ptx_param(pos, index)
+    let before = write_bytes(pos,".param .u64 arg")
+    write_byte(write_int(before,index),44 - 3 * (index == 7))
+
+fn ptx_load_param(pos, index)
+    let dst = write_int(write_bytes(pos,"ld.param.u64 d"),index)
+    ptx_index(dst,",[arg",index,"]")
+
+fn ptx_case(pos, op, label: [byte])
+    let check = ptx_index(pos,"setp.eq.u32 p0,r2,",op,"")
+    ptx_op(write_bytes(check,"@p0 bra.uni "),label)
+
+// ABI registers d0..d7 hold C, A, B, M, K, N, op and auxiliary bits.
+// A block has 256 lanes. Only the dispatch code is shared by the
+// vector, matrix and row paths. Their temporary registers can overlap.
+fn resident_kernel(pos)
+    let version = ptx_line(pos,".version 7.0")
+    let arch = ptx_line(version,".target sm_70")
+    let abi = ptx_line(arch,".address_size 64")
+    let name = write_bytes(abi,".visible .entry resident(")
+    let fields = for i in 0..8 with cursor = name
+        ptx_param(cursor,i)
+    let block = ptx_line(fields,".reqntid 256,1,1 {")
+    let registers = ptx_op(block,".reg .pred p<12>; .reg .b32 r<32>; .reg .b64 d<40>; .reg .f32 f<16>")
+    let shared = ptx_op(registers,".shared .align 16 .b8 tile[2176]")
+    let loaded = for i in 0..8 with cursor = shared
+        ptx_load_param(cursor,i)
+    let code = ptx_dispatch(loaded)
+    write_byte(ptx_line(code,"}"),0)
+
+fn ptx_dispatch(pos)
+    let lanes = ptx_op(pos,"mov.u32 r0,%tid.x; mov.u32 r1,%ctaid.x")
+    let op = ptx_op(lanes,"cvt.u32.u64 r2,d6; cvt.u32.u64 r3,d7; mov.b32 f0,r3")
+    let abt = ptx_case(op,0,"matrix")
+    let ab = ptx_case(abt,14,"matrix")
+    let atb = ptx_case(ab,19,"matrix")
+    let softmax = ptx_case(atb,10,"reduce")
+    let sum = ptx_case(softmax,11,"reduce")
+    let loss = ptx_case(sum,21,"reduce")
+    let flat = ptx_vector(loss)
+    let matrix = ptx_gemm(flat)
+    ptx_rows(matrix)
+
+// Pointwise kernels support exact aliasing. Transpose and the two
+// pitched copies need non-overlapping input and output ranges.
+fn ptx_vector(pos)
+    let block = ptx_op(pos,"mul.wide.u32 d8,r1,256; cvt.u64.u32 d9,r0; add.u64 d8,d8,d9")
+    let guard = ptx_op(block,"mul.lo.u64 d10,d3,d5; setp.ge.u64 p0,d8,d10; @p0 ret")
+    let relative = ptx_op(guard,"shl.b64 d11,d8,2; add.u64 d12,d0,d11; add.u64 d13,d1,d11")
+    let fill = ptx_case(relative,16,"fill")
+    let check = ptx_case(fill,24,"finite")
+    let pitch = ptx_op(check,"setp.ge.u32 p0,r2,22; @p0 bra.uni pitch")
+    let value = ptx_op(pitch,"ld.global.f32 f1,[d13]")
+    let greater = ptx_op(value,"setp.ge.u32 p0,r2,12; @p0 bra.uni views")
+    let scale = ptx_case(greater,3,"scale")
+    let relu = ptx_case(scale,4,"relu")
+    let log = ptx_case(relu,7,"logarithm")
+    let root = ptx_case(log,8,"inverse")
+    let shift = ptx_case(root,9,"shift")
+    ptx_pointwise(shift)
+
+fn ptx_pointwise(pos)
+    let rhs = ptx_op(pos,"add.u64 d14,d2,d11; ld.global.f32 f2,[d14]")
+    let plus = ptx_case(rhs,1,"plus")
+    let times = ptx_case(plus,2,"times")
+    let minus = ptx_case(times,6,"minus")
+    let mask = ptx_op(minus,"setp.gt.f32 p0,f1,0f00000000; selp.f32 f1,f2,0f00000000,p0; bra.uni store")
+    let add = ptx_op(mask,"plus: add.rn.f32 f1,f1,f2; bra.uni store")
+    let mul = ptx_op(add,"times: mul.rn.f32 f1,f1,f2; bra.uni store")
+    let sub = ptx_op(mul,"minus: sub.rn.f32 f1,f1,f2; bra.uni store")
+    let scale = ptx_op(sub,"scale: mul.rn.f32 f1,f1,f0; bra.uni store")
+    let relu = ptx_op(scale,"relu: max.f32 f1,f1,0f00000000; bra.uni store")
+    let log = ptx_op(relu,"logarithm: lg2.approx.f32 f1,f1; mul.rn.f32 f1,f1,0f3F317218; bra.uni store")
+    let root = ptx_op(log,"inverse: rsqrt.approx.f32 f1,f1; bra.uni store")
+    let shift = ptx_op(root,"shift: add.rn.f32 f1,f1,f0; bra.uni store")
+    let fill = ptx_op(shift,"fill: mov.f32 f1,f0; bra.uni store")
+    ptx_views(fill)
+
+// For the two row-broadcast operations B has just M entries.
+// Op 18 masks a query strip after its scores have been scaled.
+fn ptx_views(pos)
+    let start = ptx_line(pos,"views:")
+    let copy = ptx_case(start,15,"store")
+    let update = ptx_case(copy,20,"accumulate")
+    let row = ptx_op(update,"div.u64 d14,d8,d5; rem.u64 d15,d8,d5")
+    let transpose = ptx_case(row,17,"transpose")
+    let mask = ptx_case(transpose,18,"causal")
+    let broadcast = ptx_op(mask,"shl.b64 d16,d14,2; add.u64 d16,d2,d16; ld.global.f32 f2,[d16]")
+    let product = ptx_case(broadcast,12,"times")
+    let minus = ptx_op(product,"bra.uni minus")
+    let divide = ptx_op(minus,"causal: add.u64 d14,d14,d7; setp.gt.u64 p0,d15,d14; @p0 mov.f32 f1,0fFF7FFFFF")
+    let finish = ptx_op(divide,"bra.uni store")
+    let index = ptx_op(finish,"transpose: mul.lo.u64 d16,d15,d3; add.u64 d16,d16,d14")
+    let address = ptx_op(index,"shl.b64 d16,d16,2; add.u64 d12,d0,d16; bra.uni store")
+    let sgd = ptx_op(address,"accumulate: ld.global.f32 f2,[d12]; fma.rn.f32 f1,f0,f1,f2; bra.uni store")
+    ptx_pitch(sgd)
+
+fn ptx_pitch(pos)
+    let row = ptx_op(pos,"pitch: div.u64 d14,d8,d5; rem.u64 d15,d8,d5")
+    let index = ptx_op(row,"mul.lo.u64 d16,d14,d4; add.u64 d16,d16,d15; shl.b64 d16,d16,2")
+    let stride = ptx_op(index,"setp.eq.u32 p0,r2,22; @p0 add.u64 d13,d1,d16; @!p0 add.u64 d12,d0,d16")
+    let src = ptx_op(stride,"ld.global.f32 f1,[d13]")
+    let store = ptx_op(src,"store: st.global.f32 [d12],f1; ret")
+    // All exponent bits set denotes either infinity or a NaN. Only
+    // exceptional lanes need to touch the shared status word.
+    let word = ptx_op(store,"finite: ld.global.u32 r4,[d13]; and.b32 r4,r4,0x7F800000")
+    ptx_op(word,"setp.eq.u32 p0,r4,0x7F800000; @p0 red.global.or.b32 [d0],1; ret")
+
+// Ops 0, 14 and 19 compute A B^T, A B and C += alpha A^T B.
+// Block order is row-major by 16 x 16 output tiles. Every thread
+// reaches both barriers, even on partial edges. Each fetched FP32
+// value, including a peer read, can feed 16 adjacent output lanes.
+fn ptx_gemm(pos)
+    let start = ptx_line(pos,"matrix:")
+    let left = ptx_op(start,"setp.eq.u32 p1,r2,19; setp.eq.u32 p2,r2,0")
+    let cols = ptx_op(left,"add.u64 d8,d5,15; shr.u64 d8,d8,4; cvt.u64.u32 d9,r1")
+    let row = ptx_op(cols,"div.u64 d14,d9,d8; rem.u64 d15,d9,d8")
+    let origins = ptx_op(row,"shl.b64 d8,d14,4; shl.b64 d9,d15,4")
+    let local = ptx_op(origins,"and.b32 r4,r0,15; shr.u32 r5,r0,4")
+    let xy = ptx_op(local,"cvt.u64.u32 d10,r4; cvt.u64.u32 d11,r5")
+    let output = ptx_op(xy,"add.u64 d12,d8,d11; add.u64 d13,d9,d10")
+    let addresses = ptx_tile_global(output)
+    let shared = ptx_tile_shared(addresses)
+    let loop = ptx_tile_loop(shared)
+    ptx_tile_result(loop)
+
+// Always read contiguous columns across a half warp. Transposed
+// inputs use a transposed shared tile instead of strided global reads.
+// p1 selects transposed A and p2 selects transposed B.
+fn ptx_tile_global(pos)
+    let normal = ptx_op(pos,"mad.lo.u64 d20,d12,d4,d10; mad.lo.u64 d21,d11,d5,d13")
+    let swapped = ptx_op(normal,"add.u64 d14,d8,d10; add.u64 d15,d9,d11")
+    let transpose = ptx_op(swapped,"@p1 mad.lo.u64 d20,d11,d3,d14; @p2 mad.lo.u64 d21,d15,d4,d10")
+    let check = ptx_op(transpose,"selp.b64 d14,d14,d12,p1; selp.b64 d15,d15,d13,p2")
+    let valid = ptx_op(check,"setp.lt.u64 p3,d14,d3; setp.lt.u64 p4,d15,d5")
+    let k_start = ptx_op(valid,"selp.b64 d16,d11,d10,p1; selp.b64 d17,d10,d11,p2")
+    let step = ptx_op(k_start,"selp.b64 d18,d3,1,p1; selp.b64 d19,1,d5,p2")
+    let bytes = ptx_op(step,"shl.b64 d18,d18,6; shl.b64 d19,d19,6")
+    let a = ptx_op(bytes,"shl.b64 d20,d20,2; add.u64 d20,d1,d20")
+    ptx_op(a,"shl.b64 d21,d21,2; add.u64 d21,d2,d21")
+
+// One extra word per row keeps columns on different shared banks.
+// r7/r8 address the start of the output's row and column. r9/r10
+// address each thread's own elements within the two staging tiles.
+fn ptx_tile_shared(pos)
+    let base = ptx_op(pos,"mov.u32 r6,tile; shl.b32 r11,r4,2; shl.b32 r12,r5,2")
+    let reads = ptx_op(base,"mad.lo.u32 r7,r5,68,r6; add.u32 r8,r6,r11; add.u32 r8,r8,1088")
+    let offsets = ptx_op(reads,"add.u32 r13,r7,r11; mad.lo.u32 r14,r4,68,r6; add.u32 r14,r14,r12")
+    ptx_op(offsets,"selp.b32 r9,r14,r13,p1; selp.b32 r10,r14,r13,p2; add.u32 r10,r10,1088")
+
+fn ptx_tile_loop(pos)
+    let start = ptx_op(pos,"mov.f32 f1,0f00000000; mov.u64 d22,0")
+    let edges = ptx_op(start,"step: setp.lt.and.u64 p5,d16,d4,p3; setp.lt.and.u64 p6,d17,d4,p4")
+    let zero = ptx_op(edges,"mov.f32 f2,0f00000000; mov.f32 f3,0f00000000")
+    let load = ptx_op(zero,"@p5 ld.global.f32 f2,[d20]; @p6 ld.global.f32 f3,[d21]")
+    let stage = ptx_op(load,"st.shared.f32 [r9],f2; st.shared.f32 [r10],f3; bar.sync 0")
+    let dot = for k in 0..16 with cursor = stage
+        ptx_madd(cursor,k)
+    let next = ptx_op(dot,"bar.sync 0; add.u64 d16,d16,16; add.u64 d17,d17,16; add.u64 d22,d22,16")
+    let ptr = ptx_op(next,"add.u64 d20,d20,d18; add.u64 d21,d21,d19")
+    ptx_op(ptr,"setp.lt.u64 p7,d22,d4; @p7 bra.uni step")
+
+fn ptx_madd(pos, k)
+    let a = ptx_index(pos,"ld.shared.f32 f2,[r7+",4 * k,"]")
+    let b = ptx_index(a,"ld.shared.f32 f3,[r8+",68 * k,"]")
+    ptx_op(b,"fma.rn.f32 f1,f2,f3,f1")
+
+fn ptx_tile_result(pos)
+    let guard = ptx_op(pos,"setp.ge.u64 p8,d12,d3; setp.ge.or.u64 p8,d13,d5,p8; @p8 ret")
+    let dest = ptx_op(guard,"mad.lo.u64 d23,d12,d5,d13; shl.b64 d23,d23,2; add.u64 d23,d0,d23")
+    let update = ptx_op(dest,"@p1 ld.global.f32 f4,[d23]; @p1 fma.rn.f32 f1,f0,f1,f4")
+    ptx_op(update,"st.global.f32 [d23],f1; ret")
+
+// Ops 10, 11 and 21 use one block per row. Threads stride over
+// columns, fold within warps, then share just eight partial results.
+// p1 selects cross-entropy, p2 selects an ordinary sum, p3 selects
+// the row's first thread. All 256 threads take part in the reductions.
+fn ptx_rows(pos)
+    let start = ptx_op(pos,"reduce: setp.eq.u32 p1,r2,21; setp.eq.u32 p2,r2,11; setp.eq.u32 p3,r0,0")
+    let ids = ptx_op(start,"cvt.u64.u32 d8,r0; cvt.u64.u32 d9,r1; selp.b64 d10,d5,d4,p1")
+    let row_a = ptx_op(ids,"mul.lo.u64 d11,d9,d10; shl.b64 d11,d11,2; add.u64 d11,d1,d11")
+    let row_c = ptx_op(row_a,"mul.lo.u64 d12,d9,d5; shl.b64 d12,d12,2; add.u64 d12,d0,d12")
+    let warp = ptx_op(row_c,"and.b32 r4,r0,31; shr.u32 r5,r0,5; mov.u32 r6,tile")
+    let addr = ptx_op(warp,"mad.lo.u32 r7,r5,4,r6; mad.lo.u32 r8,r4,4,r6")
+    let leaders = ptx_op(addr,"setp.eq.u32 p8,r4,0; setp.lt.u32 p9,r4,8; @p2 bra.uni total")
+    let maximum = ptx_maximum(leaders)
+    let sum = ptx_total(maximum)
+    let loss = ptx_loss(sum)
+    ptx_normalize(loss)
+
+fn ptx_row_value(pos)
+    let off = ptx_op(pos,"shl.b64 d14,d13,2; add.u64 d15,d11,d14")
+    ptx_op(off,"ld.global.f32 f2,[d15]")
+
+fn ptx_exponent(pos)
+    let log2 = ptx_op(pos,"sub.rn.f32 f2,f2,f5; mul.rn.f32 f2,f2,0f3FB8AA3B")
+    ptx_op(log2,"ex2.approx.f32 f2,f2")
+
+fn ptx_maximum(pos)
+    let init = ptx_op(pos,"mov.f32 f1,0fFF7FFFFF; mov.u64 d13,d8")
+    let guard = ptx_op(init,"findmax: setp.ge.u64 p0,d13,d10; @p0 bra maxrow")
+    let value = ptx_row_value(guard)
+    let update = ptx_op(value,"max.f32 f1,f1,f2; add.u64 d13,d13,256; bra findmax")
+    let done = ptx_line(update,"maxrow:")
+    let result = ptx_reduce(done,1)
+    ptx_op(result,"mov.f32 f5,f1")
+
+// Compensate the serial additions within each lane. Explicit rounding
+// prevents the driver from contracting the error-recovery operations.
+fn ptx_total(pos)
+    let init = ptx_op(pos,"total: mov.f32 f1,0f00000000; mov.f32 f3,0f00000000; mov.u64 d13,d8")
+    let guard = ptx_op(init,"addrow: setp.ge.u64 p0,d13,d10; @p0 bra sumrow")
+    let value = ptx_row_value(guard)
+    let plain = ptx_op(value,"@p2 bra.uni accumulate_row")
+    let exp = ptx_exponent(plain)
+    let adjust = ptx_op(exp,"accumulate_row: sub.rn.f32 f2,f2,f3; add.rn.f32 f4,f1,f2")
+    let error = ptx_op(adjust,"sub.rn.f32 f3,f4,f1; sub.rn.f32 f3,f3,f2; mov.f32 f1,f4")
+    let next = ptx_op(error,"add.u64 d13,d13,256; bra addrow")
+    let done = ptx_line(next,"sumrow:")
+    let result = ptx_reduce(done,0)
+    let normalized = ptx_op(result,"@!p2 bra.uni logits")
+    ptx_op(normalized,"@p3 st.global.f32 [d12],f1; ret")
+
+fn ptx_shuffle(pos, distance, maximum)
+    let peer = ptx_index(pos,"shfl.sync.bfly.b32 f2,f1,",distance,",31,0xffffffff")
+    if maximum
+        ptx_op(peer,"max.f32 f1,f1,f2")
+    else
+        ptx_op(peer,"add.rn.f32 f1,f1,f2")
+
+fn ptx_identity(pos, maximum)
+    if maximum
+        ptx_op(pos,"mov.f32 f1,0fFF7FFFFF")
+    else
+        ptx_op(pos,"mov.f32 f1,0f00000000")
+
+fn ptx_reduce(pos, maximum)
+    let strides = [16,8,4,2,1]
+    let warp = for i in 0..5 with cursor = pos
+        ptx_shuffle(cursor,at(strides,i),maximum)
+    let send = ptx_op(warp,"@p8 st.shared.f32 [r7],f1; bar.sync 0")
+    let zero = ptx_identity(send,maximum)
+    let read = ptx_op(zero,"@p9 ld.shared.f32 f1,[r8]; bar.sync 0")
+    let block = for i in 2..5 with cursor = read
+        ptx_shuffle(cursor,at(strides,i),maximum)
+    ptx_op(block,"shfl.sync.idx.b32 f1,f1,0,31,0xffffffff")
+
+// Keep the label logit until after the loss has been computed. Op 21
+// writes one loss at C and replaces logits at A with p - one_hot(y).
+// Subtract the target before adding log(sum) to retain tied-logit loss.
+fn ptx_loss(pos)
+    let start = ptx_op(pos,"logits: mov.f32 f6,f1; @!p1 bra.uni normalize")
+    let target = ptx_op(start,"shl.b64 d16,d7,2; add.u64 d16,d11,d16; @p3 ld.global.f32 f7,[d16]")
+    let ln = ptx_op(target,"@p3 lg2.approx.f32 f8,f6; @p3 mul.rn.f32 f8,f8,0f3F317218")
+    let loss = ptx_op(ln,"@p3 sub.rn.f32 f7,f5,f7; @p3 add.rn.f32 f8,f8,f7")
+    ptx_op(loss,"@p3 st.global.f32 [d12],f8; bar.sync 0; mov.u64 d12,d11")
+
+fn ptx_normalize(pos)
+    let init = ptx_op(pos,"normalize: mov.u64 d13,d8")
+    let guard = ptx_op(init,"probability: setp.ge.u64 p0,d13,d10; @p0 ret")
+    let score = ptx_row_value(guard)
+    let exp = ptx_exponent(score)
+    let scale = ptx_op(exp,"div.rn.f32 f9,f2,f6; setp.eq.and.u64 p4,d13,d7,p1")
+    let derivative = ptx_op(scale,"@p4 sub.rn.f32 f9,f9,0f3F800000; add.u64 d16,d12,d14")
+    ptx_op(derivative,"st.global.f32 [d16],f9; add.u64 d13,d13,256; bra probability")

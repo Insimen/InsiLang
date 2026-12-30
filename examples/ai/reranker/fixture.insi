@@ -1,0 +1,23 @@
+// Produce a deterministic 64-candidate, 128-lane synthetic request.
+// Control is one unsigned byte for the query count.
+fn main(n)
+    if n != 1
+        fail "Expected one query-count byte."
+    else
+        let queries = read(0)
+        if queries < 1 || queries > 32
+            fail "Query count must be 1 to 32."
+        else
+            let p = copy8(0, "IRK1")
+            let dims = write_byte(write_byte(p, 128), 0)
+            let side = write_byte(write_byte(dims, 64), queries)
+            let lanes = (64 + queries) * 128
+            let seed = for i in 0..lanes with state = 2049
+                rr_fixture_step(side + i, state)
+            side + lanes
+
+fn rr_fixture_step(pos, state)
+    let next = (1664525 * state + 1013904223) % 4294967296
+    let byte = (next / 65536) % 256
+    let written = send(pos, byte)
+    next

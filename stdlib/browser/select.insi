@@ -1,0 +1,120 @@
+// Optional streaming selector engine. Compile a bounded chain of simple
+// selectors once. Each open ancestor has two bits per component. This
+// avoids backtracking through all matching ancestor combinations.
+//
+// During a query, 8198 stores the component count and 8199 stores the
+// base of 330 temporary words immediately after the last node.
+// Base..3 hold next node, limit, depth and final state mask. Base + 4
+// holds 16 descriptors of four words each. Base + 68 holds 129 frames.
+fn html_q_cursor(pos, end, mode)
+    if pos == end
+        end
+    else
+        let c = read(pos)
+        if (html_space(c) == mode) * ((c != 62) + mode)
+            html_q_cursor(pos + 1,end,mode)
+        else
+            pos
+
+fn html_q_part(pos, end, count, child, factor)
+    let limit = html_q_cursor(pos,end,0)
+    if (count >= 16) + (limit <= pos) + (limit - pos > 128)
+        fail "Expected 1 through 16 HTML selector components."
+    else
+        let slot = get(8199) + 4 + count * 4
+        let sel = bytes(pos,limit - pos)
+        let pair = put(slot,html_pair(pos,limit))
+        let boundary = put(slot + 1,html_marker(sel,0))
+        let axis = put(slot + 2,child)
+        let weight = put(slot + 3,factor)
+        let next = html_q_cursor(limit,end,1)
+        if next == end
+            let top = put(get(8199) + 3,factor * 2)
+            put(8198,count + 1)
+        else
+            let direct = read(next) == 62
+            html_q_part(html_q_cursor(next + direct,end,1),end,count + 1,direct,factor * 4)
+
+// Digit 0 means absent, 1 means an ancestor matched and 2 or 3 mean
+// the immediate parent matched. A '>' transition requires 2 or 3.
+fn html_q_digit(state, factor)
+    let digits = state / factor
+    digits - digits / 4 * 4
+
+fn html_q_match(id, slot)
+    html_matches(id,html_view(get(slot)),get(slot + 1))
+
+fn html_q_transition(id, slot, prior)
+    let factor = get(slot + 3)
+    let inherit = html_q_digit(prior,factor) > 0
+    if factor == 1
+        inherit + 2 * html_q_match(id,slot)
+    else
+        if html_q_digit(prior,factor / 4) > get(slot + 2)
+            factor * (inherit + 2 * html_q_match(id,slot))
+        else
+            factor * inherit
+
+fn html_q_parent(base, depth, parent)
+    if get(base + 68 + 2 * depth) == parent
+        depth
+    else
+        if depth <= 0
+            fail "Invalid HTML query cursor."
+        else
+            html_q_parent(base,depth - 1,parent)
+
+fn html_q_step(id, found, base)
+    if found + (html_kind(id) != 1)
+        found
+    else
+        let depth = html_q_parent(base,get(base + 2),html_parent(id))
+        let frame = base + 68 + 2 * depth
+        let prior = get(frame + 1)
+        let state = for i in 0..get(8198) with value = 0
+            value + html_q_transition(id,base + 4 * i + 4,prior)
+        let next = put(base + 2,depth + 1)
+        let node = put(frame + 2,id)
+        let saved = put(frame + 3,state)
+        id * (state >= get(base + 3))
+
+fn html_q_walk(start, count, base)
+    if count <= 32
+        for i in 0..count with found = 0
+            html_q_step(start + i,found,base)
+    else
+        let half = count / 2
+        let first = html_q_walk(start,half,base)
+        if first
+            first
+        else
+            html_q_walk(start + half,count - half,base)
+
+fn html_query_next(n)
+    let base = get(8199)
+    if base == 0
+        0
+    else
+        let start = get(base)
+        let next = html_q_walk(start,get(base + 1) - start + 1,base)
+        if next
+            let cursor = put(base,next + 1)
+            next
+        else
+            put(8199,0)
+
+fn html_query(root, start, count)
+    let base = 8200 + 4 * get(8192)
+    if (base + 330 > get(8196)) + (count < 1) + (count > 1024)
+        fail "Insufficient tree space or invalid selector length."
+    else
+        let valid = bytes(start,count)
+        let stop = start + len(valid)
+        let temp = put(8199,base)
+        let begin = put(base,root + 1)
+        let end = put(base + 1,html_last(root))
+        let depth = put(base + 2,0)
+        let frame = put(base + 68,root)
+        let initial = put(base + 69,0)
+        let rules = html_q_part(html_q_cursor(start,stop,1),stop,0,0,1)
+        html_query_next(0)

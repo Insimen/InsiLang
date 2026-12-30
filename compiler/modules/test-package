@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Real native/WASI package output and reproducibility contract. No network.
+set -euo pipefail
+export LC_ALL=C
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+build=$root/compiler/modules/build
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd -- "$work"
+package=project/insi.package
+cp -R "$root/examples/modules/package" project
+cp -R project moved
+reject() {
+    local token=$1; shift
+    local rc=0
+    "$build" "$@" >stdout 2>stderr || rc=$?
+    [[ $rc -eq 2 && ! -s stdout ]]
+    grep -Fq -- "$token" stderr
+}
+"$build" --package "$package" -o app
+"$build" -o flat project/{number,app}.insi
+cmp app flat
+./app </dev/null | cmp - <(printf '\052')
+"$build" --package "$package" --write-lock -o inu.lock
+"$build" --package moved/insi.package --write-lock -o moved.lock
+cmp inu.lock moved.lock
+"$build" --package moved/insi.package --locked inu.lock -o moved-app
+cmp app moved-app
+grep -Ex 'compiler [a-f0-9]{64}' inu.lock
+grep -Ex '[a-f0-9]{64}  number\.insi' inu.lock
+! grep -F "$work" inu.lock
+
+# The exact selected target and raw bytes are locked, not a normalized guess.
+sed 's/target linux-x64/target wasi/' "$package" > project/wasi.package
+reject 'lock does not match' --package project/wasi.package --locked inu.lock -o none
+"$build" --package project/wasi.package --write-lock -o wasi.lock
+"$build" --package project/wasi.package --locked wasi.lock -o app.wasm
+"$build" --target wasi -o flat.wasm project/{number,app}.insi
+cmp app.wasm flat.wasm
+node --no-warnings -e '
+const { WASI }=require("node:wasi"),fs=require("node:fs");
+(async()=>{const w=new WASI({version:"preview1",returnOnExit:true});
+const m=await WebAssembly.compile(fs.readFileSync(process.argv[1]));
+const i=await WebAssembly.instantiate(m,{wasi_snapshot_preview1:w.wasiImport});
+process.exitCode=w.start(i);})().catch(e=>{console.error(e);process.exitCode=1;});' \
+    app.wasm </dev/null | cmp - <(printf '\052')
+grep -Ex 'wasm [a-f0-9]{64}' wasi.lock
+printf '# just a comment\n' >> moved/insi.package
+reject 'lock does not match' --package moved/insi.package --locked inu.lock -o none
+cp "$package" moved/insi.package
+sed 's/+ 42/+ 43/' project/number.insi > moved/number.insi
+reject 'lock does not match' --package moved/insi.package --locked inu.lock -o none
+sed -i 's/^compiler .*/compiler bad/' moved.lock
+reject 'lock does not match' --package "$package" --locked moved.lock -o none
+
+# Fail before publishing on effective toolchain changes with identical package.
+mkdir -p other/{compiler/modules,compiler/seeds,stdlib/native}
+cp "$build" "$root/compiler/modules/"{modules,package,locations}.insi other/compiler/modules/
+cp "$root/compiler/seeds/"{SHA256SUMS,insic-linux-x64.hex} other/compiler/seeds/
+cp "$root/stdlib/native/io.insi" other/stdlib/native/
+printf '// changed resolver recipe\n' >> other/compiler/modules/modules.insi
+original=$build
+build=$work/other/compiler/modules/build
+reject 'lock does not match' --package "$package" --locked inu.lock -o none
+build=$original
+
+# Exact native/module diagnostics still point to the current source file.
+printf '%b' 'module app\r\nuse number\r\n// comment\r\nfn main(n)\r\n    "b" + n\r\n' > moved/app.insi
+reject 'moved/app.insi:5: compiler error E16' --package moved/insi.package -o none
+reject 'moved/app.insi:5: compiler error E16' --package moved/insi.package --write-lock -o none
+printf '%b' 'module app\nuse number\nfn main(n)\n    number.no_such_export(n)\n' > moved/app.insi
+reject 'moved/app.insi:4:12: module error 31' --package moved/insi.package -o none
+reject 'output already exists' --package "$package" --write-lock -o inu.lock
+
+bad() {
+    local code=$1 src=$2
+    printf '%b' "$src" > project/bad.package
+    reject "package error $code" --package project/bad.package -o none
+    grep -Eq "^PKG $code [0-9]+$" stderr
+}
+head='format 1\ntarget linux-x64\n'
+bad 11 "${head}version 1\nentry app.insi\n"
+bad 11 "${head}# binary \000 comment\nentry app.insi\n"
+bad 12 'format 2\ntarget linux-x64\nentry app.insi\n'
+bad 12 "${head}entry app.insi\nsource number.insi\n"
+bad 13 "${head}entry ../app.insi\n"
+bad 13 "${head}entry /abs/app.insi\n"
+bad 13 "${head}entry dir//app.insi\n"
+bad 13 "${head}entry dir/./app.insi\n"
+bad 13 "${head}entry wrong file.insi\n"
+bad 13 "${head}entry script.sh\n"
+bad 13 "${head}entry -app.insi\n"
+bad 15 "${head}source app.insi\nentry app.insi\n"
+bad 16 'format 1\ntarget invalid\nentry app.insi\n'
+bad 17 "${head}source number.insi\n"
+printf '%b' "${head}source missing.insi\nentry app.insi\n" > project/bad.package
+reject 'missing package source' --package project/bad.package -o none
+ln -s app.insi project/symbol.insi
+printf '%b' "${head}source number.insi\nentry symbol.insi\n" > project/bad.package
+reject 'symlink in package source' --package project/bad.package -o none
+ln -s "$work/project" project/symbol
+printf '%b' "${head}source number.insi\nentry symbol/app.insi\n" > project/bad.package
+reject 'symlink in package source' --package project/bad.package -o none
+printf '%b' "${head}entry number.insi\n" > project/bad.package
+reject 'app only in entry' --package project/bad.package -o none
+printf '%b' "${head}source app.insi\nentry number.insi\n" > project/bad.package
+reject 'app only in entry' --package project/bad.package -o none
+printf '%b' "${head}source number.insi\nentry app.insi\n" > project/bad.package
+printf '\nmodule hidden\nfn extra(n)\n    n\n' >> project/number.insi
+reject 'expected exactly one module' --package project/bad.package -o none
+cp "$root/examples/modules/package/number.insi" project/number.insi
+# 16 KiB exact maximum and one over. CRLF and absent final LF are supported.
+{ printf '#'; head -c 16322 /dev/zero | tr '\0' x; printf '\n'; cat "$package"; } > project/big.package
+[[ $(wc -c < project/big.package) == 16384 ]]
+"$build" --package project/big.package -o max-app
+cmp app max-app
+printf '\n' >> project/big.package
+reject 'manifest exceeds 16384' --package project/big.package -o none
+sed 's/$/\r/' "$package" > project/windows.package
+"$build" --package project/windows.package -o windows-app
+cmp app windows-app
+printf '%b' "${head}source number.insi\nentry app.insi" > project/nonl.package
+"$build" --package project/nonl.package -o nonl-app
+cmp app nonl-app
+[[ ! -e none && -z $(find . -name '.insi-modules.*' -print -quit) ]]
+printf '%s\n' 'Local package manifest: native/WASI, reproducibility, validation, and no-clobber passed.'

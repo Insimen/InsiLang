@@ -1,0 +1,36 @@
+fn below_limit(offset, width)
+    if offset < width
+        1
+    else
+        0
+
+fn in_range(offset, width)
+    if offset < 0
+        0
+    else
+        below_limit(offset, width)
+
+fn name_start(byte)
+    in_range(byte - 65, 26) + in_range(byte - 97, 26) + in_range(byte - 95, 1)
+
+fn name_continue(byte)
+    name_start(byte) + in_range(byte - 48, 10)
+
+fn same_position(left, right)
+    if left == right
+        1
+    else
+        0
+
+fn scan_name(text: [byte], start)
+    for position in start..len(text) with finish = start
+        finish + same_position(finish, position) * name_continue(at(text, position))
+
+fn identifier_end(text: [byte], start)
+    if name_start(at(text, start)) == 1
+        scan_name(text, start)
+    else
+        fail "Expected an ASCII identifier start."
+
+fn byte_count(text: [byte])
+    len(text)

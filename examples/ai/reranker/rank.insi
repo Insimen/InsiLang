@@ -1,0 +1,74 @@
+// InsiRank v1: stateless top-four INT8 dot-product reranking.
+// Slots 0..3 hold descending scalar keys; no per-query heap or output matrix.
+// Shifting the score leaves room for the candidate ID as a deterministic tie break.
+
+fn rr_insert(key)
+    if key <= get(3)
+        0
+    else
+        if key <= get(2)
+            put(3, key)
+        else
+            let fourth = put(3, get(2))
+            if key <= get(1)
+                put(2, key)
+            else
+                let third = put(2, get(1))
+                if key <= get(0)
+                    put(1, key)
+                else
+                    let second = put(1, get(0))
+                    put(0, key)
+
+fn rr_pair(pos, key)
+    let high = key / 256
+    let id = 255 - key % 256
+    let signed_score = high - 4194304
+    let encoded = signed_score + 4294967296 * (signed_score < 0)
+    let a = send(pos, id)
+    let b = send(pos + 1, encoded % 256)
+    let c = send(pos + 2, encoded / 256 % 256)
+    let d = send(pos + 3, encoded / 65536 % 256)
+    // With at most 256 lanes the score fits signed 24 bits; this is the sign byte.
+    let e = send(pos + 4, 255 * (signed_score < 0))
+    pos + 5
+
+fn rr_score(query: [byte], first, width, candidates)
+    let reset = for lane in 0..4 with last = 0
+        put(lane, 0)
+    for row in 0..candidates with last = reset
+        rr_insert((dot8(query, bytes(first + row * width, width)) + 4194304) * 256 + 255 - row)
+
+fn rr_row(output, first, width, candidates, query_start)
+    let computed = rr_score(bytes(query_start, width), first, width, candidates)
+    for rank in 0..4 with next = output
+        rr_pair(next, get(rank))
+
+fn rr_run(first, width, candidates, queries)
+    let header = copy8(0, "IRO1")
+    let count = send(header, queries)
+    let top = send(header + 1, 4)
+    let reserved_1 = send(header + 2, 0)
+    let reserved_2 = send(header + 3, 0)
+    let query_start = first + width * candidates
+    for query in 0..queries with next = header + 4
+        rr_row(next, first, width, candidates, query_start + query * width)
+
+fn rr_request(n, start)
+    if start < 0 || n < start || n - start < 8
+        fail "Reranker header is incomplete."
+    else
+        if same8(bytes(start, 4), "IRK1", 0) == 0
+            fail "Reranker format is not IRK1."
+        else
+            let width = read(start + 4) + 256 * read(start + 5)
+            let candidates = read(start + 6)
+            let queries = read(start + 7)
+            if width < 1 || width > 256 || candidates < 4 || candidates > 128 || queries < 1 || queries > 32
+                fail "Reranker dimensions are outside the supported range."
+            else
+                let first = start + 8
+                if n - first != width * (candidates + queries)
+                    fail "Reranker payload length does not match the header."
+                else
+                    rr_run(first, width, candidates, queries)

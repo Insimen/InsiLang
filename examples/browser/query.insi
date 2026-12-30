@@ -1,0 +1,21 @@
+// Read a selector line followed by a UTF-8 HTML document. Print text
+// for at most 256 matches, one per line. Reject oversized outputs.
+fn query_report(node)
+    if node
+        let pos = put(0,write_lf(html_text(get(0),node)))
+        html_query_next(0)
+    else
+        0
+
+fn main(n)
+    let end = view_search(bytes(0,n),0,n,10)
+    if end == n
+        fail "Expected a selector, LF and a document."
+    else
+        let root = html_parse(end + 1,n - end - 1)
+        let more = for i in 0..256 with id = html_query(root,0,end)
+            query_report(id)
+        if more
+            fail "Too many matches to print."
+        else
+            get(0)

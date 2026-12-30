@@ -1,0 +1,6 @@
+fn main(n)
+    let matched = metrics_request(0,n)
+    if matched < 0
+        fail "Invalid metrics request."
+    else
+        metrics_json(0,n / 8 - 1,matched)

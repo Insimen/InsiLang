@@ -1,0 +1,31 @@
+// Non-executing document inspection. Never follow a destination from
+// untrusted input without a separate origin and scheme policy.
+fn inspect_title(root)
+    let node = html_select(root,0,"title")
+    if node
+        write_lf(html_text(write_bytes(0,"Title  "),node))
+    else
+        0
+
+fn inspect_link(pos, id)
+    if id
+        let start = write_bytes(pos,"Link   ")
+        let destination = html_write_attr(start,id,"href")
+        let label = write_bytes(destination," | ")
+        let next = write_lf(html_text(label,id))
+        let saved = put(0,next)
+        html_link(id)
+    else
+        0
+
+fn main(n)
+    let root = html_parse(0,n)
+    let title = inspect_title(root)
+    let text = write_lf(html_text(write_bytes(title,"Text   "),root))
+    let start = put(0,text)
+    let more = for i in 0..256 with id = html_link(0)
+        inspect_link(get(0),id)
+    if more
+        write_lf(write_bytes(get(0),"Further links omitted"))
+    else
+        get(0)

@@ -1,0 +1,31 @@
+// Independent baseline for window-max. Scan each complete window.
+fn larger(a, b)
+    if a > b
+        a
+    else
+        b
+
+fn reference_max(index, width)
+    let peak = for i in 1..width with value = read(index + 1)
+        larger(value,read(index + 1 + i))
+    send(index,peak)
+
+fn reference_run(first, count, width)
+    if count <= 256
+        for i in 0..count with done = 0
+            reference_max(first + i,width)
+    else
+        let half = count / 2
+        let left = reference_run(first,half,width)
+        reference_run(first + half,count - half,width)
+
+fn main(n)
+    if n == 0
+        fail "Missing window width."
+    else
+        let width = read(0) + 1
+        if n <= width
+            0
+        else
+            let scanned = reference_run(0,n - width,width)
+            n - width

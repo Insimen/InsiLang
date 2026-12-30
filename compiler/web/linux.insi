@@ -1,0 +1,511 @@
+// Link a trusted portable Linux x64 or ARM64 command to an HTTP worker.
+// Input is [+]decimal port LF then the ELF image. Slot 4 opts in to
+// SO_REUSEPORT for independent workers owned by the same effective UID.
+// The load address of the app, literal addresses and entry thunk stay fixed.
+// All syscalls are native. The address is always IPv4 loopback.
+//
+// Generator state: slot 0 is the cursor, 1 counts rel32 fixups. 32..63
+// hold target offsets. Fixups begin at 64. Register R12 holds input size
+// and R13 holds a pending body length until entry through the normal thunk.
+fn net_emit(code: [int])
+    put(0, write_octets(get(0), code))
+
+fn net_word(value)
+    put(0, write_u32_le(get(0), value))
+
+fn net_patch(site, target)
+    let distance = target - site - 4
+    write_u32_le(site, distance + 4294967296 * (distance < 0))
+
+fn net_mark(label)
+    if get(32 + label)
+        fail "Duplicate server target."
+    else
+        put(32 + label, get(0))
+
+fn net_label(label)
+    let n = put(1, get(1) + 1)
+    let patch = put(63 + n, get(0) * 32 + label)
+    net_word(0)
+
+fn net_jump(label)
+    let op = net_emit([0xE9])
+    net_label(label)
+
+fn net_if(condition, label)
+    let op = net_emit([0x0F, condition])
+    net_label(label)
+
+fn net_resolve(fixup)
+    let site = fixup / 32
+    let address = get(32 + fixup - 32 * site)
+    if address == 0
+        fail "Missing server target."
+    else
+        net_patch(site, address)
+
+fn net_call(number)
+    let load = net_emit([0xB8])
+    let value = net_word(number)
+    net_emit([0x0F, 0x05])
+
+fn net_checked(number)
+    let call = net_call(number)
+    let result = net_emit([0x85, 0xC0])
+    net_if(0x88, 1)
+
+fn net_load_fd(offset)
+    net_emit([0x8B, 0x3C, 0x25, offset, 0, 0x61, 0])
+
+// setsockopt(fd, SOL_SOCKET, option, pointer, length).
+fn net_option(offset, option, pointer, length)
+    let fd = net_load_fd(offset)
+    let args = net_emit([0xBE, 1, 0, 0, 0, 0xBA, option, 0, 0, 0, 0x41, 0xBA])
+    let data = net_word(pointer)
+    let size = net_emit([0x41, 0xB8, length, 0, 0, 0])
+    net_checked(54)
+
+fn net_share(address)
+    if get(4)
+        net_option(8, 15, address + 16, 4)
+    else
+        0
+
+// The 64 KiB input ends at 0x610000. The unused page above it holds
+// the recovery stack pointer, listener, client and two timespecs.
+fn net_start(address)
+    let stack = net_emit([0x48, 0x89, 0x24, 0x25, 0, 0, 0x61, 0])
+    let args = net_emit([0xBF, 2, 0, 0, 0, 0xBE, 1, 0, 0, 0, 0x31, 0xD2])
+    let socket = net_checked(41)
+    let save = net_emit([0x89, 0x04, 0x25, 8, 0, 0x61, 0])
+    let reuse = net_option(8, 2, address + 16, 4)
+    let shared = net_share(address)
+    let bind_fd = net_load_fd(8)
+    let data = net_emit([0xBE])
+    let host = net_word(address)
+    let length = net_emit([0xBA, 16, 0, 0, 0])
+    let bind = net_checked(49)
+    let listen_fd = net_load_fd(8)
+    let backlog = net_emit([0xBE, 16, 0, 0, 0])
+    net_checked(50)
+
+// clock_gettime(CLOCK_MONOTONIC, timespec). Bound a slow sender even
+// when each individual fragment arrives before the socket timeout.
+fn net_clock(offset)
+    let args = net_emit([0xBF, 1, 0, 0, 0, 0xBE, offset, 0, 0x61, 0])
+    net_checked(228)
+
+fn net_accept(timeout)
+    let label = net_mark(2)
+    let fd = net_load_fd(8)
+    let args = net_emit([0x31, 0xF6, 0x31, 0xD2])
+    let accept = net_call(43)
+    let interrupted = net_emit([0x83, 0xF8, 0xFC])
+    let retry = net_if(0x84, 2)
+    let aborted = net_emit([0x83, 0xF8, 0x99])
+    let next = net_if(0x84, 2)
+    let result = net_emit([0x85, 0xC0])
+    let valid = net_if(0x88, 1)
+    let save = net_emit([0x89, 0x04, 0x25, 16, 0, 0x61, 0])
+    let receive = net_option(16, 20, timeout, 16)
+    let transmit = net_option(16, 21, timeout, 16)
+    let reset = net_emit([0x45, 0x31, 0xE4, 0x45, 0x31, 0xED])
+    net_clock(32)
+
+fn net_read(n)
+    let label = net_mark(4)
+    let now = net_clock(48)
+    let seconds = net_emit([0x48, 0x8B, 4, 0x25, 48, 0, 0x61, 0, 0x48, 0x2B, 4, 0x25, 32, 0, 0x61, 0])
+    let elapsed = net_emit([0x48, 0x83, 0xF8, 4])
+    let expired = net_if(0x83, 3)
+    let fd = net_load_fd(16)
+    let buffer = net_emit([0x49, 0x8D, 0xB4, 0x24, 0, 0, 0x60, 0])
+    let capacity = net_emit([0xBA, 0, 0, 1, 0, 0x44, 0x29, 0xE2])
+    let read_data = net_call(0)
+    let interrupted = net_emit([0x83, 0xF8, 0xFC])
+    let retry = net_if(0x84, 4)
+    let received = net_emit([0x85, 0xC0])
+    let closed = net_if(0x8E, 3)
+    net_frame(n)
+
+// Scan only newly completed four-byte windows, including split delimiters.
+// Once the app has reported the exact total for a POST, skip header scans.
+fn net_frame(n)
+    let new_bytes = net_emit([0x44, 0x89, 0xE2, 0x41, 0x01, 0xC4])
+    let enough = net_emit([0x45, 0x39, 0xEC])
+    let need_body = net_if(0x82, 4)
+    let waiting = net_emit([0x45, 0x85, 0xED])
+    let full = net_if(0x85, 6)
+    let label = net_mark(5)
+    let prefix = net_emit([0xFF, 0xC2, 0x83, 0xFA, 4, 0x72, 16])
+    let crlf = net_emit([0x81, 0xBA, 0xFC, 0xFF, 0x5F, 0, 13, 10, 13, 10])
+    let dispatch = net_if(0x84, 6)
+    let test = net_emit([0x44, 0x39, 0xE2])
+    let next = net_if(0x82, 5)
+    let limit = net_emit([0x41, 0x81, 0xFC, 0, 32, 0, 0])
+    net_if(0x82, 4)
+
+// A zero result asks for the remaining POST body. Slot 65534 contains
+// the requested total, which must increase and fit in the input buffer.
+fn net_invoke(n)
+    let label = net_mark(6)
+    let local = net_emit([0xC7, 4, 0x25, 0xF8, 0xFF, 0x69, 0, 1, 0, 0, 0])
+    let push = net_emit([0x41, 0x54, 0xE8])
+    let call = net_patch(push, 576)
+    let cursor = put(0, call)
+    let pop = net_emit([0x41, 0x5C, 0x48, 0x3D, 0, 0, 0x10, 0])
+    let size = net_if(0x87, 10)
+    let nonempty = net_emit([0x85, 0xC0])
+    let output = net_if(0x85, 7)
+    let waiting = net_emit([0x4C, 0x8B, 0x2C, 0x25, 0xF0, 0xFF, 0x69, 0])
+    let more = net_emit([0x4D, 0x39, 0xE5])
+    let stalled = net_if(0x86, 10)
+    let bound = net_emit([0x49, 0x81, 0xFD, 0, 0, 1, 0])
+    let valid = net_if(0x86, 4)
+    net_jump(10)
+
+// sendto with MSG_NOSIGNAL handles a peer closing before the response.
+// A checked InsiLang failure discards the app's output and sends a 500.
+fn net_reply(address, length)
+    let trap = net_mark(10)
+    let failure = net_emit([0xBA, length, 0, 0, 0, 0xBE])
+    let data = net_word(address)
+    let start = net_jump(8)
+    let normal = net_mark(7)
+    let send = net_emit([0x89, 0xC2, 0xBE, 0, 0, 0x70, 0])
+    let top = net_mark(8)
+    let fd = net_load_fd(16)
+    let args = net_emit([0x41, 0xBA, 0, 0x40, 0, 0, 0x45, 0x31, 0xC0, 0x45, 0x31, 0xC9])
+    let write = net_call(44)
+    let interrupted = net_emit([0x83, 0xF8, 0xFC])
+    let retry = net_if(0x84, 8)
+    let result = net_emit([0x85, 0xC0])
+    let closed = net_if(0x8E, 3)
+    net_advance(0)
+
+fn net_advance(n)
+    let progress = net_emit([0x48, 1, 0xC6, 0x29, 0xC2])
+    net_if(0x85, 8)
+
+// Reset the interrupted stack and discard all scratch, vector and output
+// pages. The next request sees zero-filled pages on demand.
+fn net_close(n)
+    let label = net_mark(3)
+    let stack = net_emit([0x48, 0x8B, 0x24, 0x25, 0, 0, 0x61, 0])
+    let fd = net_load_fd(16)
+    let close = net_call(3)
+    let region = net_emit([0xBF, 0, 0, 0x62, 0, 0xBE, 0, 0, 0x1E, 0])
+    let discard = net_emit([0xBA, 4, 0, 0, 0])
+    let clear = net_checked(28)
+    let input = net_emit([0x41, 0x81, 0xFC, 0, 16, 0, 0])
+    let small = net_if(0x86, 2)
+    let body = net_emit([0xBF, 0, 0, 0x60, 0, 0xBE, 0, 0, 1, 0, 0xBA, 4, 0, 0, 0])
+    let drop = net_checked(28)
+    let accept = net_jump(2)
+    net_x64_error(n)
+
+fn net_x64_error(n)
+    let error = net_mark(1)
+    let stderr = net_emit([0xBF, 2, 0, 0, 0, 0xBE])
+    let address = net_word(0x400000 + get(2))
+    let count = net_emit([0xBA])
+    let length = net_word(get(3))
+    let diagnostic = net_call(1)
+    let status = net_emit([0xBF, 2, 0, 0, 0])
+    net_call(60)
+
+fn net_redirect(site)
+    let op = send(site, 0xE9)
+    net_patch(site + 1, get(42))
+
+fn net_finalize(start, size)
+    let entry = write_i64_le(24, 0x400000 + start)
+    let length = write_i64_le(96, size)
+    let memory = write_i64_le(104, size)
+    let trap = net_redirect(384)
+    let failure = net_redirect(551)
+    let fixups = for i in 0..get(1) with done = 0
+        net_resolve(get(64 + i))
+    size
+
+fn net_constants(pos, port)
+    let family = write_u16_le(pos, 2)
+    let number = write_u16_be(family, port)
+    let loopback = write_u32_le(number, 0x0100007F)
+    let enabled = write_i64_le(pos + 16, 1)
+    let seconds = write_i64_le(enabled, 3)
+    let micros = write_i64_le(seconds, 0)
+    micros
+
+fn net_crlf(pos)
+    write_byte(write_byte(pos, 13), 10)
+
+fn net_build(offset, port, arm64)
+    let msg = put(2, offset)
+    let end = write_lf(write_bytes(msg, "Local HTTP listener failed. Check the port and socket permissions."))
+    let size = put(3, end - msg)
+    let pos = (end + 7) / 8 * 8
+    let message = net_constants(pos, port)
+    let first = net_crlf(write_bytes(message, "HTTP/1.1 500 Internal Server Error"))
+    let close = net_crlf(write_bytes(first, "Connection: close"))
+    let start = net_crlf(net_crlf(write_bytes(close, "Content-Length: 0")))
+    if arm64
+        net_arm_build(pos, start)
+    else
+        net_x64_build(pos, message, start)
+
+fn net_x64_build(pos, message, start)
+    let cursor = put(0, start)
+    let init = net_start(0x400000 + pos)
+    let accept = net_accept(0x400000 + pos + 24)
+    let read = net_read(0)
+    let run = net_invoke(0)
+    let send = net_reply(0x400000 + message, start - message)
+    let tail = net_close(0)
+    net_finalize(start, tail)
+
+// Require the portable executable's loader and runtime layout. The linker
+// only accepts trusted compiler output and cannot authenticate a program.
+fn net_link(image: [byte], port)
+    let n = len(image)
+    if (n < 625) + (n > 1047552) + (port < 1024) + (port > 65535)
+        fail "Expected a port from 1024 to 65535 and a portable Linux app."
+    else
+        let magic = read_i64_le(image, 0) == 0x10102464C457F
+        let sizes = (read_i64_le(image, 96) == n) * (read_i64_le(image, 160) == 0x200000)
+        let arm64 = read_u32_le(image, 16) == 0xB70003
+        if magic * sizes * net_runtime(image, arm64)
+            let copied = write_bytes(0, image)
+            net_build((copied + 7) / 8 * 8, port, arm64)
+        else
+            fail "Incompatible Linux executable."
+
+fn net_runtime(image: [byte], arm64)
+    if arm64
+        let entry = (read_i64_le(image, 24) == 256) * (read_u32_le(image, 256) == 0x90001013) * (read_u32_le(image, 260) == 0xD2800014)
+        let data = read_i64_le(image, 136) == 0x200000
+        let body = (len(image) >= 768) * (read_u32_le(image, 512) == 0xA9BF7BFD)
+        entry * data * body * (read_u32_le(image, 560) == 0xD2A08019)
+    else
+        let text = (read_i64_le(image, 24) == 0x400100) * (read_u32_le(image, 16) == 0x3E0002)
+        let data = read_i64_le(image, 136) == 0x600000
+        let trap = (read_u32_le(image, 384) == 0x2BF) * (read_u32_le(image, 551) == 0x2BF)
+        let entry = (read_u32_le(image, 576) == 0x24AC8D4C) * (read_u32_le(image, 584) == 0xBE41)
+        text * data * trap * entry
+
+fn main(n)
+    if n < 8
+        fail "Expected a port line and app."
+    else
+        let shared = put(4, read(0) == 43)
+        let split = view_find(bytes(0, n), shared, shared + 6, 10)
+        if split >= shared + 6
+            fail "Missing port delimiter."
+        else
+            net_link(bytes(split + 1, n - split - 1), decimal_up_to(bytes(shared, split - shared), 65535))
+
+// ARM64 uses the ordinary position-independent entry at byte 512. It
+// preserves x19..x27 and restores SP itself, reporting errors in x0.
+// x19 points to the workspace. x20 and x21 hold the listener and client.
+// x22 counts request bytes. x23 addresses the read-only socket constants.
+// x24 points to the clock samples and x25 holds a pending body length.
+// x26 addresses the reserved slots. x27 is the portable input limit.
+fn net_arm_words(words: [int])
+    for i in 0..len(words) with cursor = get(0)
+        net_word(at(words, i))
+
+fn net_arm_delta(site, address, period)
+    let count = (address - site) / 4
+    if (count < 0 - period / 2) + (count >= period / 2)
+        fail "ARM64 server branch out of range."
+    else
+        count + period * (count < 0)
+
+// Use the same label numbers as the x64 generator. Condition 16 means
+// an unconditional branch. The command image fits inside one MiB.
+fn net_arm_if(condition, label)
+    let n = put(1, get(1) + 1)
+    let patch = put(63 + n, (get(0) * 32 + condition) * 32 + label)
+    net_word(0)
+
+fn net_arm_resolve(fixup)
+    let entry = fixup / 32
+    let label = fixup - 32 * entry
+    let target = get(32 + label)
+    let site = entry / 32
+    let condition = entry - 32 * site
+    if target == 0
+        fail "Missing server target."
+    else
+        if condition == 16
+            write_u32_le(site, 0x14000000 + net_arm_delta(site, target, 0x4000000))
+        else
+            write_u32_le(site, 0x54000000 + condition + 32 * net_arm_delta(site, target, 0x80000))
+
+fn net_arm_mov(reg, value)
+    net_word(0xD2800000 + value * 32 + reg)
+
+fn net_arm_copy(reg, source)
+    net_word(0xAA0003E0 + source * 65536 + reg)
+
+fn net_arm_call(number)
+    let sys = net_arm_mov(8, number)
+    net_word(0xD4000001)
+
+fn net_arm_checked(number)
+    let call = net_arm_call(number)
+    let test = net_word(0xF100001F)
+    net_arm_if(11, 1)
+
+fn net_arm_option(reg, option, pos, length)
+    let fd = net_arm_copy(0, reg)
+    let level = net_arm_mov(1, 1)
+    let key = net_arm_mov(2, option)
+    let ptr = net_word(0x910002E3 + 1024 * pos)
+    let size = net_arm_mov(4, length)
+    net_arm_checked(208)
+
+fn net_arm_share(n)
+    if get(4)
+        net_arm_option(20, 15, 16, 4)
+    else
+        0
+
+fn net_arm_start(pos)
+    // ADR x23, pos. The signed backwards distance is a multiple of four.
+    let constants = net_word(0x10000017 + 32 * net_arm_delta(get(0), pos, 0x80000))
+    let state = net_arm_words([0x91404278,0x9142827A,0xD100435A,0xD2A0003B])
+    let args = net_arm_words([0xD2800040,0xD2800021,0xD2800002])
+    let socket = net_arm_checked(198)
+    let keep = net_arm_copy(20, 0)
+    let reuse = net_arm_option(20, 2, 16, 4)
+    let shared = net_arm_share(0)
+    let listener = net_arm_copy(0, 20)
+    let addr = net_arm_copy(1, 23)
+    let size = net_arm_mov(2, 16)
+    let bind = net_arm_checked(200)
+    let fd = net_arm_copy(0, 20)
+    let backlog = net_arm_mov(1, 16)
+    net_arm_checked(201)
+
+fn net_arm_clock(offset)
+    let clock = net_arm_mov(0, 1)
+    let buffer = net_word(0x91000301 + 1024 * offset)
+    net_arm_checked(113)
+
+fn net_arm_accept(n)
+    let start = net_mark(2)
+    let fd = net_arm_copy(0, 20)
+    let empty = net_arm_words([0xD2800001,0xD2800002])
+    let accept = net_arm_call(202)
+    let interrupted = net_word(0xB100101F)
+    let retry = net_arm_if(0, 2)
+    let aborted = net_word(0xB1019C1F)
+    let next = net_arm_if(0, 2)
+    let test = net_word(0xF100001F)
+    let checked = net_arm_if(11, 1)
+    let client = net_arm_copy(21, 0)
+    let timeout = net_arm_option(21, 20, 24, 16)
+    let send = net_arm_option(21, 21, 24, 16)
+    let reset = net_arm_words([0xD2800016,0xD2800019])
+    net_arm_clock(0)
+
+fn net_arm_read(n)
+    let top = net_mark(4)
+    let clock = net_arm_clock(16)
+    let elapsed = net_arm_words([0xF9400B09,0xF940030A,0xCB0A0129,0xF100113F])
+    let expired = net_arm_if(2, 3)
+    let fd = net_arm_copy(0, 21)
+    let space = net_arm_words([0x8B160261,0xCB160362])
+    let read = net_arm_call(63)
+    let interrupted = net_word(0xB100101F)
+    let retry = net_arm_if(0, 4)
+    let count = net_word(0xF100001F)
+    let stopped = net_arm_if(13, 3)
+    net_arm_frame(n)
+
+fn net_arm_frame(n)
+    let start = net_arm_copy(9, 22)
+    let increment = net_arm_words([0x8B0002D6,0xEB1902DF])
+    let more = net_arm_if(3, 4)
+    let pending = net_word(0xF100033F)
+    let body = net_arm_if(1, 6)
+    let pattern = net_arm_words([0x528141AC,0x72A141AC,0xD100126A])
+    let scan = net_mark(5)
+    let prefix = net_arm_words([0x91000529,0xF100113F,0x54000083])
+    let compare = net_arm_words([0xB869694B,0x6B0C017F])
+    let match = net_arm_if(0, 6)
+    let check = net_word(0xEB16013F)
+    let repeat = net_arm_if(3, 5)
+    let cap = net_word(0xF1400ADF)
+    net_arm_if(3, 4)
+
+fn net_arm_invoke(n)
+    let app = net_mark(6)
+    let local = net_arm_words([0xD2800029,0xF9000749])
+    let workspace = net_arm_copy(0, 19)
+    let length = net_arm_copy(1, 22)
+    let entry = net_word(0x94000000 + net_arm_delta(get(0), 512, 0x4000000))
+    let test = net_word(0xF100001F)
+    let failed = net_arm_if(11, 10)
+    let answer = net_arm_if(12, 7)
+    let size = net_arm_words([0xF9400359,0xEB16033F])
+    let missing = net_arm_if(9, 10)
+    let capacity = net_word(0xEB1B033F)
+    net_arm_if(9, 4)
+
+fn net_arm_reply(length)
+    let failure = net_mark(10)
+    let error = net_word(0x9100A2E1)
+    let size = net_arm_mov(2, length)
+    let respond = net_arm_if(16, 8)
+    let normal = net_mark(7)
+    let result = net_arm_copy(2, 0)
+    let output = net_word(0x91440261)
+    let send = net_mark(8)
+    let client = net_arm_copy(0, 21)
+    let flags = net_arm_mov(3, 0x4000)
+    let nulls = net_arm_words([0xD2800004,0xD2800005])
+    let transmit = net_arm_call(206)
+    let interrupted = net_word(0xB100101F)
+    let retry = net_arm_if(0, 8)
+    net_arm_progress(0)
+
+fn net_arm_progress(n)
+    let tested = net_word(0xF100001F)
+    let stopped = net_arm_if(13, 3)
+    let move = net_arm_words([0x8B000021,0xEB000042])
+    let next = net_arm_if(1, 8)
+    let close = net_mark(3)
+    let fd = net_arm_copy(0, 21)
+    let closed = net_arm_call(57)
+    // AArch64 preserves the stack and listener across calls, so the
+    // whole workspace can be discarded after a large request.
+    let pages = net_arm_words([0x91408260,0xD2A003C1,0xD2800082])
+    let size = net_arm_words([0xF14006DF,0x54000069,0xAA1303E0,0xD2A00401])
+    let discard = net_arm_checked(233)
+    let accept = net_arm_if(16, 2)
+    net_arm_error(0)
+
+fn net_arm_error(n)
+    let error = net_mark(1)
+    let stderr = net_arm_mov(0, 2)
+    let pointer = net_word(0x10000001 + 32 * net_arm_delta(get(0), get(2), 0x80000))
+    let length = net_arm_mov(2, get(3))
+    let diagnostic = net_arm_call(64)
+    let status = net_arm_mov(0, 2)
+    net_arm_call(93)
+
+fn net_arm_build(pos, start)
+    let cursor = put(0, (start + 3) / 4 * 4)
+    let init = net_arm_start(pos)
+    let accept = net_arm_accept(0)
+    let read = net_arm_read(0)
+    let app = net_arm_invoke(0)
+    let size = net_arm_reply(start - pos - 40)
+    let entry = write_u32_le(260, 0x14000000 + net_arm_delta(260, cursor, 0x4000000))
+    let length = write_i64_le(96, size)
+    let memory = write_i64_le(104, size)
+    let fixups = for i in 0..get(1) with done = 0
+        net_arm_resolve(get(64 + i))
+    size

@@ -1,0 +1,36 @@
+fn hex_nibble(source: [byte], index)
+    let byte = at(source, index)
+    let upper = byte - 32 * (byte / 96)
+    if (upper - 48) * (upper - 57) * (upper - 65) * (upper - 70) > 0
+        fail "Expected an ASCII hexadecimal digit."
+    else
+        upper - 48 - 7 * (upper / 64)
+
+fn hex_read(source: [byte], offset)
+    16 * hex_nibble(source, offset) + hex_nibble(source, offset + 1)
+
+fn hex_pairs(source: [byte])
+    if len(source) != 2 * (len(source) / 2)
+        fail "Expected an even number of hexadecimal digits."
+    else
+        len(source) / 2
+
+fn hex_decode(source: [byte]) -> [int]
+    for index in 0..hex_pairs(source)
+        hex_read(source, 2 * index)
+
+fn hex_digit(value)
+    if value * (value - 15) > 0
+        fail "Expected a nibble from 0 through 15."
+    else
+        48 + value + 39 * (value / 10)
+
+fn hex_half(byte, position)
+    if position == 2 * (position / 2)
+        hex_digit(byte / 16)
+    else
+        hex_digit(byte - 16 * (byte / 16))
+
+fn hex_encode(source: [byte]) -> [int]
+    for position in 0..(2 * len(source))
+        hex_half(at(source, position / 2), position)

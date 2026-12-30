@@ -1,0 +1,34 @@
+// Monetary values are integer cents. An order contains a byte quantity per item.
+fn sell(item, sale, units)
+    let stock = Item_get_quantity(item)
+    if units > stock
+        fail "Insufficient stock."
+    else
+        let subtotal = Item_get_price(item) * units
+        let tax = Item_get_taxable(item) * (subtotal * 5 / 100)
+        let row = Sale_init(sale, Item_get_id(item), units, subtotal + tax)
+        let remaining = Item_set_quantity(item, stock - units)
+        row
+
+fn receipt(pos, row, item)
+    let id = write_int(pos, Sale_get_item_id(row))
+    let units = write_int(write_byte(id, 9), Sale_get_units(row))
+    let total = write_int(write_byte(units, 9), Sale_get_total(row))
+    write_lf(write_int(write_byte(total, 9), Item_get_quantity(item)))
+
+fn order_line(pos, sales, end, index)
+    let item = Item_at(0, sales, index)
+    let sale = Sale_at(sales, end, index)
+    let row = sell(item, sale, read(index))
+    receipt(pos, row, item)
+
+fn main(n)
+    if n != 2
+        fail "Supply two quantity bytes."
+    else
+        let sales = Item_slots(n)
+        let end = sales + Sale_slots(n)
+        let apples = Item_init(Item_at(0, sales, 0), 101, 125, 30, 0)
+        let cups = Item_init(Item_at(0, sales, 1), 202, 400, 12, 1)
+        for index in 0..n with pos = 0
+            order_line(pos, sales, end, index)

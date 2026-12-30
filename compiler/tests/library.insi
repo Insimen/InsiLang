@@ -1,0 +1,88 @@
+// Supply the exact examples/json_exchange/request_normal.json on stdin.
+fn check_number(actual, expected)
+    if actual != expected
+        fail "Unexpected library result."
+    else
+        1
+
+fn numbers(n)
+    let floor = check_number(floor_div(-17, 5), -4)
+    let remainder = check_number(floor_mod(-17, 5), 3)
+    let gain = check_number(fixed_mul(125, 150, 100), 188)
+    let tie = check_number(round_div(-5, 2), -3)
+    let rate = check_number(basis_points(-9223372036854775808, 10000), -9223372036854775808)
+    let minimum = check_number(parse_ascii_int("-9223372036854775808"), -9223372036854775808)
+    floor + remainder + gain + tie + rate + minimum
+
+fn arrays(n)
+    let products = check_number(dot_int([1, 2], [3, 4]), 11)
+    let data = [1, 2, 4]
+    let total = check_number(sum_squares(data), 21)
+    let average = check_number(mean_scaled([-8, 2, 1], 100), -166)
+    let population = check_number(population_variance(data, 100), 155)
+    let sample = check_number(sample_variance(data, 100), 233)
+    let squares = for i in 2..5
+        i * i
+    let sum = check_number(sum_int(squares), 29)
+    products + total + average + population + sample + sum
+
+fn strings(n)
+    let equal = check_number(bytes_equal("X", "x"), 0)
+    let offset = check_number(bytes_find("banana", 97), 1)
+    let prefix = check_number(bytes_starts_with("InsiLang", "Insi"), 1)
+    let trim = ascii_trim("  Insi  ")
+    let left = check_number(at(trim, 0), 2)
+    let right = check_number(at(trim, 1), 6)
+    let lower = check_number(ascii_lower(65), 97)
+    let hex = check_number(at(hex_decode("00aBfF"), 2), 255)
+    let digit = check_number(at(hex_encode("A"), 1), 49)
+    let component = percent_decode("a+b%20c%00%FF")
+    let nul = check_number(at(component, 5), 0)
+    let high = check_number(at(component, 6), 255)
+    equal + offset + prefix + left + right + lower + hex + digit + nul + high
+
+fn json(source: [byte])
+    let decoded = decode_calibration_request(source)
+    let request = check_number(decoded, 10025 * 65536 + 49 * 256 + 65)
+    let response = check_number(json_ascii_escape("A1", 4), 52)
+    request + response
+
+fn encoding(n)
+    let valid = check_number(utf8_valid("InsiLang"), 1)
+    let empty = check_number(utf8_count(""), 0)
+    let integers = check_number(write_ints(0, [42, -7, 0]), 7)
+    let raw = check_number(write_octets(0, hex_decode("410042")), 3)
+    let html = check_number(write_html(0, "<a&b>"), 15)
+    let quoted = check_number(write_json_string(0, "text"), 6)
+    let url = check_number(write_url_component(0, "a b+c"), 9)
+    valid + empty + integers + raw + html + quoted + url
+
+fn portable_io(n)
+    let token = check_number(parse_decimal("id=-1024,", 3, 8), -1024)
+    let total = check_number(sum_decimal_lines("-9223372036854775808"), -9223372036854775808)
+    let offset = check_number(utf8_offset("test", 3), 3)
+    let scalar = check_number(utf8_decode("test", 2), 115)
+    let invalid = check_number(utf8_scalar_valid(55296), 0)
+    let length = check_number(write_utf8_scalar(0, 1114111), 4)
+    let binary = check_number(read_u16_be("AB", 0), 16706)
+    let encoded = check_number(write_base64(0, "abc"), 4)
+    let decoded = check_number(write_decoded_base64(0, "AA=="), 1)
+    token + total + offset + scalar + invalid + length + binary + encoded + decoded
+
+fn calendar_and_paths(n)
+    let epoch = check_number(days_from_civil(1970, 1, 1), 0)
+    let leap = check_number(is_leap_year(2000), 1)
+    let century = check_number(date_valid(1900, 2, 29), 0)
+    let year = check_number(at(civil_from_days(-1), 0), 1969)
+    let date = check_number(write_date(0, 2024, 2, 29), 10)
+    let start = check_number(path_basename_start("src/lib.insi"), 4)
+    let suffix = check_number(path_extension_start("src/lib.insi"), 8)
+    let hidden = check_number(path_extension_start(".profile"), 8)
+    let name = check_number(write_basename(0, "src/lib.insi"), 8)
+    let extension = check_number(write_extension(0, "src/lib.insi"), 4)
+    epoch + leap + century + year + date + start + suffix + hidden + name + extension
+
+fn main(n)
+    let passed = numbers(n) + arrays(n) + strings(n) + json(bytes(0, n)) + encoding(n) + portable_io(n) + calendar_and_paths(n)
+    let label = write_bytes(0, "Library checks passed = ")
+    write_lf(write_int(label, passed))

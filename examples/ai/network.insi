@@ -1,0 +1,18 @@
+// Two dense layers and a clipped ReLU. Four signed pairs of weights
+// precede the examples. Each output is a zero-based class label.
+fn predict_pair(index, features: [byte], hidden_bias: [int], output_bias: [int])
+    let hidden = linear_i8(features, 0, hidden_bias, 0)
+    let quantized = relu_i8(0, 2, 1)
+    let end = linear_slots_i8(0, 2, 4, output_bias, hidden)
+    write_lf(write_int(index, argmax_slots(hidden, 2)))
+
+fn predict_pairs(count, hidden_bias: [int], output_bias: [int])
+    for i in 0..count with cursor = 0
+        predict_pair(cursor, bytes(8 + i * 2, 2), hidden_bias, output_bias)
+
+fn main(n)
+    let count = (n - 8) / 2
+    if (count < 1) + (count > 256) + (n != 8 + count * 2)
+        fail "Expected eight weights and 1 to 256 feature pairs."
+    else
+        predict_pairs(count, [0,0], [1,0])

@@ -1,0 +1,45 @@
+fn pair(lo, hi)
+    if hi > 2147483647
+        lo + 4294967296 * (hi - 4294967296)
+    else
+        lo + 4294967296 * hi
+
+fn check_field(value)
+    if value * value > 999 * 999
+        fail "Each model field must be between -999 and 999."
+    else
+        0
+
+fn check_model(model: [int])
+    for lane in 0..len(model) with error = (len(model) - 5) * (len(model) - 5)
+        error + check_field(at(model, lane))
+
+fn mov_x(value, reg)
+    if value < 0
+        2457862144 + 32 * (0 - value - 1) + reg
+    else
+        3531603968 + 32 * value + reg
+
+fn entry(model: [int]) -> i64le
+    let compare = 1795751967
+    if check_model(model) != 0
+        fail "Expected exactly five model fields."
+    else
+        pair(mov_x(at(model, 0), 9), compare)
+
+fn constants(model: [int], field) -> i64le
+    let reg = 7 + 2 * field
+    if check_model(model) + (field - 1) * (field - 2) != 0
+        fail "Expected five model fields and slot 1 or 2."
+    else
+        pair(mov_x(at(model, field), reg), mov_x(at(model, field + 2), reg + 1))
+
+fn select_pair(slot) -> i64le
+    let factor = 445296937
+    let bias = 2592911722
+    pair(factor, bias)
+
+fn finish(slot) -> i64le
+    let signed_multiply_add = 2603165696
+    let return_op = 3596551104
+    pair(signed_multiply_add, return_op)

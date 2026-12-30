@@ -1,0 +1,26 @@
+// Input: 1..64 unsigned sensor samples. Output: one byte, the maximum.
+fn sample_max(previous, current)
+    if current > previous
+        current
+    else
+        previous
+
+fn sample_peak(frozen, count)
+    for i in 0..count with highest = 0
+        sample_max(highest, region_get(frozen, i))
+
+fn main(n)
+    if n < 1 || n > 64
+        fail "expected 1..64 samples"
+    else
+        let writer = region_open(0, n)
+        let filled = for i in 0..n with ok = 1
+            region_set(writer, i, read(i)) && ok
+        let reader = region_freeze(writer)
+        if filled && reader != 0
+            let peak = sample_peak(reader, n)
+            let closed = region_close(reader)
+            let staged = send(0, peak)
+            1
+        else
+            fail "region unavailable"

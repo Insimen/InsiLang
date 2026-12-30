@@ -1,0 +1,31 @@
+// f RUN STEP RANK WORLD RATE T, LF and T + 1 tokens. Read the base
+// checkpoint without changing it. r and LF apply one complete packet.
+fn factor_train(n)
+    let run = dist_number(0,0,32)
+    let step = dist_number(0,0,32)
+    let rank = dist_number(0,0,32)
+    let world = dist_number(0,0,32)
+    let rate = dist_number(0,0,32)
+    let tokens = dist_number(0,0,10)
+    let header = lm_header(0)
+    let width = 1 + 3 * (get(5) > 256)
+    if get(23) + (tokens > get(4)) + (n != get(30) + (tokens + 1) * width)
+        fail "Expected one complete FP32 training window."
+    else
+        let ids = for i in 0..tokens + 1 with done = 0
+            dist_input(i,width)
+        let loss = factor_export(run,step,rank,world,rate,tokens)
+        write_lf(write_int(0,trunc(fmul(real(1000000),loss))))
+
+fn main(n)
+    let cursor = put(30,2)
+    if (read(0) == 102) * (read(1) == 32)
+        factor_train(n)
+    else
+        if (read(0) == 114) * (read(1) == 10) * (n >= 90)
+            if factor_reduce(n)
+                write_lf(write_bytes(0,"complete"))
+            else
+                write_lf(write_bytes(0,"partial"))
+        else
+            fail "Expected a factor export or reduction."

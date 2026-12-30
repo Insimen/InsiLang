@@ -1,0 +1,14 @@
+// Copy a complete IDB1 snapshot into scratch when no host file adapter
+// populated it. Empty input is invalid. Use db_empty(0) for creation.
+fn db_import(snapshot: [byte])
+    let size = len(snapshot)
+    if (size < 32) + (size > 262144) + (8 * (size / 8) != size)
+        fail "Expected a complete database snapshot."
+    else
+        let loaded = db_pack("",snapshot,0,size / 8,1024)
+        let length = put(1000,size)
+        db_open(0)
+
+fn db_empty(n)
+    let size = put(1000,0)
+    db_open(0)

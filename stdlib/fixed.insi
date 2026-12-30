@@ -1,0 +1,35 @@
+fn rounded_positive(value, divisor)
+    let quotient = value / divisor
+    let remainder = value - quotient * divisor
+    let threshold = divisor - divisor / 2
+    quotient + remainder / threshold
+
+fn round_div(value, divisor)
+    if divisor <= 0
+        fail "Rounding requires a positive divisor."
+    else
+        rounded_positive(value, divisor)
+
+fn fixed_product(left, right, scale)
+    let whole = left / scale
+    let fraction = left - whole * scale
+    let factor = right / scale
+    whole * right + fraction * factor + rounded_positive(fraction * (right - factor * scale), scale)
+
+fn fixed_mul(left, right, scale)
+    if scale <= 0
+        fail "Fixed-point scales and divisors must be positive."
+    else
+        fixed_product(left, right, scale)
+
+fn fixed_div(value, divisor, scale)
+    if scale <= 0
+        fail "Fixed-point scale must be positive."
+    else
+        fixed_mul(value, scale, divisor)
+
+fn rescale(value, from_scale, to_scale)
+    fixed_div(value, from_scale, to_scale)
+
+fn basis_points(amount, rate)
+    fixed_mul(amount, rate, 10000)

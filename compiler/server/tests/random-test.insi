@@ -1,0 +1,76 @@
+// Empty input checks every split of a 255-lane group against an
+// independent scalar recurrence. Lengths 1..8 exercise rejection.
+fn random_equal(actual, expected)
+    if actual == expected
+        1
+    else
+        fail "Weight initialization mismatch."
+
+fn random_scalar(state, index)
+    let wide = state * 1664525 + 1013904223
+    let next = wide - wide / 4294967296 * 4294967296
+    let bin = next / 512
+    let signed = 2 * bin + 1 - 16777216 * (bin >= 4194304)
+    let checked = random_equal(ld(index),fdiv(real(signed),real(8388608)))
+    next
+
+fn random_split(count, last)
+    let left = randf(301,count,4294967295,real(1))
+    let right = randf(301 + count,255 - count,left,real(1))
+    let final = random_equal(right,last)
+    let values = for i in 0..255 with matched = 0
+        matched + random_equal(raw(301 + i),raw(1 + i))
+    random_equal(values,255)
+
+fn random_suite(n)
+    let stop = st(556,real(7))
+    let last = randf(1,255,4294967295,real(1))
+    let reference = for i in 0..255 with state = 4294967295
+        random_scalar(state,1 + i)
+    let correct = random_equal(last,reference)
+    let split = for i in 0..256 with passed = 0
+        passed + random_split(i,last)
+    let checks = random_equal(split,256)
+    let sentinel = random_equal(ld(556),stop)
+    let edge = random_equal(randf(65536,0,0,real(1)),4294967296)
+    let alias = random_equal(randf(65535,1,4294967296,real(1)),1013904223)
+    let scale = fdiv(real(1),real(100))
+    let state = randf(0,65536,0,scale)
+    let norm = fdot(0,0,65536)
+    let lower = random_equal(fgt(norm,real(2)),1)
+    random_equal(fgt(real(3),norm),1)
+
+fn random_bad(n)
+    if n == 1
+        randf(-1,1,1,real(1))
+    else
+        if n == 2
+            randf(1,65536,1,real(1))
+        else
+            if n == 3
+                randf(1,-1,1,real(1))
+            else
+                if n == 4
+                    randf(0,1,-1,real(1))
+                else
+                    if n == 5
+                        randf(0,1,4294967297,real(1))
+                    else
+                        if n == 6
+                            randf(0,1,1,real(0))
+                        else
+                            if n == 7
+                                randf(0,1,1,real(-1))
+                            else
+                                randf(0,1,1,fexp(real(100)))
+
+fn main(n)
+    let region = arena(65536)
+    let pending = send(0,79)
+    if n
+        random_bad(n)
+    else
+        let done = random_suite(0)
+        let k = send(1,75)
+        let lf = send(2,10)
+        3

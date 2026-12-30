@@ -1,0 +1,6 @@
+// Locate a final newline from 256 distinct starting offsets.
+fn main(n)
+    let data = bytes(0, n)
+    let sum = for start in 0..256 with total = 0
+        total + view_find(data, start, n, 10)
+    write_lf(write_int(0, sum))

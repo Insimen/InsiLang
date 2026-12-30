@@ -1,0 +1,5 @@
+// Construct 128 complete responses. Reuse one output buffer and emit the last.
+fn main(n)
+    let body = bytes(0, n)
+    for i in 0..128 with end = 0
+        http_text(200, body)

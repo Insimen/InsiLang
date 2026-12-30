@@ -1,0 +1,47 @@
+fn equal(left, right)
+    if left == right
+        1
+    else
+        0
+
+fn literal(source: [byte], start, count)
+    for index in start..start + count with word = 0
+        256 * word + at(source, index)
+
+fn entry(source: [byte])
+    if equal(literal(source, 0, 7), 29667162194977085) + equal(literal(source, 7, 7), 9060019301523488) != 2
+        fail "Expected if x != 0 followed by a four-space body."
+    else
+        14
+
+fn alternative(source: [byte], start)
+    if equal(literal(source, start, 6), 11430727476490) + equal(literal(source, start + 6, 4), 538976288) != 2
+        fail "Expected else followed by a four-space body."
+    else
+        start + 10
+
+fn arm_payload(source: [byte], start, kind)
+    let operation = 1 - equal(kind, 0)
+    let end = start + 1 + 2 * operation
+    let digit = at(source, end - 1) - 48
+    if 32 * (1 - equal(at(source, start), 120)) + operation * digit * (digit - 9) > 0
+        fail "An arm must return x or apply one digit with +, - or *."
+    else
+        1024 * end + kind - 4 * (kind / 4) + 4 * operation * (digit + (kind / 4) * (256 - 2 * digit) * (1 - equal(digit, 0)))
+
+fn arm(source: [byte], start)
+    let mark = at(source, start + 1 - equal(len(source), start + 1))
+    arm_payload(source, start, equal(mark, 43) + 5 * equal(mark, 45) + 2 * equal(mark, 42))
+
+fn checked_tail(source: [byte], start)
+    let result = arm(source, start)
+    if result / 1024 + equal(at(source, len(source) - 1), 10) != len(source)
+        fail "Expected the end after the else arm."
+    else
+        result - 1024 * (result / 1024)
+
+fn parse_branch(source: [byte]) -> [int]
+    let first = arm(source, entry(source))
+    let zero = checked_tail(source, alternative(source, first / 1024))
+    for index in 0..2
+        (first - 1024 * (first / 1024)) * (1 - index) + zero * index

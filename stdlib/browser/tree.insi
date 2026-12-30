@@ -1,0 +1,346 @@
+// Element selectors. Compare a span of the selector with a span of a
+// source view. Attribute and tag names fold ASCII case. Values do not.
+fn html_compare(a: [byte], first, end, b: [byte], start, fold)
+    let count = end - first
+    if (count < 1) + (count > 128) + (start + count > len(b))
+        0
+    else
+        let diff = for j in 0..count with bad = 0
+            bad + view_diff(at(a,first + j),at(b,start + j),fold)
+        diff == 0
+
+fn html_equal_span(a: [byte], first, end, b: [byte], fold)
+    (len(b) == end - first) * html_compare(a,first,end,b,0,fold)
+
+fn html_class_at(data: [byte], i, sel: [byte], a, b, matched)
+    let stop = i + b - a
+    if matched + (stop > len(data))
+        matched
+    else
+        if html_word_edge(data,i - 1) * html_word_edge(data,stop)
+            html_compare(sel,a,b,data,i,0)
+        else
+            0
+
+fn html_word_edge(data: [byte], i)
+    if (i < 0) + (i >= len(data))
+        1
+    else
+        html_space(at(data,i))
+
+fn html_class_scan(data: [byte], pos, count, sel: [byte], a, b)
+    if count <= 128
+        for j in 0..count with match = 0
+            html_class_at(data,pos + j,sel,a,b,match)
+    else
+        let half = count / 2
+        if html_class_scan(data,pos,half,sel,a,b)
+            1
+        else
+            html_class_scan(data,pos + half,count - half,sel,a,b)
+
+fn html_class(id, sel: [byte], a, b)
+    let data = html_attr(id,"class")
+    html_class_scan(data,0,len(data),sel,a,b)
+
+fn html_attr_test(pos, sel: [byte], a, split, b, found)
+    if found
+        found
+    else
+        if html_equal_span(sel,a,split,html_view(get(pos)),1)
+            let value = html_view(get(pos + 1))
+            if split == b
+                1
+            else
+                2 * html_equal_span(sel,split + 1,b,value,0) - 1
+        else
+            0
+
+fn html_present(id, sel: [byte], a, b)
+    let packed = get(html_slot(id) + 2)
+    let top = packed / 256
+    let count = packed - top * 256
+    let split = view_search(sel,a,b,61)
+    let result = for i in 0..count with matched = 0
+        html_attr_test(top - 2 * i - 2,sel,a,split,b,matched)
+    result == 1
+
+fn html_marker(sel: [byte], start)
+    if start >= len(sel)
+        start
+    else
+        let c = at(sel,start)
+        if (c == 35) + (c == 46) + (c == 91)
+            start
+        else
+            html_marker(sel,start + 1)
+
+fn html_qualifier(id, sel: [byte], a, b)
+    let c = at(sel,a)
+    if c == 35
+        html_equal_span(sel,a + 1,b,html_attr(id,"id"),0)
+    else
+        if c == 46
+            html_class(id,sel,a + 1,b)
+        else
+            if at(sel,b - 1) == 93
+                html_present(id,sel,a + 1,b - 1)
+            else
+                0
+
+fn html_component_end(sel: [byte], pos)
+    if at(sel,pos) == 91
+        let close = view_search(sel,pos + 1,len(sel),93)
+        close + (close < len(sel))
+    else
+        html_marker(sel,pos + 1)
+
+fn html_suffix(id, sel: [byte], pos)
+    if pos == len(sel)
+        1
+    else
+        let end = html_component_end(sel,pos)
+        if (end > pos + 1) * html_qualifier(id,sel,pos,end)
+            html_suffix(id,sel,end)
+        else
+            0
+
+fn html_matches(id, sel: [byte], boundary)
+    if html_kind(id) != 1
+        0
+    else
+        let any = (boundary == 0) + (boundary == 1) * (at(sel,0) == 42)
+        if any + html_equal_span(sel,0,boundary,html_name(id),1)
+            html_suffix(id,sel,boundary)
+        else
+            0
+
+fn html_visible(id)
+    if id <= 1
+        1
+    else
+        if get(html_slot(id) + 3) >= 2
+            0
+        else
+            html_visible(html_parent(id))
+
+fn html_pick(id, sel: [byte], boundary, previous)
+    if previous
+        previous
+    else
+        if boundary < 0
+            let name = html_name(id)
+            if ascii_equal(name,"a") + ascii_equal(name,"area")
+                id * html_has(id,"href") * html_visible(id)
+            else
+                0
+        else
+            id * html_matches(id,sel,boundary)
+
+fn html_seek(start, count, sel: [byte], boundary)
+    if count <= 64
+        for i in 0..count with found = 0
+            html_pick(start + i,sel,boundary,found)
+    else
+        let half = count / 2
+        let first = html_seek(start,half,sel,boundary)
+        if first
+            first
+        else
+            html_seek(start + half,count - half,sel,boundary)
+
+fn html_select(root, after, selector: [byte])
+    let end = html_last(root)
+    if (after >= end) + (after < 0) + (len(selector) < 1) + (len(selector) > 128)
+        0
+    else
+        let begin = root + (after - root) * (after > root)
+        html_seek(begin + 1,end - begin,selector,html_marker(selector,0))
+
+fn html_link(after)
+    if (after < 0) + (after >= get(8192))
+        0
+    else
+        html_seek(after + 1,get(8192) - after,"",-1)
+
+// Character references require a semicolon. Unknown names remain intact.
+fn html_named(name: [byte])
+    let markup = 38 * text_is(name,"amp") + 60 * text_is(name,"lt") + 62 * text_is(name,"gt")
+    let quotes = 34 * text_is(name,"quot") + 39 * text_is(name,"apos")
+    let misc = 160 * text_is(name,"nbsp") + 169 * text_is(name,"copy") + 174 * text_is(name,"reg")
+    let dash = 8211 * text_is(name,"ndash") + 8212 * text_is(name,"mdash") + 8230 * text_is(name,"hellip")
+    let other = 171 * text_is(name,"laquo") + 187 * text_is(name,"raquo") + 8364 * text_is(name,"euro")
+    markup + quotes + misc + dash + other
+
+fn html_num_step(num, c, hex)
+    if num < 0
+        -1
+    else
+        if (c >= 48) * (c <= 57)
+            num * (10 + 6 * hex) + c - 48
+        else
+            if hex * (c >= 97) * (c <= 102)
+                num * 16 + c - 87
+            else
+                -1
+
+fn html_char_ref(start, end)
+    if start >= end
+        0
+    else
+        if read(start) != 35
+            html_named(bytes(start,end - start))
+        else
+            let hex = view_lower(html_byte(start + 1)) == 120
+            let pos = start + 1 + hex
+            if pos >= end
+                0
+            else
+                let num = for i in 0..end - pos with value = 0
+                    html_num_step(value,view_lower(read(pos + i)),hex)
+                if num < 0
+                    0
+                else
+                    if (num == 0) + (num > 1114111) + (num >= 55296) * (num <= 57343)
+                        65533
+                    else
+                        num
+
+fn html_entity(pos, end)
+    let stop = end - (end - pos - 14) * (end - pos > 14)
+    let mark = view_search(bytes(0,stop),pos + 1,stop,59)
+    if mark == stop
+        0
+    else
+        let code = html_char_ref(pos + 1,mark)
+        (code > 0) * (code * 32 + mark - pos)
+
+fn html_tail(i, value)
+    write_byte(i,128 + value - value / 64 * 64)
+
+fn html_utf(i, code)
+    if code < 128
+        write_byte(i,code)
+    else
+        if code < 2048
+            html_tail(write_byte(i,192 + code / 64),code)
+        else
+            if code < 65536
+                let lead = write_byte(i,224 + code / 4096)
+                html_tail(html_tail(lead,code / 64),code)
+            else
+                let head = write_byte(i,240 + code / 262144)
+                let high = html_tail(head,code / 4096)
+                html_tail(html_tail(high,code / 64),code)
+
+// During text writes the low two bits indicate an attribute (0), no
+// text yet (1), a word (2) or a pending separator (3). A second field
+// holds how many bytes remain in a decoded character reference.
+fn html_gap(state)
+    state + (state - state / 4 * 4 == 2)
+
+fn html_write_code(index, code, decoded)
+    if ((code < 32) * (html_space(code) == 0)) + (code == 127)
+        html_utf(index,65533)
+    else
+        if decoded
+            html_utf(index,code)
+        else
+            write_byte(index,code)
+
+fn html_emit_code(state, code, decoded)
+    let pos = state / 4
+    let mode = state - pos * 4
+    if (mode != 0) * (html_space(code) + decoded * (code == 160))
+        html_gap(state)
+    else
+        if mode == 3
+            html_write_code(write_byte(pos,32),code,decoded) * 4 + 2
+        else
+            html_write_code(pos,code,decoded) * 4 + 2 * (mode != 0)
+
+fn html_emit_byte(pos, end, packed)
+    let state = packed / 32
+    if packed != state * 32
+        packed - 1
+    else
+        if read(pos) == 38
+            let entity = html_entity(pos,end)
+            if entity
+                let code = entity / 32
+                html_emit_code(state,code,1) * 32 + entity - code * 32
+            else
+                html_emit_code(state,38,0) * 32
+        else
+            html_emit_code(state,read(pos),0) * 32
+
+fn html_decode(start, count, end, packed)
+    if count <= 256
+        for i in 0..count with state = packed
+            html_emit_byte(start + i,end,state)
+    else
+        let half = count / 2
+        let next = html_decode(start,half,end,packed)
+        html_decode(start + half,count - half,end,next)
+
+fn html_emit_range(pair, state)
+    let first = html_offset(pair)
+    let end = html_stop(pair)
+    html_decode(first,end - first,end,state * 32) / 32
+
+fn html_write_attr(pos, node, name: [byte])
+    html_emit_range(html_prop(node,name),pos * 4) / 4
+
+fn html_separator(id, next, state)
+    if id < 1
+        state
+    else
+        if html_last(id) >= next
+            state
+        else
+            if get(html_slot(id) + 3) == 1
+                html_gap(state)
+            else
+                html_separator(html_parent(id),next,state)
+
+fn html_text_step(id, state)
+    if id < get(8197)
+        state
+    else
+        let info = get(html_slot(id) + 3)
+        let before = html_separator(id - 1,id,state)
+        if info >= 2
+            let skip = put(8197,html_last(id) + 1)
+            before
+        else
+            if info == 1
+                html_gap(before)
+            else
+                let pair = get(html_slot(id))
+                if pair < 0
+                    html_emit_range(0 - pair,before)
+                else
+                    let tag = html_name(id)
+                    if ascii_equal(tag,"img") + ascii_equal(tag,"area")
+                        html_emit_range(html_prop(id,"alt"),before)
+                    else
+                        before
+
+fn html_render(start, count, state)
+    if count <= 256
+        for i in 0..count with cursor = state
+            html_text_step(start + i,cursor)
+    else
+        let half = count / 2
+        let next = html_render(start,half,state)
+        html_render(start + half,count - half,next)
+
+fn html_text(pos, node)
+    let last = html_last(node)
+    let title = ascii_equal(html_name(node),"title")
+    if title + html_visible(node)
+        let first = node + title
+        let start = put(8197,first)
+        html_render(first,last + 1 - first,pos * 4 + 1) / 4
+    else
+        pos

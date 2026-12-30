@@ -1,0 +1,7 @@
+fn main(n)
+    for page in 0..256 with pos = 0
+        db_fixture(page)
+
+fn db_fixture(page)
+    for byte in 0..256 with next = 0
+        write_byte(page * 256 + byte,byte)

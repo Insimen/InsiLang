@@ -1,0 +1,240 @@
+// Four stateless calls for hosts scheduling parallel processes or
+// separate embedding workspaces. Use only within one trusted job.
+// A and C produce rank packets. B broadcasts selected high bytes.
+// D combines the same A packets with C and leaves ordinary metrics.
+// Slots 51204 and 51205 hold the worker count and total rows.
+fn shard_query(start)
+    let query = bytes(start,8)
+    let workers = put(51204,at(query,0))
+    let groups = at(query,1)
+    let lo = events_u16(query,2)
+    let hi = events_u16(query,4)
+    let slow = events_u16(query,6)
+    if (workers < 2) + (workers > 7) + (groups < 1) + (groups > 4) + (lo < 100) + (hi > 599) + (lo > hi)
+        fail "Invalid portable reduction query."
+    else
+        let size = put(51200,groups)
+        let minimum = put(51201,lo)
+        let maximum = put(51202,hi)
+        let threshold = put(51203,slow)
+        let clear = for i in 0..groups with done = 0
+            events_begin(i * 800)
+        groups
+
+// A 31-bit rolling checksum catches accidental changes to a worker's
+// input between passes. It provides no authenticity guarantee.
+fn shard_step(value, byte)
+    let next = value * 257 + byte + 1
+    next - next / 2147483648 * 2147483648
+
+fn shard_sum(start, count, seed)
+    if count <= 256
+        for i in 0..count with sum = seed
+            shard_step(sum,read(start + i))
+    else
+        let half = count / 2
+        let sum = shard_sum(start,half,seed)
+        shard_sum(start + half,count - half,sum)
+
+fn shard_u16(pos)
+    read(pos) + read(pos + 1) * 256
+
+fn shard_u32(pos)
+    shard_u16(pos) + shard_u16(pos + 2) * 65536
+
+fn shard_pack(pos, base)
+    for i in 0..256 with cursor = pos
+        write_u16_le(cursor,get(base + i))
+
+fn shard_unpack(pos, base)
+    for i in 0..256 with next = pos
+        shard_increment(next,base + i)
+
+fn shard_increment(pos, slot)
+    let count = put(slot,get(slot) + shard_u16(pos))
+    pos + 2
+
+fn shard_pack_group(pos, base, fine)
+    if fine
+        for j in 0..3 with cursor = pos
+            shard_pack(cursor,base + 32 + 256 * j)
+    else
+        let stats = for field in 0..11 with cursor = pos
+            write_u32_le(cursor,get(base + field))
+        shard_pack(stats,base + 32)
+
+fn shard_reply(query, rank, rows, checksum, fine)
+    let phase = write_byte(0,65 + 2 * fine)
+    let options = write_bytes(phase,bytes(query,8))
+    let id = write_byte(options,rank)
+    let size = write_u16_le(id,rows)
+    let start = write_u32_le(size,checksum)
+    for group in 0..get(51200) with cursor = start
+        shard_pack_group(cursor,group * 800,fine)
+
+fn shard_rows(n, start)
+    let rows = (n - start) / 8
+    if (start > n) + (start + 8 * rows != n) + (rows > 8183)
+        fail "Invalid shard size."
+    else
+        rows
+
+// a + query + rank + event records
+fn shard_map(n)
+    let groups = shard_query(1)
+    let rank = read(9)
+    let rows = shard_rows(n,10)
+    if rank >= get(51204)
+        fail "Invalid worker ID."
+    else
+        let bad = events_scan(bytes(10,n - 10),0,rows,0)
+        if bad
+            fail "Invalid event record."
+        else
+            shard_reply(1,rank,rows,shard_sum(10,n - 10,0),0)
+
+fn shard_size(fine)
+    16 + get(51200) * (556 + fine * 980)
+
+fn shard_validate(pos, id, fine)
+    let query = for i in 0..8 with diff = 0
+        diff + (read(pos + 1 + i) != read(2 + i))
+    let rows = shard_u16(pos + 10)
+    if query + (read(pos) != 65 + 2 * fine) + (read(pos + 9) != id) + (rows > 8183)
+        fail "Unexpected phase, query, size or rank."
+    else
+        rows
+
+fn shard_merge_stats(pos, base)
+    let count = shard_u32(pos)
+    let classes = for i in 1..6 with total = 0
+        total + shard_u32(pos + i * 4)
+    let duration = shard_u32(pos + 24)
+    let size = shard_u32(pos + 28)
+    let minimum = shard_u32(pos + 32)
+    let maximum = shard_u32(pos + 36)
+    let slow = shard_u32(pos + 40)
+    if (classes != count) + (duration > count * 65535) + (size > count * 65535) + (maximum > 65535) + (slow > count)
+        fail "Inconsistent shard statistics."
+    else
+        if (count == 0) * ((minimum != 65536) + maximum) + (count > 0) * (minimum > maximum)
+            fail "Invalid latency range."
+        else
+            let totals = for i in 0..8 with done = 0
+                put(base + i,get(base + i) + shard_u32(pos + i * 4))
+            let smallest = events_min(base + 8,minimum)
+            let largest = events_max(base + 9,maximum)
+            let over = put(base + 10,get(base + 10) + slow)
+            let merged = shard_unpack(pos + 44,base + 32)
+            count
+
+fn shard_merge_high(id)
+    let pos = 1 + id * shard_size(0)
+    let rows = shard_validate(pos,id,0)
+    let matched = for group in 0..get(51200) with total = 0
+        total + shard_merge_stats(pos + 16 + group * 556,group * 800)
+    if matched > rows
+        fail "Too many rows in a rank packet."
+    else
+        rows
+
+fn shard_prepare(group)
+    let base = group * 800
+    let count = for i in 0..256 with total = 0
+        total + get(base + 32 + i)
+    if count != get(base)
+        fail "Invalid coarse histogram."
+    else
+        let chosen = events_refine(base)
+        count
+
+fn shard_ranks(pos, id)
+    write_bytes(pos,bytes(11 + id * shard_size(0),6))
+
+fn shard_targets(pos, group)
+    for i in 0..3 with cursor = pos
+        write_byte(cursor,get(group * 800 + 11 + i))
+
+fn shard_broadcast(n)
+    let tag = write_byte(0,66)
+    let opts = write_bytes(tag,bytes(2,8))
+    let ranks = for i in 0..get(51204) with index = opts
+        shard_ranks(index,i)
+    for i in 0..get(51200) with index = ranks
+        shard_targets(index,i)
+
+// c + broadcast + rank + the original event records
+fn shard_restore(group)
+    let pos = 10 + get(51204) * 6 + group * 3
+    let clear = for j in 1..3 with done = 0
+        events_clear(group * 800 + 32 + j * 256,256)
+    for i in 0..3 with done = 0
+        put(group * 800 + 11 + i,read(pos + i))
+
+fn shard_replay(n)
+    let groups = shard_query(2)
+    let end = 10 + get(51204) * 6 + groups * 3
+    let rank = read(end)
+    let rows = shard_rows(n,end + 1)
+    let expected = 10 + rank * 6
+    if (read(1) != 66) + (rank >= get(51204))
+        fail "Expected the broadcast and a worker ID."
+    else
+        let sum = shard_sum(end + 1,rows * 8,0)
+        if (rows != shard_u16(expected)) + (sum != shard_u32(expected + 2))
+            fail "Worker input changed before the second pass."
+        else
+            let targets = for i in 0..groups with done = 0
+                shard_restore(i)
+            let data = bytes(end + 1,rows * 8)
+            let checked = events_scan(data,0,rows,1)
+            if checked
+                fail "Invalid replayed event."
+            else
+                shard_reply(2,rank,rows,shard_sum(1,end - 1,0),1)
+
+// Recompute the broadcast checksum from the original A packets.
+fn shard_group_sum(sum, group)
+    for i in 0..3 with value = sum
+        shard_step(value,get(group * 800 + 11 + i))
+
+fn shard_broadcast_sum(n)
+    let header = shard_sum(2,8,shard_step(0,66))
+    let ids = for i in 0..get(51204) with sum = header
+        shard_sum(11 + i * shard_size(0),6,sum)
+    for i in 0..get(51200) with sum = ids
+        shard_group_sum(sum,i)
+
+fn shard_merge_low(start, id, expected)
+    let pos = start + id * shard_size(1)
+    let rows = shard_validate(pos,id,1)
+    if (rows != shard_u16(11 + id * shard_size(0))) + (expected != shard_u32(pos + 12))
+        fail "Fine histogram belongs to another job."
+    else
+        for group in 0..get(51200) with cursor = pos + 16
+            shard_merge_group(cursor,group * 800)
+
+fn shard_merge_group(pos, base)
+    for i in 0..3 with cursor = pos
+        shard_unpack(cursor,base + 32 + 256 * i)
+
+// b + rank-ordered A packets, or d + A packets + C packets
+fn shard_reduce(n, final)
+    let groups = shard_query(2)
+    let second = 1 + get(51204) * shard_size(0)
+    if n != second + final * get(51204) * shard_size(1)
+        fail "Expected complete rank packets."
+    else
+        let rows = for id in 0..get(51204) with count = 0
+            count + shard_merge_high(id)
+        let matched = for i in 0..groups with count = 0
+            count + shard_prepare(i)
+        if final
+            let sum = shard_broadcast_sum(0)
+            let merged = for id in 0..get(51204) with end = 0
+                shard_merge_low(second,id,sum)
+            let finished = for i in 0..groups with done = 0
+                events_finish(i * 800)
+            put(51205,rows)
+        else
+            shard_broadcast(0)

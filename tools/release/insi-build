@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Thin wrapper for the installed portable profile and its matching I/O module.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+usage() {
+    printf '%s\n' 'Usage: insi-build --out NEW_FILE SOURCE.insi' \
+        'Compile one source file with the included I/O helpers. Existing paths are never overwritten.'
+}
+die() { printf 'insi-build: %s\n' "$*" >&2; exit 2; }
+case ${1:-} in
+    --help|-h) [[ $# == 1 ]] || die 'too many arguments'; usage; exit 0 ;;
+    --version) [[ $# == 1 ]] || die 'too many arguments'; printf '%s\n' 'InsiLang linux-x86_64-portable-v1'; exit 0 ;;
+esac
+[[ $# == 3 && $1 == --out && -n $2 ]] || { usage >&2; exit 2; }
+out=$2
+source_file=$3
+[[ -f $source_file && -r $source_file ]] || die 'source must be a readable regular file'
+[[ $out != */ ]] || die 'expected an output file, not a directory path'
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+io=$here/../share/insilang/io.insi
+[[ -x $here/insic && -f $io ]] || die 'compiler or its matching I/O module is missing'
+parent=$(dirname -- "$out")
+leaf=$(basename -- "$out")
+[[ -d $parent && $leaf != . && $leaf != .. && $leaf != / ]] || die 'expected a new file below an existing parent'
+parent=$(cd -- "$parent" && pwd -P)
+out=$parent/$leaf
+[[ ! -e $out && ! -L $out ]] || die 'output already exists'
+temp=$(mktemp -- "$parent/.insi-build.XXXXXXXX") || die 'cannot stage the executable beside the destination'
+trap 'rm -f -- "$temp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if ! cat -- "$io" "$source_file" | "$here/insic" > "$temp"; then
+    die 'compilation failed; no executable was installed'
+fi
+[[ -s $temp ]] || die 'compiler returned no executable'
+chmod 700 "$temp"
+mv -Tn -- "$temp" "$out" || die 'could not finish the build'
+[[ ! -e $temp ]] || die 'output appeared during compilation; not overwritten'

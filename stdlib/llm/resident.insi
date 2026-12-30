@@ -1,0 +1,306 @@
+// Resident data parallel training. Logical lane indices are identical on
+// all devices. Slots 64..74 describe the run. 76 and 77 select the input
+// device and kernel constant. Intermediate tensors never need host views.
+fn resident_max(x, y)
+    if x > y
+        x
+    else
+        y
+
+fn lm_workspace(end)
+    let t = get(6)
+    let d = get(0)
+    let h = d / get(1)
+    let strip = gpu_min(t,4194304 / t)
+    let queries = put(43,strip)
+    let attention = 7 * t * h + 3 * t * strip + t
+    let pair = t * (d + resident_max(d,resident_max(get(2),get(5))))
+    let history = put(73,end)
+    let scratch = put(41,end + get(66))
+    scratch + resident_max(attention,resident_max(pair,2 * t * (d + 1)))
+
+fn resident_span(index, count)
+    if (index < 0) + (count < 1) + (index > get(72) - count)
+        fail "Resident tensor outside device arena."
+    else
+        index
+
+fn resident_b(op, b, m, k, n)
+    if (op == 0) + (op == 14) + (op == 19)
+        resident_span(b,k * n)
+    else
+        if (op == 1) + (op == 2) + (op == 5) + (op == 6)
+            resident_span(b,m * n)
+        else
+            if (op == 12) + (op == 13)
+                resident_span(b,m)
+            else
+                0
+
+fn resident_shape(op, m, k, n)
+    if (op == 0) + (op == 14) + (op == 19)
+        1
+    else
+        if op == 11
+            n == 1
+        else
+            if (op == 22) + (op == 23)
+                k >= n
+            else
+                if op == 21
+                    (m == 1) * (n == k) * (get(77) >= 0) * (get(77) < n)
+                else
+                    n == k
+
+fn resident_check(op, dst, a, b, m, k, n)
+    let packed = m * n
+    let strided = (m - 1) * k + n
+    let scalar = (op == 21) + (op == 24)
+    let ca = resident_span(dst,packed + (op == 23) * (strided - packed) + scalar * (1 - packed))
+    let aa = resident_span(a,m * k + (op == 22) * (n - k) + (op == 23) * m * (n - k))
+    let bb = resident_b(op,b,m,k,n)
+    if (m < 1) + (k < 1) + (n < 1) + (op < 0) + (op > 24) + (resident_shape(op,m,k,n) == 0)
+        fail "Invalid resident dispatch."
+    else
+        0
+
+fn resident_one(rank, op, dst, a, b, m, k, n)
+    let source = put(76,rank)
+    engine_launch(rank,op,dst,a,b,m,k,n)
+
+fn resident_all(op, dst, a, b, m, k, n, aux)
+    let extra = put(77,aux)
+    let valid = resident_check(op,dst,a,b,m,k,n)
+    for rank in 0..get(64) with done = 0
+        resident_one(rank,op,dst,a,b,m,k,n)
+
+fn resident_flat(op, dst, a, b, count, aux)
+    resident_all(op,dst,a,b,1,count,count,aux)
+
+fn resident_scalar(x)
+    let saved = st(get(15),x)
+    raw(get(15))
+
+fn lm_clear(dst, count)
+    resident_flat(16,dst,dst,0,count,0)
+
+fn lm_copy(dst, src, count)
+    resident_flat(15,dst,src,0,count,0)
+
+fn lm_add(dst, src, count)
+    resident_flat(1,dst,dst,src,count,0)
+
+fn lm_activate(x, count)
+    resident_flat(4,x,x,0,count,0)
+
+fn lm_mask(f, df, count)
+    resident_flat(5,df,f,df,count,0)
+
+fn llm_batch(dst, weights, src, rows, width, batch, workers, packed)
+    if (workers != 1) + packed
+        fail "Expected a resident FP32 model."
+    else
+        resident_all(0,dst,src,weights,batch,width,rows,0)
+
+// Every rank sees one independent causal window per step.
+fn resident_token(rank, t)
+    let batch = get(71) + get(70)
+    let position = batch - batch / get(69) * get(69)
+    let index = (position * get(64) + rank) * (get(6) + 1) + t
+    dist_token(get(67) + get(68) * index,get(68))
+
+fn resident_embed(rank, t, d, x)
+    let token = 1024 + resident_token(rank,t) * d
+    let pos = 1024 + (get(5) + t) * d
+    let valid = resident_check(1,x,token,pos,1,d,d)
+    resident_one(rank,1,x,token,pos,1,d,d)
+
+fn lm_embed(t, d, x)
+    for rank in 0..get(64) with done = 0
+        resident_embed(rank,t,d,x)
+
+fn resident_average(out, a, b, m, k)
+    let product = resident_flat(2,get(41),a,b,m * k,0)
+    let sum = resident_all(11,out,get(41),0,m,k,1,0)
+    resident_flat(3,out,out,0,m,resident_scalar(fdiv(real(1),real(k))))
+
+fn resident_inverse(factor, x, d)
+    let mean = resident_average(factor,x,x,get(6),d)
+    let epsilon = resident_scalar(fdiv(real(1),real(1000000)))
+    let shift = resident_flat(9,factor,factor,0,get(6),epsilon)
+    resident_flat(8,factor,factor,0,get(6),0)
+
+fn lm_normalize(dst, src, d)
+    let factor = get(41) + get(10)
+    let inverse = resident_inverse(factor,src,d)
+    resident_all(12,dst,src,factor,get(6),d,d,0)
+
+fn lm_residual(x, y, dy, dx, d)
+    let t = get(6)
+    let td = get(10)
+    let tmp = get(41) + td
+    let inverse = tmp + td
+    let mean = inverse + t
+    let scale = resident_inverse(inverse,x,d)
+    let dot = resident_average(mean,y,dy,t,d)
+    let projected = resident_all(12,tmp,y,mean,t,d,d,0)
+    let residual = resident_flat(6,tmp,dy,tmp,td,0)
+    let gradient = resident_all(12,tmp,tmp,inverse,t,d,d,0)
+    lm_add(dx,tmp,td)
+
+// A fused row operation computes logsumexp before overwriting logits.
+// Each device keeps one history of mean losses until the final sync.
+fn resident_label(rank, t, v)
+    let aux = put(77,resident_token(rank,t + 1))
+    let dst = get(21) + t
+    let src = get(20) + v * t
+    let valid = resident_check(21,dst,src,0,1,v,v)
+    resident_one(rank,21,dst,src,0,1,v,v)
+
+fn lm_cross_entropy(v)
+    let t = get(6)
+    let labels = for i in 0..t * get(64) with done = 0
+        resident_label(i / t,i - i / t * t,v)
+    let loss = get(73) + get(70)
+    let sum = resident_all(11,loss,get(21),0,1,t,1,0)
+    resident_flat(3,loss,loss,0,1,resident_scalar(fdiv(real(1),real(t))))
+
+// A device kernel on the consumer reads from its peer's mapped global
+// address space. No host packet or intermediate driver copy is used.
+fn resident_pull(rank, peer, dst, src, count)
+    let source = put(76,peer)
+    let valid = resident_check(15,dst,src,0,1,count,count)
+    engine_launch(rank,15,dst,src,0,1,count,count)
+
+fn resident_outer(rank, peer, w, x, dy, rows, width)
+    let t = get(6)
+    let alpha = put(77,get(74))
+    let valid = resident_check(19,w,dy,x,rows,t,width)
+    if rank == peer
+        resident_one(rank,19,w,dy,x,rows,t,width)
+    else
+        let left = get(41)
+        let right = left + rows * t
+        let upstream = resident_pull(rank,peer,left,dy,rows * t)
+        let input = resident_pull(rank,peer,right,x,width * t)
+        resident_one(rank,19,w,left,right,rows,t,width)
+
+// dX uses the old W. Each replica then applies the same outer products
+// in ascending rank order. The second fence protects reuse of X and dY.
+fn lm_back(w, x, dy, dx, rows, width)
+    let t = get(6)
+    let tmp = get(41)
+    let partial = resident_all(14,tmp,dy,w,t,rows,width,0)
+    let input = lm_add(dx,tmp,t * width)
+    let ready = engine_fence(0)
+    let world = get(64)
+    let updates = for i in 0..world * world with done = 0
+        resident_outer(i - i / world * world,i / world,w,x,dy,rows,width)
+    engine_fence(0)
+
+fn resident_accumulate(rank, peer, dst, g, d)
+    let source = put(76,peer)
+    let multiplier = put(77,get(74))
+    let valid = resident_check(20,dst,g,0,1,d,d)
+    engine_launch(rank,20,dst,g,0,1,d,d)
+
+fn resident_embedding_pair(rank, peer, t, g, d)
+    let token = 1024 + resident_token(peer,t) * d
+    let pos = 1024 + (get(5) + t) * d
+    let word = resident_accumulate(rank,peer,token,g,d)
+    resident_accumulate(rank,peer,pos,g,d)
+
+fn resident_fence(active)
+    if active
+        engine_fence(0)
+    else
+        0
+
+fn lm_update_embedding(t, g, d)
+    let ready = resident_fence(t == 0)
+    let world = get(64)
+    let updates = for i in 0..world * world with done = 0
+        resident_embedding_pair(i - i / world * world,i / world,t,g,d)
+    resident_fence(t + 1 == get(6))
+
+fn gpu_min(a, b)
+    if a < b
+        a
+    else
+        b
+
+// Recompute causal scores by query strip in the reverse pass.
+fn resident_scores(q, p, first, m, t, h)
+    let product = resident_all(0,p,q + first * h,q + t * h,m,h,t,0)
+    let scaled = resident_flat(3,p,p,0,m * t,resident_scalar(get(22)))
+    let masked = resident_all(18,p,p,0,m,t,t,first)
+    resident_all(10,p,p,0,m,t,t,0)
+
+fn resident_outer_head(dst, tmp, p, g, copy, m, t, h)
+    let transpose = resident_all(17,copy,p,0,m,t,t,0)
+    let product = resident_all(14,tmp,copy,g,t,m,h,0)
+    lm_add(dst,tmp,t * h)
+
+fn resident_score_grad(p, dp, tmp, sums, m, t)
+    let product = resident_flat(2,tmp,p,dp,m * t,0)
+    let totals = resident_all(11,sums,tmp,0,m,t,1,0)
+    let centered = resident_all(13,dp,dp,sums,m,t,t,0)
+    let diff = resident_flat(2,dp,p,dp,m * t,0)
+    resident_flat(3,dp,dp,0,m * t,resident_scalar(get(22)))
+
+fn resident_reverse_strip(q, p, dst, first, m, t, h, pitch)
+    let n = t * h
+    let g = q + 3 * n + first * h
+    let tmp = q + 6 * n
+    let dp = p + m * t
+    let aux = dp + m * t
+    let values = resident_outer_head(q + 5 * n,tmp,p,g,aux,m,t,h)
+    let grad = resident_all(0,dp,g,q + 2 * n,m,h,t,0)
+    let ds = resident_score_grad(p,dp,aux,aux + m * t,m,t)
+    let keys = resident_outer_head(q + 4 * n,tmp,dp,q + first * h,aux,m,t,h)
+    let query = resident_all(14,tmp,dp,q + n,m,t,h,0)
+    resident_all(23,dst + first * pitch,tmp,0,m,pitch,h,0)
+
+fn resident_strip(q, dst, first, m, t, h, pitch, reverse)
+    let p = q + (4 + 3 * reverse) * h * t
+    let probs = resident_scores(q,p,first,m,t,h)
+    if reverse
+        resident_reverse_strip(q,p,dst,first,m,t,h,pitch)
+    else
+        let attention = resident_all(14,q + 3 * h * t + first * h,p,q + 2 * h * t,m,t,h,0)
+        0
+
+fn resident_collect(q, dst, d, td, h, t, reverse)
+    if reverse
+        let keys = resident_all(23,dst + td,q + 4 * t * h,0,t,d,h,0)
+        resident_all(23,dst + 2 * td,q + 5 * t * h,0,t,d,h,0)
+    else
+        resident_all(23,dst + 3 * td,q + 3 * t * h,0,t,d,h,0)
+
+fn resident_gather(q, src, dst, d, td, h, t, reverse)
+    let pack = for i in 0..3 with done = 0
+        resident_all(22,q + i * t * h,src + i * td,0,t,d,h,0)
+    if reverse
+        let clean = lm_clear(q + 4 * t * h,2 * t * h)
+        resident_all(22,q + 3 * t * h,dst + 3 * td,0,t,d,h,0)
+    else
+        0
+
+fn resident_head(src, dst, d, td, h, reverse)
+    let q = get(41)
+    let t = get(6)
+    let step = get(43)
+    let packed = resident_gather(q,src,dst,d,td,h,t,reverse)
+    let strips = for i in 0..(t + step - 1) / step with done = 0
+        resident_strip(q,dst,i * step,gpu_min(step,t - i * step),t,h,d,reverse)
+    resident_collect(q,dst,d,td,h,t,reverse)
+
+fn lm_attention(q, d, td, heads)
+    let h = d / heads
+    for i in 0..heads with done = 0
+        resident_head(q + i * h,q + i * h,d,td,h,0)
+
+fn lm_attention_grad(q, dq, d, td, heads)
+    let h = d / heads
+    for i in 0..heads with done = 0
+        resident_head(q + i * h,dq + i * h,d,td,h,1)

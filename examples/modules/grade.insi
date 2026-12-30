@@ -1,0 +1,11 @@
+module grade
+use result
+
+fn adjust(n)
+    n + 3
+
+export fn score(n) -> [int]
+    if n > 100
+        result.err(7)
+    else
+        result.ok(adjust(n))

@@ -1,0 +1,38 @@
+fn path_expect(source: [byte], base, extension)
+    if path_basename_start(source) != base
+        fail "Unexpected basename offset."
+    else
+        if path_extension_start(source) != extension
+            fail "Unexpected extension offset."
+        else
+            1
+
+fn path_lines(source: [byte])
+    let end = write_basename(0, source)
+    let first = send(end, 10)
+    let last = write_extension(end + 1, source)
+    let second = send(last, 10)
+    last + 1
+
+fn path_cases(n)
+    let empty = path_expect("", 0, 0)
+    let root = path_expect("/", 1, 1)
+    let slash = path_expect("dir/file.txt/", 13, 13)
+    let trailing = path_expect("a\b\", 4, 4)
+    let name = path_expect("file", 0, 4)
+    let hidden = path_expect(".profile", 0, 8)
+    let dots = path_expect("..", 0, 2)
+    let final = path_expect("file.", 0, 5)
+    let hidden_ext = path_expect("..file.cfg", 0, 7)
+    let parent = path_expect("v1.2/README", 5, 11)
+    let joined = path_expect("a//b\c.d", 5, 7)
+    let unc = path_expect("\\host\dir\file.ini", 11, 16)
+    let drive = path_expect("C:\dir/archive.tar.gz", 7, 19)
+    let at_end = write_extension(1048576, ".profile")
+    path_lines("C:\dir/archive.tar.gz")
+
+fn main(n)
+    if n == 0
+        path_cases(n)
+    else
+        path_lines(bytes(0, n))

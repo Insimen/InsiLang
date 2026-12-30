@@ -1,0 +1,4 @@
+hex_decode("00aBfF")
+hex_encode(hex"00abff")
+hex_decode("0123456789ABCDEF")
+hex_encode("Insi")

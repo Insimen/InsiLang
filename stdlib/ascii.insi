@@ -1,0 +1,37 @@
+fn ascii_digit(byte)
+    if (byte - 48) * (byte - 57) > 0
+        fail "Expected an ASCII decimal digit."
+    else
+        byte - 48
+
+fn decimal_negative(source: [byte], start)
+    for index in start..len(source) with total = 0
+        10 * total - ascii_digit(at(source, index))
+
+fn decimal_signed(source: [byte], minus)
+    if len(source) <= minus
+        fail "Expected at least one decimal digit."
+    else
+        (2 * minus - 1) * decimal_negative(source, minus)
+
+fn decimal_sign(source: [byte])
+    if at(source, 0) == 45
+        decimal_signed(source, 1)
+    else
+        decimal_signed(source, 0)
+
+fn parse_ascii_int(source: [byte])
+    if len(source) == 0
+        fail "Expected at least one decimal digit."
+    else
+        decimal_sign(source)
+
+fn prefix_difference(source: [byte], prefix: [byte])
+    for index in 0..len(prefix) with difference = 0
+        difference + (at(source, index) - at(prefix, index)) * (at(source, index) - at(prefix, index))
+
+fn bytes_starts_with(source: [byte], prefix: [byte])
+    if len(source) < len(prefix)
+        0
+    else
+        1 / (1 + prefix_difference(source, prefix))

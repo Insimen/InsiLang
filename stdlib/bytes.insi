@@ -1,0 +1,38 @@
+fn same_byte(left, right)
+    if left == right
+        1
+    else
+        0
+
+fn match_tail(source: [byte], suffix: [byte])
+    let start = len(source) - len(suffix)
+    for index in 0..len(suffix) with matches = 1
+        matches * same_byte(at(source, start + index), at(suffix, index))
+
+fn bytes_ends_with(source: [byte], suffix: [byte])
+    if len(source) < len(suffix)
+        0
+    else
+        match_tail(source, suffix)
+
+fn bytes_equal(source: [byte], other: [byte])
+    if len(source) == len(other)
+        match_tail(source, other)
+    else
+        0
+
+fn checked_byte(byte)
+    if byte * (byte - 255) > 0
+        fail "Expected a byte from 0 through 255."
+    else
+        byte
+
+fn bytes_count(source: [byte], byte)
+    let target = checked_byte(byte)
+    for index in 0..len(source) with count = 0
+        count + same_byte(at(source, index), target)
+
+fn bytes_find(source: [byte], byte)
+    let target = checked_byte(byte)
+    for index in 0..len(source) with found = -1
+        found + (index + 1) * same_byte(found, -1) * same_byte(at(source, index), target)

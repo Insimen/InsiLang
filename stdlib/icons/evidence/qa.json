@@ -1,0 +1,108 @@
+{
+  "native_positive": 26,
+  "native_rejected": 26,
+  "native_http_routes": 5,
+  "standalone_example_bytes": 23179,
+  "one_search_svg_bytes": 575,
+  "browser_results": [
+    {
+      "viewport": 320,
+      "theme": "light",
+      "geometry": {
+        "left": 18,
+        "right": 18,
+        "heroL": 18,
+        "heroR": 18,
+        "overflow": 0,
+        "tile": 86,
+        "gap": "9px",
+        "panel": "rgb(255, 255, 255)"
+      },
+      "keyboard_and_category": "pass",
+      "svg": "pass"
+    },
+    {
+      "viewport": 390,
+      "theme": "dark",
+      "geometry": {
+        "left": 18,
+        "right": 18,
+        "heroL": 18,
+        "heroR": 18,
+        "overflow": 0,
+        "tile": 86,
+        "gap": "9px",
+        "panel": "rgb(28, 34, 51)"
+      },
+      "keyboard_and_category": "pass",
+      "svg": "pass"
+    },
+    {
+      "viewport": 768,
+      "theme": "light",
+      "geometry": {
+        "left": 32,
+        "right": 32,
+        "heroL": 32,
+        "heroR": 32,
+        "overflow": 0,
+        "tile": 86,
+        "gap": "9px",
+        "panel": "rgb(255, 255, 255)"
+      },
+      "keyboard_and_category": "pass",
+      "svg": "pass"
+    },
+    {
+      "viewport": 1440,
+      "theme": "dark",
+      "geometry": {
+        "left": 144,
+        "right": 144,
+        "heroL": 144,
+        "heroR": 144,
+        "overflow": 0,
+        "tile": 86,
+        "gap": "9px",
+        "panel": "rgb(28, 34, 51)"
+      },
+      "keyboard_and_category": "pass",
+      "svg": "pass"
+    },
+    {
+      "viewport": 1440,
+      "theme": "light",
+      "geometry": {
+        "left": 144,
+        "right": 144,
+        "heroL": 144,
+        "heroR": 144,
+        "overflow": 0,
+        "tile": 86,
+        "gap": "9px",
+        "panel": "rgb(255, 255, 255)"
+      },
+      "keyboard_and_category": "pass",
+      "svg": "pass"
+    },
+    {
+      "viewport": 390,
+      "theme": "light",
+      "geometry": {
+        "left": 18,
+        "right": 18,
+        "heroL": 18,
+        "heroR": 18,
+        "overflow": 0,
+        "tile": 86,
+        "gap": "9px",
+        "panel": "rgb(255, 255, 255)"
+      },
+      "keyboard_and_category": "pass",
+      "svg": "pass"
+    }
+  ],
+  "browser_file_url": "pass",
+  "browser_native_demo_svg_and_accessible_label": "pass",
+  "svg_members_allowlist_crc_pass": 34432
+}

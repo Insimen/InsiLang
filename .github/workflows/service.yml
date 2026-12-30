@@ -1,0 +1,225 @@
+name: Native HTTPS services
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/service.yml'
+      - 'compiler/**'
+      - 'stdlib/**'
+      - 'examples/service/**'
+      - 'examples/db/**'
+      - 'examples/browser/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tls:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build the TLS listener, embedded app and browser utilities
+        run: |
+          work=$(mktemp -d)
+          ln -s "$PWD"/{compiler,stdlib,examples} "$work/"
+          cd "$work"
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          tr a-f A-F < "compiler/seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+          grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 "$seed"
+          ic="./$seed"
+          if test "$seed" = insic-arm64; then
+            cat compiler/core.insi compiler/targets/arm64.insi compiler/server/arm-{numeric,runtime}.insi | "$ic" > server
+            cat stdlib/native/{binary,io}.insi compiler/targets/{elf-arm64,apple}.insi compiler/server/arm-{cli,host}.insi | "$ic" > host
+            chmod 700 host
+            printf a > arch
+          else
+            cat compiler/core.insi compiler/targets/{x64,elf-x64}.insi compiler/server/{numeric,random,runtime,workers}.insi | "$ic" > server
+            : > arch
+          fi
+          chmod 700 server
+          src=compiler/web/tls
+          cat stdlib/native/{binary,io}.insi stdlib/web/views.insi compiler/gpu/elf.insi \
+            "$src"/{imports,link}.insi | ./server > link-core
+          if test -s arch; then
+            { printf l; cat link-core; } | ./host > link
+          else
+            mv link-core link
+          fi
+          chmod 700 link
+          cat "$src/platform.insi" stdlib/native/io.insi "$src"/{snapshot,worker}.insi | "$ic" > controller
+          cat stdlib/native/{io,utf8}.insi stdlib/web/{views,request,response,rest}.insi \
+            stdlib/db/store.insi examples/service/documents.insi > app.insi
+          cat app.insi examples/service/worker.insi | "$ic" > doc
+          cat app.insi stdlib/native/binary.insi examples/service/embedded.insi | "$ic" > embedded
+          cat stdlib/native/io.insi stdlib/db/store.insi examples/db/init.insi | "$ic" > init
+          { printf 'L18443\n'; cat doc controller; } | ./link > live
+          chmod 700 live init embedded
+          wc -c live init embedded
+          cat stdlib/native/io.insi stdlib/compute/{portable,ranges,events,buffer}.insi \
+            examples/compute/{request,report,metrics}.insi | "$ic" > report
+          chmod 700 report
+          cat "$src/platform.insi" stdlib/native/io.insi stdlib/web/views.insi stdlib/browser/url.insi \
+            "$src/fetch.insi" stdlib/browser/response.insi | "$ic" > client
+          { printf C; cat client; } | ./link > fetch
+          { printf T; cat client; } | ./link > fetch-local
+          cat stdlib/native/io.insi stdlib/web/views.insi stdlib/browser/url.insi examples/browser/resolve.insi | "$ic" > resolve
+          cat stdlib/native/{io,utf8}.insi stdlib/web/views.insi stdlib/browser/{html,tree,url}.insi examples/browser/links.insi | "$ic" > links
+          chmod 700 fetch fetch-local resolve links
+          echo "WORK=$work" >> "$GITHUB_ENV"
+      - name: Round-trip an embedded write and read
+        run: |
+          cd "$WORK"
+          set -euo pipefail
+          ./init </dev/null > image.idb
+          printf '%032d' 0 > sample-key
+          printf 'PUT /v1/docs/team HTTP/1.1\r\nHost: app.test\r\nAuthorization: Bearer %032d\r\nIf-None-Match: *\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello' 0 > create.http
+          printf 'GET /v1/docs/team HTTP/1.1\r\nHost: app.test\r\nAuthorization: Bearer %032d\r\n\r\n' 0 > read.http
+          pack_request() {
+            cat "$1" "$2" sample-key
+            printf '%b' "\\$(printf '%03o' "$(wc -c < "$1")")\000\000\000"
+            printf '%b' "\\$(printf '%03o' "$(wc -c < "$2")")\000\000\000"
+            printf '\040\000\000\000ISH1'
+          }
+          pack_request create.http image.idb > create.req
+          ./embedded < create.req > create.out
+          grep -aq '^HTTP/1.1 201' create.out
+          test "$(tail -c 4 create.out)" = ISR1
+          tail -c 76 create.out | head -c 64 > changed.idb
+          pack_request read.http changed.idb > read.req
+          ./embedded < read.req > read.out
+          grep -aq '^HTTP/1.1 200' read.out
+          test "$(tail -c 17 read.out | head -c 5)" = hello
+          test "$(tail -c 4 read.out)" = ISR1
+          echo 'Embedded application round trip passed'
+      - name: Exercise concurrent TLS clients, persistence, trust and navigation
+        run: |
+          cd "$WORK"
+          set -euo pipefail
+          umask 077
+          : > events.bin
+          ./init < /dev/null > store.idb
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout key.pem -out chain.pem -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' 2>/dev/null
+          openssl rand -hex 32 > token.txt
+          printf 'Authorization: Bearer %s\n' "$(cat token.txt)" > auth.h
+          ./live &
+          first=$!
+          ./live &
+          second=$!
+          trap 'kill "$first" "$second" 2>/dev/null || :' EXIT
+          sleep .15
+          url=https://127.0.0.1:18443
+          fetch() { curl --noproxy '*' --silent --show-error --max-time 5 --cacert chain.pem "$@"; }
+          call_api() { fetch -H '@auth.h' -o reply -D headers -w '%{http_code}' "$@"; }
+          test "$(fetch "$url/health")" = ok
+          test "$(fetch -o reply -w '%{http_code}' "$url/v1/docs")" = 401
+          if fetch --tls-max 1.2 "$url/health" 2>/dev/null; then exit 1; fi
+          docs="$url/v1/docs"
+          plain='Content-Type: text/plain'
+          create='If-None-Match: *'
+          test "$(call_api -X PUT -d hello -H "$plain" "$docs/team")" = 428
+          test "$(call_api -X PUT -d hello -H "$plain" -H "$create" "$docs/team")" = 201
+          grep -F 'ETag: "1"' headers
+          test "$(call_api -H 'If-None-Match: "1"' "$docs/team")" = 304
+          test "$(call_api -X PUT -d conflict -H "$plain" -H "$create" "$docs/team")" = 412
+          cp store.idb good
+          test "$(call_api -H 'If-Match: "1"' -H "$plain" --data-binary $'PUT extra item\nDELETE missing\n' "$docs")" = 409
+          cmp store.idb good
+          test "$(call_api "$docs/extra")" = 404
+          test "$(call_api -H 'If-Match: "1"' -H "$plain" --data-binary $'PUT extra item\nPUT third value\n' "$docs")" = 200
+          test "$(call_api -H 'After-Key: extra' "$docs")" = 200
+          printf 'team\t1\t5\nthird\t2\t5\n' | cmp - reply
+          test "$(call_api -X DELETE -H 'If-Match: "2"' "$docs/extra")" = 204
+          # Concurrent writers must each compare against the state under the lock.
+          for i in {1..16}; do
+            fetch -H '@auth.h' -X PUT -H "$plain" -H 'If-Match: "1"' -d "winner-$i" -o "reply-$i" -w '%{http_code}\n' "$docs/team" >"code-$i" &
+            jobs_list[$i]=$!
+          done
+          for job in "${jobs_list[@]}"; do wait "$job"; done
+          test "$(cat code-* | grep -cx 200)" = 1
+          test "$(cat code-* | grep -cx 412)" = 15
+          test "$(call_api "$docs/team")" = 200
+          cp reply winner
+          grep -F 'ETag: "4"' headers
+          head -c 62000 /dev/zero | tr '\000' a > big
+          test "$(call_api -X PUT --data-binary @big -H "$create" -H "$plain" "$docs/big")" = 201
+          test "$(call_api "$docs/big")" = 200
+          cmp big reply
+          test "$(call_api -X DELETE -H 'If-Match: "5"' "$docs/big")" = 204
+          cp store.idb good
+          printf '\000' | dd of=store.idb bs=1 seek=0 conv=notrunc status=none
+          test "$(call_api "$docs/team")" = 503
+          mv good store.idb
+          test "$(call_api "$docs/team")" = 200
+          cmp winner reply
+          # Stalled TCP handshakes must not stop independent clients.
+          exec 9<>/dev/tcp/127.0.0.1/18443
+          fetch --parallel --parallel-max 16 --fail "$url/health?test=[1-256]" > responses
+          test "$(wc -c < responses)" = 512
+          exec 9>&-
+          for pid in "$first" "$second"; do
+            kill -0 "$pid"
+            grep -E '^(Rss|Pss):' "/proc/$pid/smaps_rollup"
+          done
+          kill "$first" "$second"
+          wait "$first" || :
+          wait "$second" || :
+          ./live &
+          last=$!
+          trap 'kill "$last" 2>/dev/null || :' EXIT
+          sleep .1
+          test "$(call_api "$docs/team")" = 200
+          cmp winner reply
+          test ! -e pending.idb
+          echo 'TLS, persistence, rollback and concurrent revision checks passed'
+          ./init < /dev/null > 23.idb
+          test "$(call_api -H 'Collection-ID: 23' "$docs/team")" = 404
+          test "$(call_api -H 'Collection-ID: 23' -X PUT -H "$create" -H "$plain" -d independent "$docs/team")" = 201
+          test "$(call_api -H 'Collection-ID: 23' "$docs/team")" = 200
+          test "$(cat reply)" = independent
+          test "$(call_api -H 'Collection-ID: 23' -H 'Collection-ID: 24' "$docs/team")" = 400
+          test "$(call_api -H 'Collection-ID: ../other' "$docs/team")" = 400
+          test "$(call_api "$docs/team")" = 200
+          cmp winner reply
+          cp chain.pem ca.pem
+          test "$(printf '%s' "$url/health" | ./fetch-local)" = ok
+          test "$(printf 'https://localhost:18443/health' | ./fetch-local)" = ok
+          if printf '%s' "$url/health" | ./fetch > unexpected; then exit 1; fi
+          test ! -s unexpected
+          if printf '%s' "$docs/team" | ./fetch-local > unexpected; then exit 1; fi
+          test ! -s unexpected
+          printf 'https://site.test/a/b/c\n../docs?q=4#part' | ./resolve > resolved
+          printf 'https://site.test/a/docs?q=4#part\n1\n' | cmp - resolved
+          printf 'https://site.test/a/b/c\n//new.test:8000/%%2e./ok' | ./resolve > resolved
+          printf 'https://new.test:8000/ok\n0\n' | cmp - resolved
+          for address in 'javascript:bad' 'http://bad/' 'https://user@site.test' '//foo:0' '/bad%X0' 'https://a..b' 'https://a-.'; do
+            if printf 'https://site.test/a\n%s' "$address" | ./resolve > unexpected; then exit 1; fi
+            test ! -s unexpected
+          done
+          printf 'https://SITE.test:443/a/b\n<a href="../ok">A</a><a href="//second.test">B</a><a href="javascript:void">C</a>' | ./links > urls
+          printf 'S\thttps://site.test/ok\nE\thttps://second.test/\n' | cmp - urls
+          echo 'Collections, verified fetch and navigation checks passed'
+          # Analyze a stable copy of the fixed-width event stream.
+          cp events.bin events.closed
+          { printf '\001\005\144\000\127\002\144\000'; cat events.closed; } | ./report > report.json
+          grep -q '"route":4' report.json
+          test "$(wc -c < events.closed)" -gt 2048
+          if grep -Fqf token.txt events.closed; then exit 1; fi
+          echo 'Event ingestion checks passed'

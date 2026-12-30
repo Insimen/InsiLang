@@ -1,0 +1,106 @@
+// Decode one scalar locally. Reuse the strict scanner's continuation tags.
+fn utf8_payload(lead)
+    if lead < 224
+        lead - 192
+    else
+        if lead < 240
+            lead - 224
+        else
+            lead - 240
+
+fn utf8_tail(source: [byte], index, state, value)
+    if state == 8
+        value
+    else
+        if (state < 0) + (index >= len(source))
+            -1
+        else
+            let byte = at(source, index)
+            utf8_tail(source, index + 1, utf8_step(state, byte), value * 64 + byte - 128)
+
+fn utf8_try_decode(source: [byte], index)
+    if (index < 0) + (index >= len(source))
+        -1
+    else
+        let lead = at(source, index)
+        if lead < 128
+            lead
+        else
+            utf8_tail(source, index + 1, utf8_lead(8, lead), utf8_payload(lead))
+
+fn utf8_decode(source: [byte], index)
+    let scalar = utf8_try_decode(source, index)
+    if scalar < 0
+        fail "Expected a UTF-8 scalar at this byte offset."
+    else
+        scalar
+
+fn utf8_scalar_valid(scalar)
+    let surrogate = (scalar >= 55296) * (scalar <= 57343)
+    (scalar >= 0) * (scalar <= 1114111) * (1 - surrogate)
+
+fn utf8_width(scalar)
+    if utf8_scalar_valid(scalar)
+        1 + (scalar >= 128) + (scalar >= 2048) + (scalar >= 65536)
+    else
+        fail "Invalid Unicode scalar value."
+
+fn utf8_next(source: [byte], index)
+    index + utf8_width(utf8_decode(source, index))
+
+// Split long runs to keep each fold within 256 iterations.
+fn utf8_advance(source: [byte], index, count)
+    if count <= 256
+        for i in 0..count with cursor = index
+            utf8_next(source, cursor)
+    else
+        let half = count / 2
+        let middle = utf8_advance(source, index, half)
+        utf8_advance(source, middle, count - half)
+
+fn utf8_begin(source: [byte], first, stop)
+    if (first < 0) + (stop < first) + (stop > len(source))
+        fail "Invalid UTF-8 scalar range."
+    else
+        utf8_advance(source, 0, first)
+
+// The prefix and selected range were validated while advancing.
+// Validate the remaining bytes even when selecting an empty range.
+fn utf8_end(source: [byte], start, count)
+    let end = utf8_advance(source, start, count)
+    let state = utf8_scan(source, end, len(source) - end, 0)
+    if state != (state / 8) * 8
+        fail "Invalid UTF-8."
+    else
+        end
+
+fn utf8_offset(source: [byte], ordinal)
+    let start = utf8_begin(source, 0, ordinal)
+    utf8_end(source, start, ordinal)
+
+fn utf8_slice(input_start, input_count, first, stop) -> [byte]
+    let source = bytes(input_start, input_count)
+    let start = utf8_begin(source, first, stop)
+    let end = utf8_end(source, start, stop - first)
+    bytes(input_start + start, end - start)
+
+fn write_utf8_range(index, source: [byte], first, stop)
+    let start = utf8_begin(source, first, stop)
+    let end = utf8_end(source, start, stop - first)
+    io_byte_range(index, source, start, end - start)
+
+fn utf8_emit(index, scalar, remaining, marker)
+    if remaining == 1
+        write_byte(index, marker + scalar)
+    else
+        let high = scalar / 64
+        let next = utf8_emit(index, high, remaining - 1, marker)
+        write_byte(next, 128 + scalar - high * 64)
+
+fn write_utf8_scalar(index, scalar)
+    let width = utf8_width(scalar)
+    if width == 1
+        write_byte(index, scalar)
+    else
+        let marker = 192 + 32 * (width >= 3) + 16 * (width == 4)
+        utf8_emit(index, scalar, width, marker)

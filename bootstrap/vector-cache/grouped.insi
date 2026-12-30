@@ -1,0 +1,57 @@
+fn take_digit(source: [byte], position, state)
+    let end = state / 1024
+    let digit = at(source, position) - 48
+    let next = 10 * (state - 1024 * end) + digit
+    if 32 * (position - end) * (position - end) + digit * (digit - 9) > 0
+        state
+    else
+        1024 * (end + 1) + next - 1024 * (next / 1024)
+
+fn scan_decimal(source: [byte], start)
+    for position in start..len(source) with state = 1024 * start
+        take_digit(source, position, state)
+
+fn read_decimal(source: [byte], start)
+    let token = scan_decimal(source, start)
+    let end = token / 1024
+    let width = end - start
+    if (width - 1) * (width - 3) > 0
+        fail "Expected a decimal token of one to three digits."
+    else
+        token + 1047552 * end
+
+fn apply(left, right, operator)
+    if (operator - 42) * (operator - 43) != 0
+        fail "Expected + or * between terms."
+    else
+        (43 - operator) * left * right + (operator - 42) * (left + right)
+
+fn read_group(source: [byte], start)
+    let left = read_decimal(source, start)
+    let right = read_decimal(source, left / 1048576 + 1)
+    let end = right / 1048576
+    if at(source, end) != 41
+        fail "Expected a closing parenthesis."
+    else
+        1048576 * (end + 1) + apply(left - 1048576 * (left / 1048576), right - 1048576 * end, at(source, left / 1048576))
+
+fn read_term(source: [byte], start)
+    if at(source, start) == 40
+        read_group(source, start + 1)
+    else
+        read_decimal(source, start)
+
+fn finish(source: [byte], left, right)
+    let end = right / 1048576
+    if end != len(source)
+        fail "Expected end of input after at most two terms."
+    else
+        apply(left - 1048576 * (left / 1048576), right - 1048576 * end, at(source, left / 1048576))
+
+fn calculate_grouped(source: [byte])
+    let left = read_term(source, 0)
+    let end = left / 1048576
+    if end == len(source)
+        left - 1048576 * end
+    else
+        finish(source, left, read_term(source, end + 1))

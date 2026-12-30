@@ -1,0 +1,56 @@
+// A caller-supplied prefix and suffix must never enter the HTML tree.
+fn tree_check_links(root, main)
+    let link = html_link(0)
+    let again = html_link(link)
+    let area = html_link(again)
+    let checked = html_attr_start(link,"href")
+    let same = text_is(bytes(checked,14),"/p?q=1&amp;x=2")
+    let direct = text_is(html_attr(link,"HREF"),"/p?q=1&amp;x=2")
+    let last = text_is(html_attr(area,"href"),"../map")
+    let active = html_select(main,0,"a.active.news[href]") == link
+    let first = html_select(main,0,"a[href=ignored]") == 0
+    let none = html_select(root,0,".ews") == 0
+    if (same + direct + last + active + first + none != 6) + html_link(area)
+        fail "Incorrect HTML link selection."
+    else
+        link
+
+fn tree_check_parent(root, main)
+    let ul = html_select(main,0,"UL")
+    let one = html_first(ul)
+    let two = html_next(one)
+    let pair = (html_parent(one) == ul) * (html_parent(two) == ul)
+    let siblings = (html_select(main,one,"li") == two) * (html_next(two) == 0)
+    let title = html_select(root,0,"title")
+    let head = html_parent(title)
+    if pair * siblings * ascii_equal(html_name(head),"head") == 0
+        fail "Incorrect HTML ancestry."
+    else
+        title
+
+fn tree_check_meta(root)
+    let meta = html_select(root,0,"meta[name=description]")
+    let main = html_select(root,0,"MAIN#Root.public")
+    let hidden = html_select(main,0,"[hidden]")
+    let content = text_is(html_attr(meta,"content"),"A > B")
+    let absent = html_attr_start(meta,"missing") == -1
+    let found = html_has(hidden,"hidden") * (html_visible(hidden) == 0)
+    let right = (html_select(main,0,"#root") == 0) * (html_select(main,0,".Page") == 0)
+    if content * absent * found * right == 0
+        fail "Incorrect HTML attribute matching."
+    else
+        main
+
+fn main(n)
+    let root = html_parse(6,n - 12)
+    let main = tree_check_meta(root)
+    let title = tree_check_parent(root,main)
+    let link = tree_check_links(root,main)
+    let first = write_lf(html_text(0,title))
+    let second = write_lf(html_text(first,main))
+    let third = write_lf(html_write_attr(second,link,"href"))
+    let again = html_parse(n,0)
+    if (html_count(0) != 1) + html_first(again) + html_parent(again) + html_select(again,0,"*")
+        fail "HTML workspace reuse failed."
+    else
+        third

@@ -1,0 +1,77 @@
+// Check non-square output and reuse the cached program. Width 2.
+// A rows [1,2] [-2,3]. B rows [1,0] [0,1] [2,-1].
+fn verify(out, expected)
+    if raw(out) == expected
+        1
+    else
+        fail "Unexpected GPU output."
+
+fn check_product(n)
+    let product = gpumat(10, 4, 0, 3, 2, 2)
+    let a = verify(10, 1065353216)
+    let b = verify(11, 1073741824)
+    let c = verify(12, 0)
+    let d = verify(13, -1073741824)
+    let e = verify(14, 1077936128)
+    verify(15, -1059061760)
+
+// Read two columns per token at pitch three. The final column
+// in each row must retain its sentinel or previous value.
+fn check_rectangle(n)
+    let top = fzero(10, 2)
+    let bottom = fzero(13, 2)
+    let sentinel = st(12, real(9))
+    let product = gpumat(10, 4, 0, 2, 2, 0x4000000300000002)
+    let a = verify(10, 1065353216)
+    let b = verify(11, 1073741824)
+    let c = verify(12, 1091567616)
+    let d = verify(13, -1073741824)
+    let e = verify(14, 1077936128)
+    verify(15, -1059061760)
+
+fn check_request(n)
+    if n == 5
+        gpumat(10, 4, 0, 2, 2, 0x4000000100000002)
+    else
+        if n == 6
+            gpumat(10, 4, 0, 2, 2, 0x4000000500000002)
+        else
+            if n == 7
+                gpumat(10, 4, 0, 2, 2, 0x0000000300000002)
+            else
+                if n == 8
+                    let rectangle = gpumat(10, 4, 0, 2, 2, 0x4000000300000002)
+                    verify(13, -1073741824) - 1
+                else
+                    if n == 9
+                        let succeeded = check_product(0)
+                        fail "Stopped after a GPU product."
+                    else
+                        write_lf(write_bytes(0,"Linked host ready"))
+
+fn main(n)
+    let memory = arena(16)
+    let a = st(0, real(1))
+    let b = st(1, real(2))
+    let c = st(2, real(-2))
+    let d = st(3, real(3))
+    let e = st(4, real(1))
+    let f = st(7, real(1))
+    let g = st(8, real(2))
+    let h = st(9, real(-1))
+    if n == 0
+        let first = check_product(0)
+        let second = check_product(0)
+        let padded = check_rectangle(0)
+        write_lf(write_bytes(0,"GPU checks passed"))
+    else
+        if n == 1
+            gpumat(11, 4, 0, 3, 2, 2)
+        else
+            if n == 2
+                gpumat(10, -1, 0, 3, 2, 2)
+            else
+                if n == 3
+                    gpumat(10, 4, 0, 3, 0, 2)
+                else
+                    check_request(n)

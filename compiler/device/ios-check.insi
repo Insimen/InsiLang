@@ -1,0 +1,139 @@
+// Link the real compiler object, a read-only copy for comparison and a
+// runner containing the compiler source. Use one invocation per input.
+// Combine with stdlib/native/binary.insi and stdlib/native/io.insi.
+
+fn check_pair(pos, first, second)
+    write_u32_le(write_u32_le(pos, first), second)
+
+fn check_code(pos, codes: [int])
+    for i in 0..len(codes) with next = pos
+        write_u32_le(next, at(codes, i))
+
+// AAPCS64. Instruction indices below are relative to the runner entry.
+// X19 holds the workspace. X20 is the result. X18 remains untouched.
+fn check_runner(pos, count)
+    // 0..9. Use the zero-filled BSS once. Mark the unused input gap.
+    let save = check_code(pos, [0xA9BF7BFD,0x910003FD,0xA9BF53F3,0x90000013,0x91000273])
+    let mark = check_code(save, [0xD2800094,0x91404269,0x3940012A,0x3500040A,0x39000134])
+    // 10..19. Copy all source bytes from +256. Call the linked compiler.
+    let source = check_code(mark, [0x100006C9,0x58000661,0xD280000A,0x386A692B,0x382A6A6B])
+    let copy = check_code(source, [0x9100054A,0xEB01015F,0x54FFFF83,0xAA1303E0,0x94000000])
+    // 20..29. Reject a negative return or a length different from the seed.
+    let status = check_code(copy, [0xD2800034,0xF100001F,0x5400024B,0x90000009,0x91000129])
+    let length = check_code(status, [0xF840852A,0xD2800054,0xEB0A001F,0x54000181,0x91440273])
+    // 30..39. Compare every byte including the header and symbol table.
+    let compare = check_code(length, [0xD2800074,0xD280000A,0x386A692B,0x386A6A6C,0x6B0C017F])
+    let advance = check_code(compare, [0x540000A1,0x9100054A,0xEB00015F,0x54FFFF43,0xD2800014])
+    // 40..49. Write one verdict to stderr and return the numeric status.
+    let label = check_code(advance, [0x10000201,0xB5000054,0x10000101,0xD2800040,0xD28001C2])
+    let report = check_code(label, [0x94000000,0xAA1403E0,0xA8C153F3,0xA8C17BFD,0xD65F03C0])
+    let passed = write_lf(write_bytes(report, "InsiLang PASS"))
+    let failed = write_lf(write_bytes(pos + 224, "InsiLang FAIL"))
+    write_i64_le(pos + 248, count)
+
+// Branch26, Page21 and PageOff12 relocations, sorted by descending site.
+// Symbols 0..4 are selftest, scratch, run, expected and write.
+fn check_relocs(pos)
+    let log = check_pair(pos, 45 * 4, 0x2D000004)
+    let data = check_pair(log, 24 * 4, 0x4C000003)
+    let page = check_pair(data, 23 * 4, 0x3D000003)
+    let invoke = check_pair(page, 19 * 4, 0x2D000002)
+    let slot = check_pair(invoke, 4 * 4, 0x4C000001)
+    check_pair(slot, 3 * 4, 0x3D000001)
+
+fn check_segment(size, runner)
+    let sections = 1 + runner
+    let commands = check_pair(16, 4, 200 + 80 * sections)
+    let segment = check_pair(32, 0x19, 72 + 80 * sections)
+    let memory = write_i64_le(64, size + 2097152 * runner)
+    let offset = write_i64_le(72, 400)
+    let stored = write_i64_le(80, size)
+    let protection = check_pair(88, 1 + 6 * runner, 1 + 6 * runner)
+    let count = write_u32_le(96, sections)
+    let container = write_bytes(120, "__TEXT")
+    let length = write_i64_le(144, size)
+    let address = check_pair(152, 400, 4)
+    if runner
+        let name = write_bytes(104, "__text")
+        let relocations = check_pair(160, 400 + size, 6)
+        let flags = write_u32_le(168, 0x400)
+        check_bss(size)
+    else
+        write_bytes(104, "__const")
+
+fn check_bss(size)
+    let name = write_bytes(184, "__bss")
+    let segment = write_bytes(200, "__DATA")
+    let base = write_i64_le(216, size)
+    let length = write_i64_le(224, 2097152)
+    let aligned = write_u32_le(236, 4)
+    write_u32_le(248, 1)
+
+fn check_tables(pos, symbols, runner)
+    let count = 1 + 4 * runner
+    let cmd = check_pair(pos, 0x32, 24)
+    let platform = check_pair(cmd, 2, 15 * 65536)
+    let symtab = check_pair(pos + 24, 2, 24)
+    let entries = check_pair(symtab, symbols, count)
+    let strings = check_pair(entries, symbols + 16 * count, 16 + runner * 48)
+    let dysymtab = check_pair(strings, 0xB, 80)
+    let defined = check_pair(dysymtab + 8, 0, 1 + runner)
+    check_pair(defined, 1 + runner, 3 * runner)
+
+fn check_symbol(pos, names, index, kind, value, label: [byte])
+    let header = check_pair(pos, index, kind)
+    let address = write_i64_le(header, value)
+    write_bytes(names + index, label) + 1 - names
+
+fn check_symbols(pos, size, runner)
+    if runner
+        let names = pos + 80
+        let start = check_symbol(pos, names, 1, 0x10F, 0, "_insi_selftest")
+        let scratch = check_symbol(pos + 16, names, start, 0x20F, size, "_insi_scratch")
+        let run = check_symbol(pos + 32, names, scratch, 1, 0, "_insi_run")
+        let expected = check_symbol(pos + 48, names, run, 1, 0, "_insi_expected")
+        let output = check_symbol(pos + 64, names, expected, 1, 0, "_write")
+        names + 64
+    else
+        let reference = check_symbol(pos, pos + 16, 1, 0x10F, 0, "_insi_expected")
+        pos + 32
+
+fn check_object(data: [byte], runner)
+    let count = len(data)
+    let prefix = 8 + 248 * runner
+    let size = (prefix + count + 15) / 16 * 16
+    let magic = check_pair(0, 0xFEEDFACF, 0x100000C)
+    let object = check_pair(8, 0, 1)
+    let segment = check_segment(size, runner)
+    let content = write_bytes(400 + prefix, data)
+    let symbols = 400 + size + 48 * runner
+    let records = check_tables(184 + 80 * runner, symbols, runner)
+    if runner
+        let code = check_runner(400, count)
+        let relocations = check_relocs(400 + size)
+        check_symbols(symbols, size, runner)
+    else
+        let length = write_i64_le(400, count)
+        check_symbols(symbols, size, runner)
+
+fn main(n)
+    if n < 4
+        fail "Expected compiler source or a compiler object."
+    else
+        let data = bytes(0, n)
+        if read_u32_le(data, 0) == 0x464C457F
+            if (n >= 1024) * (read_u32_le(data, 16) == 0xB70003)
+                check_object(data, 0)
+            else
+                fail "Expected an InsiLang ARM64 ELF."
+        else
+            check_payload(data, n)
+
+fn check_payload(data: [byte], n)
+    if read_u32_le(data, 0) == 0xFEEDFACF
+        if (n >= 1088) * (read_u32_le(data, 4) == 0x100000C) * (read_u32_le(data, 12) == 1) * (read_u32_le(data, 192) == 2)
+            check_object(data, 0)
+        else
+            fail "Expected an InsiLang iOS device object."
+    else
+        check_object(data, 1)

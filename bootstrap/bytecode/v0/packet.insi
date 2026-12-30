@@ -1,0 +1,22 @@
+fn scalar_v0_header_word(header: [byte])
+    for index in 0..6 with word = 0
+        256 * word + at(header, 5 - index)
+
+fn scalar_v0_match(header: [byte], width)
+    let odd = width - 2 * (width / 2)
+    if scalar_v0_header_word(header) + 281474976710656 * odd == 1297503049 + 1099511627776 * width
+        width
+    else
+        fail "Invalid scalar VM v0 packet magic, version or byte count."
+
+fn scalar_v0_bound(header: [byte], width)
+    if (width - 2) * (width - 64) > 0
+        fail "Scalar VM v0 payload must contain 2 to 64 bytes."
+    else
+        scalar_v0_match(header, width)
+
+fn scalar_v0_payload_bytes(header: [byte], payload: [byte])
+    if len(header) == 6
+        scalar_v0_bound(header, len(payload))
+    else
+        fail "Scalar VM v0 packet header must contain six bytes."

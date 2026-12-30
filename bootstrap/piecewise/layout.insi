@@ -1,0 +1,52 @@
+fn same(left, right)
+    if left == right
+        1
+    else
+        0
+
+fn literal(source: [byte], start, width)
+    for index in start..start + width with word = 0
+        256 * word + at(source, index)
+
+fn header_size(header: [byte])
+    let name = same(literal(header, 0, 8), 7380872506483499877)
+    let argument = same(literal(header, 8, 8), 2916125882187784224)
+    let guard = same(literal(header, 16, 7), 29667162194983968)
+    if name + argument + guard + same(at(header, len(header) - 1), 10) != 4
+        fail "Expected fn piece(x) and an indented if x < threshold line."
+    else
+        len(header) - 23
+
+fn first_break(body: [byte])
+    for index in 10..len(body) with offset = 0
+        offset + index * same(offset, 0) * same(at(body, index), 10)
+
+fn arm(body: [byte], start)
+    if same(literal(body, start, 8), 2314885530818453536) + same(literal(body, start + 8, 2), 30762) != 2
+        fail "Each arm must begin with eight spaces and x*."
+    else
+        start + 10
+
+fn alternative(body: [byte], split)
+    let keyword = same(literal(body, split, 8), 729618461988580467)
+    let ending = same(literal(body, split + 8, 2), 25866)
+    if keyword + ending + same(at(body, len(body) - 1), 10) != 3
+        fail "Expected a four-space else and a final newline."
+    else
+        arm(body, split + 10)
+
+fn field(header: [byte], body: [byte], cursor)
+    let split = cursor / 128
+    let pos = cursor - 128 * split
+    let index = pos - len(header) + 10
+    if pos < len(header)
+        at(header, pos)
+    else
+        at(body, index + 19 * ((index - split + 63) / 64))
+
+fn fields(header: [byte], body: [byte]) -> [int]
+    let width = header_size(header)
+    let split = first_break(body)
+    let lower = arm(body, 0)
+    for index in 0..width + split - lower + 1 + len(body) - alternative(body, split)
+        field(header, body, 128 * split + 23 + index)

@@ -1,0 +1,19 @@
+// Use separate processes or independent caller-managed workspaces.
+fn main(n)
+    let command = read(0)
+    if command == 97
+        shard_map(n)
+    else
+        if command == 98
+            shard_reduce(n,0)
+        else
+            if command == 99
+                shard_replay(n)
+            else
+                if command == 100
+                    let rows = shard_reduce(n,1)
+                    let matched = for group in 0..get(51200) with count = 0
+                        count + events_value(group,0)
+                    metrics_json(0,rows,matched)
+                else
+                    fail "Expected metrics stage a, b, c or d."

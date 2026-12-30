@@ -1,0 +1,552 @@
+// x86-64 code generation shared by Linux and Windows.
+fn target(site, address)
+    write_le(site, address - site - 4, 4)
+
+fn jump_on(condition)
+    let opcode = emit(15 + (condition * 256), 2)
+    let next = emit(0, 4)
+    target(opcode, target_offset(384))
+
+fn function_start(slot, signature)
+    let address = get(2)
+    let drop = put(80,internal(slot) * (signature / 65536))
+    let head = prologue(address)
+    address
+
+fn function_end(slot)
+    get(2)
+
+// Fuse an adjacent load and push. Slots 12 and 13 hold the exact end
+// position and the operand (0..127 or a biased frame displacement).
+fn push_value(kind)
+    if get(2) == get(12)
+        let clear = put(12,0)
+        let code = get(13)
+        let back = put(2,get(2) - 4 - (code < 128))
+        if code < 128
+            two(106,code)
+        else
+            let op = two(255,117)
+            byte(code - 256)
+    else
+        byte(80)
+
+fn bind_value(index)
+    push_value(0)
+
+fn load_value(index)
+    read_slot(index, get(6))
+
+fn prologue(pos)
+    let stack = emit(15481164, 3)
+    let checked = jump_on(130)
+    let charged = call_limit(get(8))
+    emit(3850979413, 4)
+
+fn call_limit(extended)
+    if extended
+        get(2)
+    else
+        let fuel = emit(13565761, 3)
+        jump_on(132)
+
+fn constant(value)
+    if value < 0
+        wide(value)
+    else
+        if value < 4294967296
+            small(value)
+        else
+            wide(value)
+
+fn wide(value)
+    let op = emit(47176, 2)
+    emit(value, 8)
+
+fn small(value)
+    let op = byte(184)
+    let end = emit(value, 4)
+    if value < 128
+        let arg = put(13,value)
+        put(12,end)
+    else
+        end
+
+fn load_local(displacement)
+    let op = emit(4557640, 3)
+    let arg = put(13,256 + displacement)
+    put(12,byte(displacement))
+
+fn compare(condition)
+    let pop_cmp = emit(3258533978, 4)
+    let set = emit(15 + (condition * 256), 2)
+    emit(3233157056, 4)
+
+// Handle division by -1 using checked negation, avoiding a hardware exception.
+fn divide(op)
+    let swap = emit(1217480793, 3)
+    let zero = emit(13206856, 3)
+    let valid = jump_on(132)
+    let minus = emit(4294542152, 4)
+    if op == 37
+        // MIN % -1 is zero. Skip IDIV for every divisor of -1.
+        let skip = four(117,4,49,192)
+        let div = four(235,8,72,153)
+        let rem = three(72,247,249)
+        three(72,137,208)
+    else
+        let normal = emit(2933, 2)
+        let neg = emit(14219080, 3)
+        let checked = jump_on(128)
+        let done = emit(1515, 2)
+        let extend = byte(72)
+        emit(4193732761, 4)
+
+fn binary(op)
+    if op == 43
+        let sum = emit(3489744986, 4)
+        jump_on(128)
+    else
+        if op == 45
+            let sub = emit(3257485402, 4)
+            let guard = jump_on(128)
+            emit(13666632, 3)
+        else
+            if op == 42
+                let mul = emit(2937014362, 4)
+                let reg = byte(194)
+                jump_on(128)
+            else
+                if (op == 47) + (op == 37)
+                    divide(op)
+                else
+                    compare(condition_code(op))
+
+fn truth(n)
+    let test = three(72,133,192)
+    let flag = three(15,149,192)
+    three(15,182,192)
+
+fn logic_start(op)
+    let flag = truth(op)
+    let site = two(15,132 + (op == 124))
+    let hole = emit(0,4)
+    site
+
+fn logic_end(site, op)
+    target(site, truth(op))
+
+fn condition_code(op)
+    let eq = 148 * (op == 61) + 149 * (op == 33)
+    eq + 156 * (op == 60) + 159 * (op == 62) + 158 * (op == 1) + 157 * (op == 2)
+
+fn read_slot(index, params)
+    load_local((params - index + 2 * (index <= params)) * 8)
+
+fn text_value(start, length)
+    let address = 4194304 + get(2) + 15
+    let value = wide(address * 4294967296 + length)
+    let skip_data = byte(233)
+    let jump = emit(length, 4)
+    copy_message(start, start + length)
+
+fn reject_value(start, count)
+    let pointer = emit(171281736, 7)
+    let op = byte(186)
+    let length = emit(count + 1, 4)
+    let site = byte(233)
+    let patch = emit(0, 4)
+    let linked = target(site, target_offset(551))
+    let contents = copy_message(start, start + count)
+    byte(10)
+
+// The first declaration can be a native adapter. It, main and
+// external routines keep caller cleanup. Internal calls use RET n.
+fn internal(slot)
+    (slot > 128) * (keyword(get(slot)) != 1852399981)
+
+fn user_call(slot, signature)
+    let site = byte(232)
+    let next = emit(0, 4)
+    if internal(slot)
+        site
+    else
+        let cleanup = emit(12878664 + (signature / 65536 * 134217728), 4)
+        site
+
+fn patch_call_at(site, address)
+    target(site, address)
+
+fn builtin_call(id)
+    target(user_call(0, parameter_count(id) * 65536), target_offset(id))
+
+fn fixed_slot(index, store)
+    let op = four(72,139 - 2 * store,4,37)
+    emit(6422528 + index * 8,4)
+
+fn branch_start(width)
+    let check = emit(264275272, 4)
+    let site = byte(132)
+    let next = emit(0, 4)
+    site
+
+fn branch_else(marker)
+    target(marker, get(2))
+
+fn branch_end(marker)
+    get(2)
+
+fn return_value(kind)
+    if get(80)
+        four(201,194,8 * get(80),0)
+    else
+        emit(50121, 2)
+
+fn view_call(op, kind)
+    if op == 1
+        byte_view(two(89, 88))
+    else
+        if op == 2
+            view_length(kind)
+        else
+            view_at(kind * 4)
+
+// A byte view combines a checked address in the upper half with a 32-bit size.
+fn byte_view(pos)
+    let start = three(76, 57, 224)
+    let check_start = jump_on(135)
+    let total = three(76, 137, 226)
+    let remaining = three(72, 41, 194)
+    let count = three(72, 57, 209)
+    let check_count = jump_on(135)
+    let add = two(72, 5)
+    let base = emit(6291456 + (get(8) > 0) * 262144000, 4)
+    let shift = four(72, 193, 224, 32)
+    let pack = three(72, 9, 200)
+    1
+
+fn view_length(kind)
+    let pop = byte(88)
+    if kind == 1
+        scalar(two(137, 192))
+    else
+        if kind == 2
+            scalar(three(72, 139, 0))
+        else
+            reject(16)
+
+// Check start <= length and count <= length - start as unsigned values.
+fn slice_call(op)
+    let args = three(88,89,90)
+    let size = three(65,137,208)
+    let start = three(76,57,193)
+    let valid = jump_on(135)
+    let left = three(73,41,200)
+    let count = three(76,57,192)
+    let fits = jump_on(135)
+    let base = four(72,193,234,32)
+    let add = three(72,1,202)
+    let shift = four(72,193,226,32)
+    three(72,9,208)
+
+fn view_at(types)
+    let args = two(89, 88)
+    if types == 4
+        byte_at(two(137, 194))
+    else
+        if types == 8
+            int_at(three(72, 59, 8))
+        else
+            reject(16)
+
+fn byte_at(pos)
+    let compare = three(72, 57, 209)
+    let checked = jump_on(131)
+    let offset = four(72, 193, 232, 32)
+    scalar(four(15, 182, 4, 8))
+
+fn int_at(pos)
+    let checked = jump_on(131)
+    let load = four(72, 139, 68, 200)
+    scalar(byte(8))
+
+// Emit the SSE2 kernel once, only when dot8 is used. RCX and RDX carry
+// packed views. R8D tracks remaining bytes. Only volatile XMM0..4 are used.
+fn x64_bytes(code: [int])
+    for i in 0..len(code) with end = get(2)
+        byte(at(code, i))
+
+// RAX cursor, R8 limit, R9 needle, RDX view. Emit once per program.
+fn find8_call(op)
+    let pop = four(65,89,65,88)
+    let args = two(88,90)
+    let kernel = x64_find(get(11))
+    let site = byte(232)
+    let hole = emit(0,4)
+    target(site,kernel)
+
+fn x64_find(previous)
+    if previous
+        previous
+    else
+        let skip = byte(233)
+        let start = put(11,emit(0,4))
+        let range = three(76,57,192)
+        let ordered = jump_on(135)
+        let size = two(137,209)
+        let limit = three(73,57,200)
+        let fits = jump_on(135)
+        let base = four(72,193,234,32)
+        let valid = x64_bytes([73,129,249,255,0,0,0,118,4,76,137,192,195])
+        let end = x64_scan(start)
+        let patch = target(skip,end)
+        start
+
+// Skip 64-byte groups without a match. Revisit a hit in address order
+// with the 16-byte loop, then use BSF or the bounded scalar tail.
+fn x64_scan(n)
+    let short = xhex("488d48104c39c10f87")
+    let start = emit(0,4)
+    let splat = xhex("4169c901010101660f6ec1660f70c000")
+    let room = xhex("488d48404c39c17741")
+    let load = xhex("f30f6f0c02f30f6f540210f30f6f5c0220f30f6f640230")
+    let match = xhex("660f74c8660f74d0660f74d8660f74e0")
+    let group = xhex("660febca660febdc660febcb660fd7c985c975064883c040ebb6")
+    let block = xhex("488d48104c39c17725")
+    let mask = xhex("f30f6f0c02660f74c8660fd7c985c9")
+    let found = xhex("74070fbcc94801c8c3")
+    let step = xhex("4883c010488d48104c39c176db")
+    let tail = target(short,step)
+    xhex("4c39c0740b44380c02740548ffc0ebf0c3")
+
+fn dot8_call(op)
+    let args = two(89,90)
+    let address = dot8_address(get(10))
+    let site = byte(232)
+    let offset = emit(0, 4)
+    target(site, address)
+
+fn dot8_address(previous)
+    if previous
+        previous
+    else
+        let skip = byte(233)
+        let start = put(10, emit(0, 4))
+        let equal = two(57,209)
+        let checked = jump_on(133)
+        let unpack = x64_bytes([65,137,200,72,193,233,32,72,193,234,32,49,192])
+        let limit = four(65,131,248,16)
+        let short = two(15,130)
+        let empty = emit(0, 4)
+        let zero = four(102,15,239,228)
+        let loop = dot8_blocks(get(2))
+        let tail = target(short, get(2))
+        let done = dot8_tail(get(2))
+        let patched = target(skip, done)
+        start
+
+fn dot8_blocks(top)
+    // Unaligned loads, duplicate each byte into both halves of a word,
+    // then shift arithmetically for signed extension without saturation.
+    let loads = x64_bytes([243,15,111,1,243,15,111,10,102,15,111,208,102,15,111,217])
+    let words = x64_bytes([102,15,96,192,102,15,96,201,102,15,104,210,102,15,104,219])
+    let sign = x64_bytes([102,15,113,224,8,102,15,113,225,8,102,15,113,226,8,102,15,113,227,8])
+    // PMADDWD and PADDD. Even 65536 products of -128 by -128 fit in i32.
+    let sums = dot8_sums(get(8))
+    let advance = x64_bytes([72,131,193,16,72,131,194,16,65,131,232,16,65,131,248,16])
+    let repeat = two(15,131)
+    let back = emit(top - repeat - 4, 4)
+    if get(8)
+        x64_bytes([102,15,112,196,78,102,15,212,224,102,72,15,126,224])
+    else
+        let halves = x64_bytes([102,15,112,196,78,102,15,254,224])
+        x64_bytes([102,15,112,196,177,102,15,254,224,102,15,126,224])
+
+fn dot8_sums(extended)
+    let pairs = x64_bytes([102,15,245,193,102,15,245,211])
+    if extended
+        // Large buffers need sign extension to i64 before accumulation.
+        let sum = x64_bytes([102,15,254,194,102,15,111,216,102,15,114,227,31])
+        let wide = x64_bytes([102,15,111,208,102,15,98,195,102,15,106,211])
+        x64_bytes([102,15,212,224,102,15,212,226])
+    else
+        x64_bytes([102,15,254,224,102,15,254,226])
+
+fn dot8_tail(pos)
+    let remaining = three(69,133,192)
+    let empty = two(15,132)
+    let top = emit(0, 4)
+    let width = (get(8) > 0) * 8
+    let signed = x64_bytes([68 + width,15,190,9,68 + width,15,190,18,69 + width,15,175,202,68 + width,1,200])
+    let advance = x64_bytes([72,255,193,72,255,194,65,255,200])
+    let repeat = byte(117)
+    let offset = byte(top - repeat - 1)
+    let end = target(empty, get(2))
+    if get(8)
+        byte(195)
+    else
+        three(72,152,195)
+
+// R15 advances through zeroed storage. One length word precedes each vector.
+fn allocate_vector(pos)
+    let next = four(73, 141, 76, 199)
+    let header = byte(8)
+    let compare = three(72, 129, 249)
+    let ceiling = emit(7340032, 4)
+    let checked = jump_on(135)
+    let base = three(76, 137, 248)
+    three(73, 137, 207)
+
+fn array_value(count)
+    let alloc = allocate_vector(constant(count))
+    let set = three(72, 199, 0)
+    let length = emit(count, 4)
+    let done = fill(count)
+    2
+
+fn fill(count)
+    if count == 0
+        get(2)
+    else
+        fill_next(two(143, 128), count)
+
+fn fill_next(pos, count)
+    let offset = emit(count * 8, 4)
+    fill(count - 1)
+
+fn loop_lower(base)
+    byte(80)
+
+fn loop_upper(base, fold)
+    let cmp = two(72, 61)
+    let limit = emit(256 + fold * 65280 + (get(8) > 0) * (2147483391 - fold * 65280), 4)
+    let check_limit = jump_on(135)
+    let compare = four(72, 57, 4, 36)
+    let check_start = jump_on(135)
+    byte(80)
+
+fn vector_initial(pos)
+    let diff = four(72, 43, 68, 36)
+    let offset = byte(8)
+    let nonempty = jump_on(132)
+    let valid = vector_width(get(8))
+    let allocated = allocate_vector(get(2))
+    0
+
+fn vector_width(extended)
+    if extended
+        let cmp = two(72, 61)
+        let limit = emit(256, 4)
+        jump_on(135)
+    else
+        get(2)
+
+fn loop_start(base, fold)
+    if fold
+        loop_top(byte(80))
+    else
+        let vector = vector_initial(get(2))
+        loop_top(byte(80))
+
+fn loop_top(top)
+    let load = four(72, 139, 68, 36)
+    let index = byte(16)
+    let test = four(72, 59, 68, 36)
+    let limit = byte(8)
+    let site = two(15, 131)
+    let placeholder = emit(0, 4)
+    top
+
+fn loop_end(base, accumulator, top)
+    let site = top + 12
+    let updated = update_loop(accumulator)
+    let inc = four(72, 255, 68, 36)
+    let offset = byte(16)
+    let back = byte(233)
+    let repeat = emit(top - back - 4, 4)
+    let end = target(site, get(2))
+    let pop = byte(88)
+    four(72, 131, 196, 16)
+
+fn update_loop(accumulator)
+    if accumulator
+        four(72, 137, 4, 36)
+    else
+        append_lane(four(72, 139, 12, 36))
+
+fn append_lane(pos)
+    let length = three(72, 139, 17)
+    let place = four(72, 137, 68, 209)
+    let offset = byte(8)
+    three(72, 255, 1)
+
+// Leaf routines return with RET n. Share one body per operation, including
+// when a program combines the scanner, comparison, copy and reduction.
+fn xhex(code: [byte])
+    for i in 0..len(code) / 2 with pos = get(2)
+        byte(16 * hex_value(at(code,2 * i)) + hex_value(at(code,2 * i + 1)))
+
+fn byte_kernel(op)
+    if get(65 + op)
+        let site = byte(232)
+        let hole = emit(0,4)
+        target(site,get(65 + op))
+    else
+        let skip = byte(233)
+        let start = put(65 + op,emit(0,4))
+        let end = xkernel(op)
+        let done = target(skip,end)
+        byte_kernel(op)
+
+fn xkernel(op)
+    if op == 7
+        xspan(op)
+    else
+        if op == 8
+            xsame(op)
+        else
+            if op == 9
+                // Check pos and pos + length before touching the output.
+                let args = xhex("488b542408488b44241089d1483d00001000")
+                let valid = jump_on(135)
+                let count = xhex("4801c8483d00001000")
+                let room = jump_on(135)
+                xhex("5756488b7c24204881c7000070004889d648c1ee20f3a45e5fc21000")
+            else
+                // PSADBW against zero, two unsigned 64-bit totals.
+                let args = xhex("488b54240889d148c1ea20660fefc0660fefd2")
+                let blocks = xhex("83f9107215f30f6f0a660ff6ca660fd4c14883c21083e910ebe6")
+                let sum = xhex("660f70c84e660fd4c166480f7ec0")
+                xhex("85c9740e440fb6024c01c048ffc2ffc975f2c20800")
+
+// RAX cursor, RDX base, R8 limit, R9 and R10 inclusive endpoints.
+// Clamp each byte with PMAXUB and PMINUB. BSF selects the first change.
+fn xspan(n)
+    let args = xhex("4c8b5424084c8b4c24104c8b442418488b442420488b5424284c39c0")
+    let ordered = jump_on(135)
+    let size = xhex("89d14939c8")
+    let fits = jump_on(135)
+    let limits = three(77,57,209)
+    let sorted = jump_on(135)
+    let ceiling = xhex("4981faff000000")
+    let valid = jump_on(135)
+    let base = xhex("48c1ea20488d48104c39c17757")
+    let low = xhex("4169c901010101660f6ec1660f70c000")
+    let high = xhex("4169ca01010101660f6ec9660f70c900")
+    let mask = xhex("f30f6f1402660f6fda660fded8660fdad9660f74da660fd7cb81f1ffff0000")
+    let found = xhex("74090fbcc94801c8c22800")
+    let step = xhex("4883c010488d48104c39c176c9")
+    xhex("4c39c074130fb60c024439c9720a4439d1770548ffc0ebe8c22800")
+
+// Skip equal 16-byte blocks. Unequal bytes only fold if their XOR is
+// exactly 32 and the lowercase spelling is in a..z.
+fn xsame(n)
+    let args = xhex("488b5424184c8b442410488b4c24084439c2")
+    let mismatch = two(15,133)
+    let empty = emit(0,4)
+    let base = xhex("4189d148c1ea2049c1e82031c0")
+    let loop = xhex("4589ca4129c24183fa107220f30f6f0402f3410f6f0c00660f74c166440fd7d0664183faff750583c010ebd4")
+    let tail = xhex("4439c8742f440fb61402450fb61c004539da741c4885c974234531d34183fb20751a4183ca204183ea614183fa19770c")
+    let next = xhex("ffc0ebccb801000000c21800")
+    let patch = target(mismatch,get(2))
+    xhex("31c0c21800")

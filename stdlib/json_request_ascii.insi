@@ -1,0 +1,52 @@
+fn request_word(source: [byte], start, size)
+    for index in start..(start + size) with word = 0
+        256 * word + at(source, index)
+
+fn request_digit(byte, first_allowed)
+    if (byte - first_allowed) * (byte - 57) <= 0
+        byte - 48
+    else
+        fail "Expected a JSON integer without leading zeros."
+
+fn request_escape(source: [byte], start)
+    let word = request_word(source, start, 2)
+    if (word - 23586) * (word - 23644) == 0
+        word - 23040
+    else
+        fail "Use printable ASCII or a supported tag escape."
+
+fn request_unit(source: [byte], start)
+    let byte = at(source, start)
+    let quote = byte - 34
+    let slash = byte - 92
+    if (byte - 31) * (byte - 127) * quote * quote * slash * slash < 0
+        256 + byte
+    else
+        request_escape(source, start)
+
+fn request_tag(source: [byte])
+    let first = request_unit(source, 6)
+    let left_width = first / 256
+    let second = request_unit(source, 6 + left_width)
+    if request_word(source, 0, 6) + 281474976710656 * (len(source) / 24) == 135387907504674
+        393216 + 65280 * left_width + 256 * second + first
+    else
+        fail "Use the exact calibration JSON object with at most 23 bytes."
+
+fn request_digits(source: [byte], first)
+    for index in first..(len(source) - 1) with value = 0
+        10 * value + request_digit(at(source, index), 48 + (1 - 1 / (len(source) - first - 1)) / (index - first + 1))
+
+fn request_reading(source: [byte], separator)
+    let byte = at(source, separator + 6) - 45
+    let first = separator + 6 + 1 / (1 + byte * byte)
+    let value = request_digits(source, first)
+    if request_word(source, separator, 6) + 281474976710656 * at(source, len(source) - 1) + 72057594037927936 * (1 / (1 + value / 10001) + 1 / (len(source) - first)) == 107279539078570554
+        (1 - 2 * (first - separator - 6)) * value
+    else
+        fail "Expected a JSON reading between -10000 and 10000."
+
+fn decode_calibration_request(source: [byte])
+    let tag = request_tag(source)
+    let reading = request_reading(source, tag / 65536)
+    65536 * (reading + 10000 - tag / 65536) + tag

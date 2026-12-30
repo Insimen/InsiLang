@@ -1,0 +1,38 @@
+fn checked(value, first, last)
+    if (value - first) * (value - last) > 0
+        fail "Instruction field is outside its encoded bounds."
+    else
+        value
+
+fn stride(lead)
+    if lead == 0
+        256
+    else
+        65536 + 0 * checked((lead - 64) * (lead - 79) * (lead - 15) * (lead - 15), -1000000, 0)
+
+fn reg(form: [int], fields: [int], immediate) -> i64le
+    let lead = at(form, 0)
+    let scale = stride(lead)
+    let modrm = 192 + 8 * checked(at(fields, 0), 0, 7) + checked(at(fields, 1), 0, 7)
+    lead + checked(at(form, 1), 0, 255) * (scale / 256) + scale * (modrm + 256 * checked(immediate, 0, 255))
+
+fn memory(form: [int], fields: [int], displacement) -> i64le
+    let lead = at(form, 0)
+    let scale = stride(lead)
+    let address = 64 * checked(at(fields, 0), 0, 2) + 8 * checked(at(fields, 1), 0, 7) + 4 + 256 * (64 * checked(at(fields, 2), 0, 3) + 8 * checked(at(fields, 3), 0, 7) + checked(at(fields, 4), 0, 7))
+    lead + checked(at(form, 1), 0, 255) * (scale / 256) + scale * (address + 65536 * checked(displacement, 0, 255) + 16777216 * checked(at(form, 2), 0, 255))
+
+fn move(register, value) -> i64le
+    184 + checked(register, 0, 7) + 256 * checked(value, -2147483648, 2147483647)
+
+fn system(trap) -> i64le
+    15 + 256 * (5 + 6 * checked(trap, 0, 1))
+
+fn branch(kind, relative) -> i64le
+    if kind == 0
+        233 + 256 * checked(relative, -2147483648, 2147483647)
+    else
+        15 + 256 * (127 + checked(kind, 1, 16)) + 65536 * checked(relative, -2147483648, 2147483647)
+
+fn fuel(register) -> i64le
+    184 + checked(register, 0, 7) + 256 * 48

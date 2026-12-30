@@ -1,0 +1,198 @@
+// Link a trusted Windows server image with the InsiLang CUDA module.
+// Input is the NUL-terminated module followed by the PE32+ image. The
+// fixed Windows server ABI reserves 0x612000 for the driver table.
+fn win_bytes(data: [int])
+    let end = for i in 0..len(data) with p = get(0)
+        write_byte(p,at(data,i))
+    put(0,end)
+
+fn win_u32(value)
+    put(0,write_u32_le(get(0),value))
+
+fn win_target(pos, dest)
+    let offset = dest - pos - 4
+    write_u32_le(pos,offset + 4294967296 * (offset < 0))
+
+fn win_rel(dest)
+    put(0,win_target(get(0),dest))
+
+// The unlinked function starts with the normal RBP frame and one scalar
+// argument. Handle the four address queries without loading any GPU DLL.
+fn win_address(id, ptr)
+    let match = win_bytes([0x48,0x83,0xF9,id,0x75,7,0xB8])
+    let value = win_u32(ptr)
+    win_bytes([0xC9,0xC3])
+
+fn win_dispatch(module)
+    let id = win_bytes([0x48,0x8B,0x4D,16])
+    let scratch = win_address(0,0x620000)
+    let arena_base = win_bytes([0x48,0x83,0xF9,255,0x75,10,0x48,0x8B,4,0x25,0,0x10,0x61,0,0xC9,0xC3])
+    let program = win_address(254,0x400000 + module)
+    let kernel = win_address(253,0x500530)
+    // An unsigned comparison also rejects every other negative ID.
+    let limit = win_bytes([0x48,0x83,0xF9,21,15,0x87])
+    win_rel(4096 + 384)
+
+// LoadLibraryExA("nvcuda.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32).
+// Resolve all driver entry points before the first call. Exit with
+// status 4 if a required entry or the system library is unavailable.
+fn win_resolve(error)
+    let dll = win_bytes([0xB9,0x20,5,0x50,0,0x31,0xD2,0x41,0xB8,0,8,0,0])
+    let load = win_bytes([0xFF,0x14,0x25,0x38,1,0x50,0,0x48,0x85,0xC0,15,0x84])
+    let present = win_rel(error)
+    // RBX holds the table, EDI the ID, ESI the current name address.
+    let top = win_bytes([0x48,0x89,3,0xBF,1,0,0,0,0xBE,0x40,5,0x50,0])
+    let resolve = win_bytes([0x48,0x8B,0x0B,0x89,0xF2,0xFF,0x14,0x25,0x40,1,0x50,0])
+    let test = win_bytes([0x48,0x85,0xC0,15,0x84])
+    let found = win_rel(error)
+    let next = win_bytes([0x48,0x89,4,0xFB,0x83,0xC6,32,0xFF,0xC7,0x83,0xFF,22,15,0x85])
+    win_rel(top)
+
+// Win64 passes the first four arguments in RCX, RDX, R8 and R9.
+// Copy slots 1028..1034 above the 32-byte register home area. Extra
+// integer arguments are ignored by APIs with shorter signatures.
+fn win_call(n)
+    let args = win_bytes([0x41,0xBB,0,0x20,0x62,0])
+    let head = win_bytes([0x49,0x8B,0x0B,0x49,0x8B,0x53,8,0x4D,0x8B,0x43,16,0x4D,0x8B,0x4B,24])
+    let rest = for i in 4..11 with end = 0
+        win_bytes([0x49,0x8B,0x43,8 * i,0x48,0x89,0x44,0x24,8 * i])
+    // Reload the ID and zero-extend the 32-bit CUresult on return.
+    win_bytes([0x4C,0x8B,0x55,16,0x42,0xFF,0x14,0xD3,0x89,0xC0,0xC9,0xC3])
+
+fn win_bridge(raw)
+    let start = put(0,raw)
+    let error = win_bytes([0xB9,4,0,0,0,0xE9])
+    let entry = win_rel(4096 + 242)
+    let query = win_dispatch(raw + 512)
+    let stack = win_bytes([0x48,0x83,0xE4,0xF0,0x48,0x83,0xEC,96,0xBB,0,0x20,0x61,0])
+    let cache = win_bytes([0x48,0x83,0x3B,0,15,0x85])
+    let skip = win_u32(0)
+    let resolved = win_resolve(start)
+    let patch = win_target(cache,resolved)
+    let end = win_call(0)
+    if end > raw + 512
+        fail "CUDA bridge exceeds the reserved PE region."
+    else
+        entry
+
+// Extend the original 15-entry KERNEL32 table. Its addresses stay fixed.
+// Move the import lookup table and DLL name beyond the original file data.
+fn win_imports(data, src)
+    let original = write_bytes(data,bytes(src,1024))
+    let table = write_bytes(data + 1024,bytes(src + 64,120))
+    let loader = write_i64_le(table,0x1004E0)
+    let resolve = write_i64_le(loader,0x100500)
+    let first = write_i64_le(data + 312,0x1004E0)
+    let second = write_i64_le(first,0x100500)
+    let end = write_i64_le(second,0)
+    let lookup = write_u32_le(data,0x100400)
+    let dll = write_u32_le(data + 12,0x1004C0)
+    win_names(data)
+
+fn win_names(data)
+    let name = write_bytes(data + 1216,"KERNEL32.dll")
+    let load = write_bytes(data + 1250,"LoadLibraryExA")
+    let find = write_bytes(data + 1282,"GetProcAddress")
+    let library = write_bytes(data + 1312,"nvcuda.dll")
+    let kernel = write_bytes(data + 1328,"resident")
+    for id in 1..22 with done = 0
+        win_name(data + 1344 + (id - 1) * 32,id)
+
+fn win_name(pos, id)
+    let end = cuda_name(pos,id)
+    if end > pos + 32
+        fail "CUDA export name exceeds the PE slot size."
+    else
+        end
+
+fn win_headers(data)
+    let code = write_u32_le(92,data - 4096)
+    let init = write_u32_le(96,2048)
+    let bss = write_u32_le(100,0x300000 - 2048)
+    let iat_size = write_u32_le(300,144)
+    let text = write_u32_le(344,data - 4096)
+    let stored = write_u32_le(384,2048)
+    write_u32_le(388,data)
+
+// The original .text mapping already reaches the fixed .data RVA.
+// Append the bridge and module there, retaining the 512-byte alignment.
+fn win_link(prefix, raw, site)
+    let data = raw + 512 + (prefix + 511) / 512 * 512
+    if data > 1048576 - 2048
+        fail "Linked PE exceeds the server output buffer."
+    else
+        let text = write_bytes(0,bytes(prefix,raw))
+        let entry = win_bridge(raw)
+        let module = write_bytes(raw + 512,bytes(0,prefix))
+        let imports = win_imports(data,prefix + raw)
+        let headers = win_headers(data)
+        let patch = win_target(write_byte(site,233),entry)
+        data + 2048
+
+// Match the last runtime primitive, the x64 frame and stack guard,
+// followed immediately by the exact unlinked accelerator diagnostic.
+fn win_candidate(image: [byte], site, prior)
+    if at(image,site) != 0x48
+        prior
+    else
+        let tail = read_u32_le(image,site - 17)
+        let frame = read_u32_le(image,site - 4)
+        let stack = read_u32_le(image,site - 13)
+        let guard = read_u32_le(image,site - 8) + site - 4 - 4294967296
+        if (tail == 0xC3B20489) * (stack == 0x0FEC394C) * (frame == 0xE5894855) * (at(image,site - 9) == 0x82) * (guard == 4480)
+            if prior
+                fail "Duplicate Windows runtime marker."
+            else
+                site
+        else
+            prior
+
+fn win_stub(image: [byte], raw)
+    let site = for pos in 4700..raw - 64 with found = 0
+        win_candidate(image,pos,found)
+    let text = "InsiLang GPU driver is not linked."
+    let bad = for i in 0..len(text) with mismatch = 0
+        mismatch + (at(image,site + 17 + i) != at(text,i))
+    let address = read_i64_le(image,site)
+    let trap = read_u32_le(image,site + 13) + site + 17 - 4294967296
+    let newline = at(image,site + 17 + len(text)) == 10
+    if (site == 0) + bad + (newline == 0) + (address != -5044031582483673784) + (read_u32_le(image,site + 8) != len(text) + 1) + (at(image,site + 12) != 233) + (trap != 4647)
+        fail "Expected accelerator as the first Windows server function."
+    else
+        site
+
+fn win_image(prefix, n)
+    let file = bytes(prefix,n)
+    let raw = read_u32_le(file,388)
+    let dos = (read_u16_le(file,0) != 0x5A4D) + (read_u32_le(file,60) != 64)
+    let shape = (read_u32_le(file,64) != 0x4550) + (read_u32_le(file,68) != 0x28664) + (read_i64_le(file,112) != 0x400000)
+    let layout = (read_u32_le(file,104) != 4697) + (read_u32_le(file,380) != 0x100000) + (read_u32_le(file,384) != 1024)
+    let section = (read_u32_le(file,344) + 4096 != raw) + (read_u32_le(file,348) != 4096)
+    if dos + shape + layout + section + (raw + 1024 != n) + (raw / 512 * 512 != raw)
+        fail "Expected a Windows x64 server executable."
+    else
+        win_link(prefix,raw,win_stub(file,raw))
+
+fn win_prefix(index, prior)
+    if prior
+        prior
+    else
+        (index + 1) * (read(index) == 0)
+
+fn win_limit(n)
+    if n > 65536
+        65536
+    else
+        n
+
+fn main(n)
+    if (n < 10242) + (n > 1048576)
+        fail "Invalid CUDA module and Windows program size."
+    else
+        let end = win_limit(n)
+        let prefix = for i in 0..end with found = 0
+            win_prefix(i,found)
+        if (prefix < 2) + (n - prefix < 10240)
+            fail "Expected a NUL-terminated CUDA module and a Windows server image."
+        else
+            win_image(prefix,n - prefix)

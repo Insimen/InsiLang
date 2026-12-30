@@ -1,0 +1,162 @@
+name: General language and application checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/general.yml'
+      - 'compiler/**'
+      - 'stdlib/**'
+      - 'examples/general/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  general:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Exercise expressions, SIMD boundaries and invalid inputs
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          tr a-f A-F < "compiler/seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+          grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 "$seed"
+          cp "$seed" compiler-host
+          cat stdlib/native/io.insi compiler/tests/db-input.insi | ./compiler-host > fixture
+          ./compiler-host < compiler/tests/general.insi > general
+          chmod 700 fixture general
+          ./fixture < /dev/null > fixture.in
+          ./general < fixture.in | grep -Fx OK
+          printf 'fn main(n)\n    copy8(copy8(0, "ID"), bytes(0, n))\n' | ./compiler-host > copy
+          chmod 700 copy
+          ./copy < fixture.in | cmp - <(printf ID; cat fixture.in)
+          reject() {
+            status=0
+            "./$1" > unexpected 2> diagnostic || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+          }
+          for op in '1 % 0' 'find8("abc",-1,3,1)' 'find8("abc",2,1,1)' 'find8("",0,1,256)' \
+                    'span8("abc",-1,3,0,255)' 'span8("abc",2,1,0,255)' 'span8("abc",1,4,0,255)' \
+                    'span8("",0,0,-1,0)' 'span8("",0,0,1,0)' 'span8("",0,0,0,256)' \
+                    'copy8(-1,"")' 'copy8(1048576,"x")' 'copy8(9223372036854775807,"a")' \
+                    'get(65536)' 'put(65536,42)' 'put(65535 + 1,42)' \
+                    'find8("abc",0,-1,0)' 'len(slice("abc",4,0))' 'len(slice("abc",-1,1))' \
+                    'len(slice("abc",2,2))' 'len(slice("",0,-1))' 'len(slice("a",1,9223372036854775807))' \
+                    'for i in 0..65537 with total = 0\n        total + i' 'len(oversize(n))'; do
+            printf 'fn oversize(n) -> [int]\n    for i in 0..257\n        i\nfn main(n)\n    let x = send(0,65)\n    %b\n' "$op" | ./compiler-host > bad
+            chmod 700 bad
+            reject bad < /dev/null
+          done
+          for op in '1 && "bad"' '"bad" || 1' '1 || missing(n)' '1 & 1' '1 | 1' '1 % [2]' \
+                    'span8([1],0,1,0,255)' 'span8("",0,0,0)' 'same8("","",[])' 'same8("",1,0)' \
+                    'copy8("",0)' 'sum8([1])' 'sum8("",0)' 'put(1,"a")' 'get(1,2)' \
+                    'find8([0],0,1,0)' 'find8("",0,0)' 'find8("",0,0,"")' 'len(slice([1],0,1))'; do
+            printf 'fn main(n)\n    %s\n' "$op" | reject compiler-host
+          done
+      - name: Check source packing and cross-build the Windows server compiler
+        run: |
+          set -euo pipefail
+          ./compiler-host < compiler/tools/pack.insi > pack
+          chmod 700 pack
+          printf '\n  // header\r\nfn main(n)\n    copy8(0, "// test") // retained' > example.insi
+          ./pack < example.insi > packed.insi
+          printf 'fn main(n)\n    copy8(0, "// test") // retained\n' | cmp - packed.insi
+          ./compiler-host < example.insi > example-full
+          ./compiler-host < packed.insi | cmp - example-full
+          for unit in compiler/core.insi compiler/targets/x64.insi compiler/server/{numeric,random,windows}.insi; do
+            ./pack < "$unit"
+          done > winserver.insi
+          test "$(wc -c < winserver.insi)" -le 65536
+          ./compiler-host < winserver.insi > win-cross
+          chmod 700 win-cross
+          ./win-cross < winserver.insi > server.exe
+          test "$(head -c2 server.exe)" = MZ
+      - name: Generate record accessors, trim and run the sales report
+        run: |
+          set -euo pipefail
+          cat stdlib/native/io.insi compiler/records/records.insi | ./compiler-host > records
+          cat stdlib/native/io.insi compiler/tools/trim.insi | ./compiler-host > trim
+          chmod 700 records trim
+          ./records < examples/general/sales.records > product.insi
+          cat stdlib/native/{io,utf8,utf8_text}.insi stdlib/json/{parse,query}.insi \
+            stdlib/collections/{map,heap}.insi product.insi examples/general/sales.insi > sales.insi
+          ./compiler-host < sales.insi > full
+          ./trim < sales.insi > small.insi
+          ./compiler-host < small.insi > sales
+          chmod 700 sales full
+          test "$(wc -c < sales)" -lt "$(wc -c < full)"
+          ./full < examples/general/sales.json | cmp - examples/general/sales.tsv
+          ./sales < examples/general/sales.json | cmp - examples/general/sales.tsv
+          printf '[]' | ./sales | cmp - <(head -1 examples/general/sales.tsv)
+          printf '[{"id":0,"units":1,"cents":0},{"id":2,"units":1,"cents":0}]' | ./sales > tied
+          printf 'id\tunits\trevenue\n0\t1\t0.00\n2\t1\t0.00\n' | cmp - tied
+          for input in 'null' '[{}]' '[{"id":0,"id":0,"units":1,"cents":1}]' \
+            '[{"id":1,"units":0,"cents":5}]' '[{"id":1,"units":2,"cents":9223372036854775807}]'; do
+            status=0
+            printf %s "$input" | ./sales > unexpected 2> diagnostic || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+          done
+      - name: Reproduce all seven seeds from the same frontend and compile both applications
+        run: |
+          set -euo pipefail
+          mkdir built
+          build_target() {
+            local file="$1"
+            shift
+            cat compiler/core.insi "$@" > unit.insi
+            ./compiler-host < unit.insi > cross
+            chmod 700 cross
+            ./cross < unit.insi > "built/$file"
+            ./cross < compiler/tests/general.insi > general.bin
+            ./cross < small.insi > sales.bin
+            test -s general.bin && test -s sales.bin
+          }
+          build_target insic-linux-x64 compiler/targets/{x64,elf-x64,linux-x64}.insi
+          build_target insic.exe compiler/targets/{x64,windows}.insi
+          build_target insic-arm64 compiler/targets/{arm64,elf-arm64,linux-android}.insi
+          build_target libinsi.so compiler/targets/{arm64,android-lib}.insi
+          build_target insic-ios.o compiler/targets/{arm64,apple,ios}.insi
+          build_target insic-macos.o compiler/targets/{arm64,apple,macos}.insi
+          build_target insic.wasm compiler/targets/wasm.insi
+          (cd built && sha256sum --check ../compiler/seeds/SHA256SUMS)
+      - name: Verify benchmark results before comparing timings
+        run: |
+          set -euo pipefail
+          cat stdlib/native/io.insi stdlib/web/views.insi > base.insi
+          cat base.insi compiler/benchmarks/general/scan.insi | ./compiler-host > scan
+          cat stdlib/web/request.insi >> base.insi
+          cat base.insi compiler/benchmarks/general/request.insi | ./compiler-host > request
+          cat base.insi stdlib/native/{utf8,web}.insi stdlib/web/query.insi compiler/benchmarks/general/query.insi | ./compiler-host > query
+          chmod 700 scan request query
+          { head -c 65535 /dev/zero; printf '\n'; } | ./scan | grep -Fx 16776960
+          printf 'GET /sum?pad=%01800d&a=13&b=29 HTTP/1.1\r\nHost: localhost\r\n\r\n' 0 > query.in
+          ./request < query.in | grep -Fx 819200
+          ./query < query.in | grep -Fx 344064
+          for mode in scalar packed; do
+            cat stdlib/native/io.insi "compiler/benchmarks/bulk/$mode.insi" compiler/benchmarks/bulk/reduce.insi | ./compiler-host > total
+            chmod 700 total
+            ./total < fixture.in | grep -Fx 1069547520
+          done
+          cat stdlib/native/io.insi stdlib/web/response.insi compiler/benchmarks/bulk/response.insi | ./compiler-host > reply
+          chmod 700 reply
+          head -c 65536 /dev/zero | tr '\000' a | ./reply > reply.out
+          echo 'b09a22bb20e8a43373d19a42bbd6559b18783ebc5929a827569b20af72ae6768  reply.out' | sha256sum --check

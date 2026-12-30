@@ -1,0 +1,36 @@
+// Exercise the reusable byte operations without an HTTP request.
+fn web_view_checks(data: [byte])
+    let exact = text_is("Hello", "Hello") + (text_is("one", "ONE") == 0)
+    let folded = ascii_equal("X-Request-ID", "x-request-id") + (ascii_equal("b", "ba") == 0)
+    let found = view_find(data, 8, len(data), 33) == 300
+    let absent = view_find(data, 0, 300, 33) == 300
+    if exact + folded + found + absent != 6
+        fail "Unexpected view result."
+    else
+        1
+
+fn web_number_checks(n)
+    let max = 9223372036854775807
+    let exact = (decimal_up_to("0", 0) == 0) + (decimal_up_to("9223372036854775807", max) == max)
+    let too_big = (decimal_up_to("9223372036854775808", max) == -1) + (decimal_up_to("12", 11) == -1)
+    let wrong = (decimal_up_to("5a", max) == -1) + (decimal_up_to("", 10) == -1)
+    if exact + too_big + wrong != 6
+        fail "Unexpected decimal result."
+    else
+        1
+
+fn web_query_checks(n)
+    let invalid = query_valid("%00") + query_valid("%A") + query_valid("%ZZ") + query_valid("%ed%a0%80")
+    let unicode = query_valid("caf%C3%A9") + query_valid("%f0%9f%98%80")
+    if invalid + (unicode != 2)
+        fail "Unexpected query result."
+    else
+        1
+
+fn main(n)
+    let views = web_view_checks(bytes(0, n))
+    let numbers = web_number_checks(0)
+    let query = web_query_checks(0)
+    let html = write_query_html(0, "%3C%26%3E+%27%22")
+    let json = write_query_json(write_lf(html), "%22%5C%0A")
+    write_lf(json)

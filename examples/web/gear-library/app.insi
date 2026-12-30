@@ -1,0 +1,108 @@
+// Compute on the server with integer cents. A quote does not reserve stock.
+fn gear_quote(row, days)
+    let daily = gear_daily_cents(row)
+    let item = write_json_string(dir_key(rest_begin(200, 1, 0), 123, "item"), dir_slug(row))
+    let period = write_int(dir_key(item, 44, "days"), days)
+    let unit = write_int(dir_key(period, 44, "daily_cents"), daily)
+    let cost = write_int(dir_key(unit, 44, "total_cents"), daily * days)
+    let currency = write_json_string(dir_key(cost, 44, "currency"), "USD")
+    http_finish(write_byte(currency, 125))
+
+fn gear_style(pos)
+    let a = copy8(copy8(copy8(pos, "<style>*{box-sizing:border-box}body{margin:0;color:#1c3026;background:#f7f6ef;"), "font:1rem/1.55 system-ui,sans-serif}main{width:min(100%,36rem);margin:auto;"), "padding:clamp(1.25rem,5vw,3rem)}")
+    let b = copy8(copy8(copy8(copy8(a, "h1{font:500 clamp(2rem,8vw,3.1rem)/1.04 Georgia,serif;margin:.5rem 0 1.5rem}"), "form{display:grid;gap:1rem}label{display:grid;gap:.35rem}"), "select,input,button{font:inherit;min-height:44px;border-radius:.45rem;padding:.4rem "), ".7rem;max-width:100%}")
+    copy8(copy8(copy8(copy8(b, "input,select{border:1px solid #738078;background:white;color:inherit;width:100%}"), "button{background:#244f3d;color:white;border:0;cursor:pointer}a{color:#244f3d;"), "display:inline-block;padding-block:.6rem} :focus-visible{outline:3px solid #a85119;"), "outline-offset:2px}strong{font-size:1.5rem}</style>")
+
+fn gear_open(title: [byte], status)
+    let head = copy8(copy8(rest_begin(status, 2, 0), "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' "), "content='width=device-width, initial-scale=1'><title>")
+    let css = gear_style(copy8(page_text(head, title), "</title>"))
+    let heading = page_text(copy8(css, "</head><body><main><h1>"), title)
+    copy8(heading, "</h1>")
+
+fn gear_option(pos, row)
+    let slug = copy8(copy8(pos, "<option value='"), dir_slug(row))
+    copy8(page_text(copy8(slug, "'>"), dir_title(row)), "</option>")
+
+fn gear_form(unused)
+    let head = gear_open("Gear hire estimate", 200)
+    let start = copy8(head, "<form action='/estimate' method='get'><label>Equipment<select name='item'>")
+    let items = for row in 0..directory_count(0) with pos = start
+        gear_option(pos, row)
+    let field = copy8(copy8(items, "</select></label><label>Days (1 to 30)<input type='number' name='days' value='1' "), "min='1' max='30' step='1' required></label>")
+    let button = copy8(field, "<button type='submit'>Calculate estimate</button></form>")
+    http_finish(page_close(page_link(button, "/gear", "Browse equipment")))
+
+fn gear_money(pos, cents)
+    let whole = cents / 100
+    let rem = cents - whole * 100
+    let tens = rem / 10
+    let prefix = write_int(copy8(pos, "USD "), whole)
+    write_byte(write_byte(write_byte(prefix, 46), 48 + tens), 48 + rem - tens * 10)
+
+fn gear_units(start, days)
+    if days == 1
+        copy8(start, " day at ")
+    else
+        copy8(start, " days at ")
+
+fn gear_receipt(row, days)
+    let head = gear_open("Hire estimate", 200)
+    let title = page_paragraph(head, dir_title(row))
+    let start = write_int(copy8(title, "<p>"), days)
+    let unit = gear_units(start, days)
+    let rate = gear_money(unit, gear_daily_cents(row))
+    let total = gear_money(copy8(rate, " per day.</p><p><strong>"), days * gear_daily_cents(row))
+    let info = copy8(total, "</strong></p><p>Estimate only. No booking has been made.</p>")
+    http_finish(page_close(page_link(info, "/estimate", "Calculate another estimate")))
+
+fn gear_bad(status, json)
+    if json
+        rest_problem(status)
+    else
+        let head = gear_open("Cannot calculate estimate", status)
+        let message = page_paragraph(head, "Select a listed item and enter a whole number from 1 to 30.")
+        http_finish(page_close(page_link(message, "/estimate", "Change your selection")))
+
+fn gear_estimate_fields(json)
+    if pair_check("item", "days") != 0
+        gear_bad(400, json)
+    else
+        let item = pair_value("item")
+        let days = rest_positive(pair_value("days"), 30)
+        if rest_valid(item, 64) == 0 || days < 1
+            gear_bad(400, json)
+        else
+            let row = dir_lookup(item, directory_count(0))
+            if row < 0
+                gear_bad(404, json)
+            else
+                if json
+                    gear_quote(row, days)
+                else
+                    gear_receipt(row, days)
+
+fn gear_estimate(method, json)
+    let allow = rest_methods(67)
+    if method == 7
+        rest_empty(204, 0)
+    else
+        if method != 1 && method != 2
+            rest_problem(405)
+        else
+            if json == 0 && get(65522) == get(65524)
+                gear_form(0)
+            else
+                gear_estimate_fields(json)
+
+fn main(n)
+    let status = rest_parse(n)
+    if status == 200
+        if http_path_is("/estimate") || http_path_is("/api/estimate")
+            gear_estimate(get(65520), http_path_is("/api/estimate"))
+        else
+            directory_at(get(65520), "gear")
+    else
+        if status == 0
+            0
+        else
+            rest_problem(status)

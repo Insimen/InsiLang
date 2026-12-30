@@ -1,0 +1,6 @@
+[
+  {"id": 101, "units": 3, "cents": 125},
+  {"id": 202, "units": 2, "cents": 420},
+  {"id": 101, "units": 1, "cents": 130},
+  {"id": 303, "units": 2, "cents": 103}
+]

@@ -1,0 +1,25 @@
+// Decimal fixed point. A public value of 1000000000 represents one.
+fn sci_power_two(exponent)
+    for bit in 0..exponent with factor = 1
+        factor * 2
+
+// Range reduction keeps the exponent in [-ln(2), 0]. The Horner
+// recurrence has one guard digit, with nearest rounding at every step.
+fn sci_decay(remainder)
+    for i in 0..12 with value = 10000000000
+        10000000000 - (remainder * value + (12 - i) * 500000000) / ((12 - i) * 1000000000)
+
+fn exp_neg_q9(x)
+    if x < 0
+        fail "Expected a nonnegative decay argument."
+    else
+        if x >= 21416413018
+            0
+        else
+            if x == 0
+                1000000000
+            else
+                let power = x / 693147181
+                let divisor = 10 * sci_power_two(power)
+                let mantissa = sci_decay(x - power * 693147181)
+                (mantissa + divisor / 2) / divisor

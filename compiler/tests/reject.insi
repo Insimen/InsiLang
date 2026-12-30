@@ -1,0 +1,5 @@
+fn main(n)
+    if n == 0
+        0
+    else
+        missing(n)

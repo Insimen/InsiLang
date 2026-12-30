@@ -1,0 +1,12 @@
+// Benchmark entry only. A two-byte repetition count precedes the normal frame.
+// Each repetition validates and ranks the complete frame, emitting only the last result.
+fn main(n)
+    if n < 2
+        fail "Benchmark repetition header is incomplete."
+    else
+        let repetitions = read(0) + 256 * read(1)
+        if repetitions < 1 || repetitions > 512
+            fail "Benchmark repetition count must be 1 to 512."
+        else
+            for pass in 0..repetitions with size = 0
+                rr_request(n, 2)

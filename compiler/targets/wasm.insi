@@ -1,0 +1,953 @@
+// wasm32-wasip1. Slots 10 and 11 hold literal count and pool size.
+// 12..15 hold the function type table, main call, function index and body.
+// Reference numbers 0..2 are imports, 3..20 runtime and 21+ user functions
+// interleaved with their optional byte kernels.
+
+fn wasm_lane(value)
+    let a = low(value)
+    a - 128 * (a / 128)
+
+// Reserve three unsigned LEB128 bytes for each patch within the 1 MiB file.
+fn wasm_patch(site, value)
+    let lowbits = 128 + wasm_lane(value)
+    let middle = 128 + wasm_lane(value / 128)
+    write_le(site, lowbits + 256 * middle + 65536 * (value / 16384), 3)
+
+fn wasm_leb(value)
+    if (value >= -64) * (value <= 63)
+        byte(wasm_lane(value))
+    else
+        let lane = wasm_lane(value)
+        let more = byte(128 + lane)
+        wasm_leb((value - lane) / 128)
+
+fn constant(value)
+    let op = byte(66)
+    wasm_leb(value)
+
+fn wasm_i32(value)
+    let op = byte(65)
+    wasm_leb(value)
+
+fn wasm_string(data: [byte])
+    let size = byte(len(data))
+    for i in 0..len(data) with last = size
+        byte(at(data, i))
+
+fn wasm_section(id)
+    let op = byte(id)
+    emit(0, 3)
+
+fn wasm_close(first)
+    wasm_patch(first - 3, get(2) - first)
+
+fn wasm_types(arity)
+    let head = two(96, arity)
+    let args = for i in 0..arity with last = head
+        byte(126)
+    let ret = two(1, 126)
+    if arity < 8
+        wasm_types(arity + 1)
+    else
+        ret
+
+fn wasm_import(name_bytes: [byte], kind)
+    let module = wasm_string("wasi_snapshot_preview1")
+    let field = wasm_string(name_bytes)
+    two(0, kind)
+
+fn wasm_header(n)
+    let magic = four(0, 97, 115, 109)
+    let version = emit(1, 4)
+    let types = wasm_section(1)
+    let count = byte(11)
+    let io = four(96, 4, 127, 127)
+    let result_type = four(127, 127, 1, 127)
+    let exit_type = four(96, 1, 127, 0)
+    let start_type = three(96, 0, 0)
+    let scalar_types = wasm_types(1)
+    let done = wasm_close(types)
+    let imports = wasm_section(2)
+    let lanes = byte(3)
+    let reader = wasm_import("fd_read", 0)
+    let writer = wasm_import("fd_write", 0)
+    let exit = wasm_import("proc_exit", 1)
+    wasm_close(imports)
+
+fn wasm_global(initial)
+    let header = two(126, 1)
+    let init = constant(initial)
+    byte(11)
+
+fn wasm_exports(n)
+    let memory = four(5, 4, 1, 1)
+    let pages = two(33, 33)
+    let globals = wasm_section(6)
+    let count = byte(3)
+    let input = wasm_global(0)
+    let arena = wasm_global(655360)
+    let fuel = wasm_global(67108864)
+    let close = wasm_close(globals)
+    let exports = wasm_section(7)
+    let names = byte(2)
+    let mem = wasm_string("memory")
+    let data = two(2, 0)
+    let entry = wasm_string("_start")
+    let cmd = two(0, 3)
+    wasm_close(exports)
+
+// Reserve space for all 256 declaration types. Place remaining padding in
+// a custom section so the following machine code never needs to be moved.
+fn wasm_preamble(count)
+    let first = get(12)
+    let size = wasm_patch(first - 6, count + 3)
+    let number = wasm_patch(first - 3, count)
+    let table = put(2, first + count)
+    let exported = wasm_exports(count)
+    let pad = wasm_section(0)
+    let name = wasm_string("InsiLang")
+    let length = wasm_patch(pad - 3, 1024 - pad)
+    wasm_patch(1028, count)
+
+fn wasm_table(n)
+    let begin = wasm_section(3)
+    let table = put(12, emit(0, 3))
+    let start_drain_read_get = four(2, 5, 3, 3)
+    let put_send_error_bytes = four(4, 4, 3, 4)
+    let lengths_and_access = four(3, 3, 4, 4)
+    let alloc_add_sub_mul = four(3, 4, 4, 4)
+    let div_and_dot = two(4, 4)
+    let pos = put(2, 1024)
+    let code = wasm_section(10)
+    emit(0, 3)
+
+fn wasm_begin(locals)
+    let body = put(15, emit(0, 3))
+    three(1, locals, 126)
+
+fn function_end(slot)
+    let end = byte(11)
+    let done = wasm_close(get(15))
+    let pending = get(82)
+    if pending
+        let clear = put(82, 0)
+        wasm_kernels(pending)
+    else
+        done
+
+fn wasm_abort(n)
+    let exit = four(65, 2, 16, 2)
+    byte(0)
+
+// Consume an i32 condition. Abort with status 2 when it is true.
+fn wasm_guard(n)
+    let test = two(4, 64)
+    let exit = wasm_abort(n)
+    byte(11)
+
+fn wasm_arg(i)
+    two(32, i)
+
+fn wasm_max(i, upper)
+    let val = wasm_arg(i)
+    let max = constant(upper)
+    wasm_guard(byte(86))
+
+// fd_read and fd_write use a single iovec at 0 and a transfer count at 8.
+// Retry WASI errno 27 (interrupted), with the existing loop as branch 0.
+fn wasm_transfer(index)
+    let args = four(65, 0, 65, 1)
+    let call = four(65, 8, 16, index)
+    let save = three(173, 34, 4)
+    let interrupted = three(66, 27, 81)
+    let again = two(13, 0)
+    let errno = three(32, 4, 167)
+    wasm_guard(errno)
+
+fn wasm_start(n)
+    let header = wasm_begin(5)
+    let repeat = four(3, 64, 65, 0)
+    let start = wasm_i32(65536)
+    let offset = four(35, 0, 167, 106)
+    let address = three(54, 2, 0)
+    let at_size = two(65, 4)
+    let capacity = wasm_i32(65537)
+    let remain = four(35, 0, 167, 107)
+    let size = three(54, 2, 0)
+    let fd = wasm_i32(0)
+    let reader = wasm_transfer(0)
+    let total = four(35, 0, 65, 8)
+    let added = four(53, 2, 0, 124)
+    let length = four(36, 0, 35, 0)
+    let limit = constant(65536)
+    wasm_run(wasm_guard(byte(86)))
+
+fn wasm_run(n)
+    let count = four(65, 8, 40, 2)
+    let repeat = four(0, 13, 0, 11)
+    let entry = three(35, 0, 16)
+    let site = put(13, entry)
+    let reserve = emit(0, 3)
+    let stdout = constant(1)
+    let base = constant(1048576)
+    let write = three(16, 4, 26)
+    function_end(n)
+
+// drain(count, fd, base) returns zero once all bytes have been transferred.
+fn wasm_drain(n)
+    let header = wasm_begin(3)
+    let limit = wasm_max(0, 1048576)
+    let repeat = four(3, 64, 32, 3)
+    let done = four(32, 0, 81, 4)
+    let exit = four(64, 66, 0, 15)
+    let addr = three(11, 65, 0)
+    let pair = four(32, 2, 32, 3)
+    let sum = four(124, 167, 54, 2)
+    let len_ptr = three(0, 65, 4)
+    let diff = four(32, 0, 32, 3)
+    let remain = four(125, 167, 54, 2)
+    let fd = four(0, 32, 1, 167)
+    let transfer = wasm_transfer(1)
+    wasm_progress(transfer)
+
+fn wasm_progress(n)
+    let count = four(65, 8, 53, 2)
+    let zero = four(0, 34, 5, 80)
+    let progress = wasm_guard(zero)
+    let args = four(32, 3, 32, 5)
+    let total = three(124, 34, 3)
+    let size = three(32, 0, 86)
+    let inside = wasm_guard(size)
+    let back = four(12, 0, 11, 0)
+    function_end(n)
+
+fn wasm_read(n)
+    let head = wasm_begin(0)
+    let length = four(32, 0, 35, 0)
+    let bounds = wasm_guard(byte(90))
+    let index = three(32, 0, 167)
+    let load = two(49, 0)
+    let offset = wasm_leb(65536)
+    function_end(n)
+
+fn wasm_scratch(n)
+    let head = wasm_begin(0)
+    let limit = wasm_max(0, 65535)
+    let index = three(32, 0, 167)
+    three(65, 3, 116)
+
+fn wasm_io(n)
+    let read = wasm_read(n)
+    let getter = wasm_scratch(n)
+    let load = two(41, 3)
+    let start = wasm_leb(131072)
+    let close = function_end(n)
+    let setter = wasm_scratch(n)
+    let store = four(32, 1, 55, 3)
+    let base = wasm_leb(131072)
+    let result = wasm_arg(1)
+    let done = function_end(n)
+    wasm_send(n)
+
+fn wasm_send(n)
+    let head = wasm_begin(0)
+    let index = wasm_max(0, 1048575)
+    let valid = wasm_max(1, 255)
+    let addr = three(32, 0, 167)
+    let store = four(32, 1, 60, 0)
+    let base = wasm_leb(1048576)
+    let result = wasm_arg(1)
+    let end = function_end(n)
+    let error = wasm_begin(0)
+    let count_fd = four(32, 0, 66, 2)
+    let start = constant(1048576)
+    let write = three(16, 4, 26)
+    let stop = wasm_abort(write)
+    function_end(n)
+
+fn wasm_bytes(n)
+    let head = wasm_begin(0)
+    let start = four(32, 0, 35, 0)
+    let lower = wasm_guard(byte(86))
+    let remaining = four(32, 1, 35, 0)
+    let count = four(32, 0, 125, 86)
+    let valid = wasm_guard(count)
+    let ptr = wasm_arg(0)
+    let input = constant(65536)
+    let shift = four(124, 66, 32, 134)
+    let pack = three(32, 1, 132)
+    function_end(n)
+
+fn wasm_lengths(n)
+    let head = wasm_begin(0)
+    let bytes = four(32, 0, 167, 173)
+    let done = function_end(n)
+    let next = wasm_begin(0)
+    let addr = three(32, 0, 167)
+    let length = three(41, 3, 0)
+    function_end(n)
+
+fn wasm_at(n)
+    let head = wasm_begin(0)
+    let pair = four(32, 1, 32, 0)
+    let len = two(16, 11)
+    let valid = wasm_guard(byte(90))
+    let ptr = four(32, 0, 66, 32)
+    let offset = four(136, 32, 1, 124)
+    let load = four(167, 49, 0, 0)
+    let done = function_end(n)
+    let next = wasm_begin(0)
+    let args = four(32, 1, 32, 0)
+    let count = two(16, 12)
+    let check = wasm_guard(byte(90))
+    let index = four(32, 0, 32, 1)
+    let add = four(66, 3, 134, 124)
+    let lane = four(167, 41, 3, 8)
+    function_end(n)
+
+fn wasm_alloc(n)
+    let head = wasm_begin(1)
+    let positive = wasm_guard(three(32, 0, 80))
+    let ptr = four(35, 1, 34, 1)
+    let size = four(32, 0, 66, 1)
+    let scale = four(124, 66, 3, 134)
+    let step = three(124, 36, 1)
+    let next = two(35, 1)
+    let limit = constant(1048576)
+    let check = wasm_guard(byte(86))
+    let addr = three(32, 1, 167)
+    let length = four(32, 0, 55, 3)
+    let result = three(0, 32, 1)
+    function_end(n)
+
+// For addition, test the sign bit of (a XOR r) AND (b XOR r).
+// Subtraction uses (b XOR a) in the second term instead.
+fn wasm_sum(sub)
+    let head = wasm_begin(1)
+    let args = four(32, 0, 32, 1)
+    let value = three(124 + sub, 34, 2)
+    let term = three(32, 0, 133)
+    let pair = four(32, 1, 32, 2 - 2 * sub)
+    let mask = four(133, 131, 66, 0)
+    let checked = wasm_guard(byte(83))
+    let result = wasm_arg(2)
+    function_end(sub)
+
+// Check MIN / -1 before invoking signed division, even for the product
+// round-trip test. Either operand can be the signed minimum.
+fn wasm_div_guard(i)
+    let a = wasm_arg(i)
+    let min = constant(-9223372036854775808)
+    let cmp = three(81, 32, 1)
+    let minus = four(66, 127, 81, 113)
+    wasm_guard(minus)
+
+fn wasm_product(n)
+    let head = wasm_begin(1)
+    let zero = three(32, 1, 80)
+    let early = four(4, 64, 66, 0)
+    let done = two(15, 11)
+    let args = four(32, 0, 32, 1)
+    let result = three(126, 33, 2)
+    let valid = wasm_div_guard(2)
+    let check = four(32, 2, 32, 1)
+    let inverse = four(127, 32, 0, 82)
+    let checked = wasm_guard(inverse)
+    let final = wasm_arg(2)
+    function_end(n)
+
+fn wasm_div(n)
+    let head = wasm_begin(0)
+    let divisor = wasm_guard(three(32, 1, 80))
+    let signed = wasm_div_guard(0)
+    let args = four(32, 0, 32, 1)
+    let div = byte(127)
+    function_end(n)
+
+fn origin(n)
+    let header = wasm_header(n)
+    let table = wasm_table(n)
+    let start = wasm_start(n)
+    let drain = wasm_drain(n)
+    let io = wasm_io(n)
+    let bytes = wasm_bytes(n)
+    let lengths = wasm_lengths(n)
+    let access = wasm_at(n)
+    let alloc = wasm_alloc(n)
+    let add = wasm_sum(0)
+    let sub = wasm_sum(1)
+    let mul = wasm_product(n)
+    let div = wasm_div(n)
+    let dot = wasm_dot(n)
+    let next = put(14, 21)
+    get(2)
+
+// WebAssembly arguments already occupy the operand stack in source order.
+fn push_value(kind)
+    get(2)
+
+fn load_value(index)
+    wasm_arg(index - 1)
+
+fn wasm_use(index)
+    if get(80) < index
+        let maximum = put(80, index)
+        send(get(15) + 1, maximum - get(6))
+    else
+        get(80)
+
+fn bind_value(index)
+    let used = wasm_use(index)
+    two(33, index - 1)
+
+fn function_start(slot, signature)
+    let arity = signature / 65536
+    let ordinal = get(14)
+    let type_id = send(get(12) + ordinal - 3, arity + 2)
+    let next = put(14, ordinal + 1)
+    let params = put(80, arity)
+    let body = wasm_begin(0)
+    let load = four(35, 2, 66, 1)
+    let charge = three(125, 36, 2)
+    let fuel = wasm_guard(three(35, 2, 80))
+    ordinal
+
+fn user_call(slot, signature)
+    let call = byte(16)
+    let reserve = emit(0, 3)
+    call
+
+fn patch_call_at(site, address)
+    wasm_patch(site, address)
+
+fn fixed_slot(index, store)
+    if store
+        let used = wasm_use(27)
+        let saved = two(33,26)
+        let zero = two(65,0)
+        let value = four(32,26,55,3)
+        let offset = wasm_leb(131072 + index * 8)
+        wasm_arg(26)
+    else
+        let load = four(65,0,41,3)
+        wasm_leb(131072 + index * 8)
+
+fn builtin_call(id)
+    if id == 400
+        two(16, 5)
+    else
+        if id == 418
+            two(16, 6)
+        else
+            if id == 448
+                two(16, 7)
+            else
+                if id == 480
+                    two(16, 8)
+                else
+                    two(16, 9)
+
+fn view_call(op, kind)
+    if op == 1
+        two(16, 10)
+    else
+        if (op == 2) * (kind == 1)
+            // The low u32 of a byte view already holds its length.
+            two(167, 173)
+        else
+            two(16, 6 + 2 * op + kind)
+
+fn wasm_compare(op)
+    if op == 61
+        81
+    else
+        if op == 33
+            82
+        else
+            if op == 60
+                83
+            else
+                if op == 62
+                    85
+                else
+                    if op == 1
+                        87
+                    else
+                        89
+
+// Pop the three evaluated arguments into compiler-owned temporary locals.
+fn slice_call(op)
+    let used = wasm_use(30)
+    let args = four(33, 29, 33, 28)
+    let base = two(33, 27)
+    let pair = four(32, 28, 32, 27)
+    let valid = wasm_guard(three(16, 11, 86))
+    let next = four(32, 29, 32, 27)
+    let size = four(16, 11, 32, 28)
+    let fits = wasm_guard(two(125, 86))
+    let addr = four(32, 27, 66, 32)
+    let start = four(136, 32, 28, 124)
+    let shift = three(66, 32, 134)
+    three(32, 29, 132)
+
+fn binary(op)
+    if op == 43
+        two(16, 16)
+    else
+        if op == 45
+            two(16, 17)
+        else
+            if op == 42
+                two(16, 18)
+            else
+                if op == 47
+                    two(16, 19)
+                else
+                    if op == 37
+                        let used = wasm_use(27)
+                        let zero = wasm_guard(three(34, 26, 80))
+                        three(32, 26, 129)
+                    else
+                        two(wasm_compare(op), 173)
+
+// A typed if yields the boolean RHS or the known value of the LHS.
+fn logic_start(op)
+    let zero = byte(80)
+    if op == 38
+        three(69, 4, 126)
+    else
+        two(4, 126)
+
+fn logic_end(site, op)
+    let result = four(80, 69, 173, 5)
+    three(66, op == 124, 11)
+
+fn branch_start(width)
+    four(80, 69, 4, 64)
+
+fn branch_else(marker)
+    byte(5)
+
+fn branch_end(marker)
+    two(11, 0)
+
+fn return_value(n)
+    byte(15)
+
+// Collect source spans above the call table and emit them once in the
+// final active data segment. The low bit requests a trailing line feed.
+fn wasm_pool(start, length, lf)
+    let index = get(10)
+    let base = get(11)
+    let checked = require(index < 17536, 14)
+    let span = put(65535 - index, start * 256 + length * 2 + lf)
+    let next = put(10, index + 1)
+    let size = put(11, base + length + lf)
+    2097152 + base
+
+fn text_value(start, length)
+    let addr = wasm_pool(start, length, 0)
+    constant(addr * 4294967296 + length)
+
+fn reject_value(start, length)
+    let addr = wasm_pool(start, length, 1)
+    let count = constant(length + 1)
+    let fd = constant(2)
+    let pointer = constant(addr)
+    let write = three(16, 4, 26)
+    wasm_abort(write)
+
+fn wasm_span(record)
+    let start = record / 256
+    let count = low(record) / 2
+    let end = copy_message(start, start + count)
+    if low(record) == count * 2
+        end
+    else
+        byte(10)
+
+fn wasm_pool_data(first, end)
+    if first == end
+        get(2)
+    else
+        if first + 1 == end
+            wasm_span(get(65535 - first))
+        else
+            let midpoint = (first + end) / 2
+            let before = wasm_pool_data(first, midpoint)
+            wasm_pool_data(midpoint, end)
+
+fn finish(size, entry)
+    let calls = wasm_patch(get(13), entry)
+    let length = wasm_close(1028)
+    let types = wasm_preamble(get(14) - 3)
+    let cursor = put(2, size)
+    let data = wasm_section(11)
+    let active = two(1, 0)
+    let address = wasm_i32(2097152)
+    let end = byte(11)
+    let count = wasm_leb(get(11))
+    let pool = wasm_pool_data(0, get(10))
+    let done = wasm_close(data)
+    get(2)
+
+// Temporary locals 23 and 24 hold an array pointer and a lane value.
+// The loop cursor occupies local 25 so lane expressions can allocate arrays.
+fn array_value(count)
+    let used = wasm_use(25)
+    let n = constant(count)
+    let allocate = four(16, 15, 33, 23)
+    let lanes = for i in 0..count with last = allocate
+        wasm_lane_store(count - i)
+    wasm_arg(23)
+
+fn wasm_lane_store(i)
+    let save = four(33, 24, 32, 23)
+    let address = three(167, 32, 24)
+    let store = two(55, 3)
+    wasm_leb(8 * i)
+
+fn loop_lower(base)
+    bind_value(base)
+
+fn loop_upper(base, fold)
+    let stored = bind_value(base + 1)
+    let upper = wasm_max(base, 256 + fold * 65280)
+    let begin = load_value(base)
+    let end = load_value(base + 1)
+    wasm_guard(byte(86))
+
+fn wasm_loop_init(base, fold)
+    if fold
+        bind_value(base + 2)
+    else
+        let used = wasm_use(26)
+        let zero = four(66, 0, 33, 25)
+        let stop = load_value(base + 1)
+        let begin = load_value(base)
+        let allocate = three(125, 16, 15)
+        bind_value(base + 2)
+
+fn loop_start(base, fold)
+    let init = wasm_loop_init(base, fold)
+    let top = four(2, 64, 3, 64)
+    let index = load_value(base)
+    let limit = load_value(base + 1)
+    three(90, 13, 1)
+
+fn wasm_update(base, fold)
+    if fold
+        bind_value(base + 2)
+    else
+        let saved = two(33, 24)
+        let vector = load_value(base + 2)
+        let offset = four(32, 25, 66, 3)
+        let addr = three(134, 124, 167)
+        let lane = four(32, 24, 55, 3)
+        let cursor = three(8, 32, 25)
+        let increment = three(66, 1, 124)
+        two(33, 25)
+
+fn loop_end(base, fold, marker)
+    let step = wasm_update(base, fold)
+    let index = load_value(base)
+    let inc = three(66, 1, 124)
+    let saved = bind_value(base)
+    let repeat = four(12, 0, 11, 11)
+    load_value(base + 2)
+
+// Portable WASI loop. Check the lengths once, then walk backwards using
+// signed byte loads. Locals 2 and 3 contain remaining length and sum.
+fn wasm_dot_load(index)
+    let address = four(32, index, 66, 32)
+    let offset = four(136, 32, 2, 124)
+    four(167, 48, 0, 0)
+
+fn wasm_dot(n)
+    let head = wasm_begin(2)
+    let first = four(32, 0, 16, 11)
+    let length = two(34, 2)
+    let second = four(32, 1, 16, 11)
+    let valid = wasm_guard(byte(82))
+    let block = four(2, 64, 3, 64)
+    let empty = three(32, 2, 80)
+    let done = two(13, 1)
+    let count = four(32, 2, 66, 1)
+    let step = three(125, 33, 2)
+    wasm_dot_sum(n)
+
+fn wasm_dot_sum(n)
+    let total = wasm_arg(3)
+    let left = wasm_dot_load(0)
+    let right = wasm_dot_load(1)
+    let update = four(126, 124, 33, 3)
+    let repeat = four(12, 0, 11, 11)
+    let result = wasm_arg(3)
+    function_end(n)
+
+fn dot8_call(op)
+    two(16, 20)
+
+// Reserve each helper's ordinal when first referenced. Slot 81 and
+// slots 83..86 cache ordinals. Slot 82 is the emission queue, one digit
+// per operation. Drain it after the current function in reservation order.
+fn find8_call(op)
+    byte_kernel(5)
+
+fn byte_kernel(op)
+    let cached = get(76 + op)
+    if cached
+        wasm_kernel_call(cached)
+    else
+        let ordinal = put(76 + op, get(14))
+        let type_id = 6 * (op == 5) + 7 * (op == 7) + (13 - op) * (op >= 8)
+        let signature = send(get(12) + ordinal - 3, type_id)
+        let next = put(14, ordinal + 1)
+        let pending = put(82, get(82) * 16 + op)
+        wasm_kernel_call(ordinal)
+
+fn wasm_kernel_call(ordinal)
+    let call = byte(16)
+    wasm_leb(ordinal)
+
+fn wasm_kernels(queue)
+    if queue
+        let earlier = queue / 16
+        let emitted = wasm_kernels(earlier)
+        wasm_kernel_body(queue - earlier * 16)
+    else
+        get(2)
+
+fn wasm_kernel_body(op)
+    if op == 5
+        wasm_find(op)
+    else
+        if op == 7
+            wasm_byte_span(op)
+        else
+            if op == 8
+                wasm_same(op)
+            else
+                if op == 9
+                    wasm_copy(op)
+                else
+                    wasm_byte_sum(op)
+
+// All sequences below are emitted once at most. Use unaligned i64 loads
+// for complete groups without requiring WebAssembly SIMD or bulk memory.
+fn wasm_ops(code: [int])
+    for i in 0..len(code) with end = get(2)
+        byte(at(code, i))
+
+fn wasm_unpack(index)
+    let ptr = four(32, index, 66, 32)
+    three(136, 33, index)
+
+// Check unsigned start <= end <= len(data) before unpacking the view.
+fn wasm_scan_head(locals)
+    let head = wasm_begin(locals)
+    let range = four(32, 1, 32, 2)
+    let ordered = wasm_guard(byte(86))
+    let pair = four(32, 2, 32, 0)
+    let bounds = wasm_guard(three(167, 173, 86))
+    wasm_unpack(0)
+
+fn wasm_group(cursor, limit)
+    let block = four(2, 64, 3, 64)
+    let next = four(32, cursor, 66, 8)
+    wasm_ops([124,32,limit,86,13,1])
+
+fn wasm_load(ptr, cursor, op)
+    let address = four(32, ptr, 32, cursor)
+    wasm_ops([124,167,op,0,0])
+
+fn wasm_step(index, width)
+    let next = four(32, index, 66, width)
+    wasm_ops([124,33,index,12,0,11,11])
+
+fn wasm_tail(index, limit)
+    let block = four(2, 64, 3, 64)
+    let args = four(32, index, 32, limit)
+    three(81, 13, 1)
+
+// Find a zero byte in x = word XOR broadcast(needle). The first set
+// high bit of (x - 0x0101...) AND NOT x AND 0x8080... marks the first
+// match. Any propagated borrow affects only later bytes.
+fn wasm_find(n)
+    let head = wasm_scan_head(3)
+    let valid = wasm_ops([32,3,66,255,1,86,4,64,32,2,15,11])
+    // Use the byte loop only for spans shorter than one word. Local 6
+    // is the last address that can be loaded entirely within the range.
+    let wide = wasm_ops([32,2,66,8,125,34,6,32,1,89,4,64])
+    let needle = wasm_arg(3)
+    let ones = constant(72340172838076673)
+    let splat = three(126, 33, 4)
+    // Keep absolute addresses in the loop and return relative indices.
+    let cursor = wasm_ops([32,0,32,1,124,33,1,32,0,32,6,124,33,6])
+    let word = wasm_ops([3,64,32,1,167,41,0,0])
+    let diff = wasm_ops([32,4,133,34,5])
+    let lanes = constant(72340172838076673)
+    let candidate = wasm_ops([125,32,5,66,127,133,131])
+    let mask = constant(-9187201950435737472)
+    let any = wasm_ops([131,34,5,80,69,4,64])
+    let found = wasm_ops([32,1,32,0,125,32,5,122,66,3,136,124,15,11])
+    wasm_find_next(n)
+
+fn wasm_find_next(n)
+    let advance = wasm_ops([32,1,66,8,124,34,1,32,6,88,13,0])
+    let done = wasm_ops([32,1,32,0,125,32,2,81,4,64,32,2,15,11])
+    // Overlap the last complete word. Its prefix was already searched.
+    let last = wasm_ops([32,6,33,1,12,0,11,11])
+    wasm_scan_tail(n)
+
+// A failed group falls back to the byte loop to find the exact index.
+fn wasm_byte_span(n)
+    let head = wasm_scan_head(4)
+    let order = wasm_guard(wasm_ops([32,3,32,4,86]))
+    let valid = wasm_max(4, 255)
+    let ascii = wasm_ops([32,4,66,128,1,84,4,64])
+    let narrow = wasm_ascii_group(n)
+    let other = byte(5)
+    let wide = wasm_byte_group(n)
+    let end = byte(11)
+    let range = wasm_ops([32,4,32,3,125,33,4])
+    wasm_scan_tail(n)
+
+// For hi < 128, a set high bit in x, x - low or high - x signals
+// failure. Inter-byte borrows can occur only in a failing group.
+fn wasm_ascii_group(n)
+    let lower = wasm_broadcast(3, 5, 72340172838076673)
+    let upper = wasm_broadcast(4, 6, 72340172838076673)
+    let group = wasm_group(1, 2)
+    let load = wasm_load(0, 1, 41)
+    let low = wasm_ops([34,7,32,7,32,5,125,132])
+    let high = wasm_ops([32,6,32,7,125,132])
+    let mask = constant(-9187201950435737472)
+    let failed = wasm_ops([131,80,69,13,1])
+    wasm_step(1, 8)
+
+// For arbitrary ranges, split into even and odd u16 lanes. Each
+// subtraction that borrows sets bit 8 in its lane.
+fn wasm_byte_group(n)
+    let lower = wasm_broadcast(3, 5, 281479271743489)
+    let upper = wasm_broadcast(4, 6, 281479271743489)
+    let group = wasm_group(1, 2)
+    let load = wasm_load(0, 1, 41)
+    let word = two(34, 7)
+    let even = wasm_lane_check(8)
+    let odd = wasm_ops([32,7,66,8,136])
+    let check = wasm_lane_check(8)
+    let combined = byte(132)
+    let mask = constant(72058693566333184)
+    let failed = wasm_ops([131,80,69,13,1])
+    wasm_step(1, 8)
+
+fn wasm_broadcast(src, dst, scale)
+    let value = wasm_arg(src)
+    let lanes = constant(scale)
+    three(126, 33, dst)
+
+fn wasm_lane_check(tmp)
+    let mask = constant(71777214294589695)
+    let diff = wasm_ops([131,34,tmp,32,5,125])
+    wasm_ops([32,6,32,tmp,125,132])
+
+fn wasm_scan_tail(op)
+    let tail = wasm_tail(1, 2)
+    let lane = wasm_load(0, 1, 49)
+    let compare = wasm_scan_test(op)
+    let advance = wasm_step(1, 1)
+    let result = wasm_arg(1)
+    function_end(op)
+
+fn wasm_scan_test(op)
+    if op == 5
+        wasm_ops([32,3,81,13,1])
+    else
+        wasm_ops([32,3,125,32,4,86,13,1])
+
+// Compare entire equal words in one pass. If a word differs, compare
+// the remainder bytewise. ASCII case pairs differ by exactly bit 5
+// and their common lowercase value is in the range 'a' through 'z'.
+fn wasm_same(n)
+    let head = wasm_begin(4)
+    let length = wasm_ops([32,0,167,173,34,3,32,1,167,173])
+    let mismatch = wasm_false_if(byte(82))
+    let a = wasm_unpack(0)
+    let b = wasm_unpack(1)
+    let group = wasm_group(4, 3)
+    let left = wasm_load(0, 4, 41)
+    let right = wasm_load(1, 4, 41)
+    let different = three(82, 13, 1)
+    let advance = wasm_step(4, 8)
+    wasm_same_tail(n)
+
+fn wasm_false_if(condition)
+    wasm_ops([4,64,66,0,15,11])
+
+fn wasm_same_tail(n)
+    let tail = wasm_tail(4, 3)
+    let left = wasm_load(0, 4, 49)
+    let save = two(34, 5)
+    let right = wasm_load(1, 4, 49)
+    let different = wasm_ops([34,6,82,4,64])
+    let exact = wasm_false_if(three(32, 2, 80))
+    let pair = wasm_ops([32,5,32,6,133,66,32,82])
+    let alpha = wasm_ops([32,5,66,32,132,66,225,0,125,66,25,86])
+    let mismatch = wasm_false_if(byte(114))
+    let end = byte(11)
+    let advance = wasm_step(4, 1)
+    let result = constant(1)
+    function_end(n)
+
+// The output region is disjoint from input and literals. Validate both
+// bounds before the first store, even when the view is empty.
+fn wasm_copy(n)
+    let head = wasm_begin(3)
+    let valid = wasm_max(0, 1048576)
+    let end = wasm_ops([32,0,32,1,167,173,34,2,124,33,3])
+    let fits = wasm_max(3, 1048576)
+    let base = constant(1048576)
+    let destination = wasm_ops([32,0,124,33,0])
+    let source = wasm_unpack(1)
+    let group = wasm_group(4, 2)
+    let words = wasm_move(41, 55)
+    let step = wasm_step(4, 8)
+    let tail = wasm_tail(4, 2)
+    let bytes = wasm_move(49, 60)
+    let advance = wasm_step(4, 1)
+    let result = wasm_arg(3)
+    function_end(n)
+
+fn wasm_move(load_op, store_op)
+    let dest = wasm_ops([32,0,32,4,124,167])
+    let value = wasm_load(1, 4, load_op)
+    three(store_op, 0, 0)
+
+// Add adjacent bytes in u16 lanes. Multiplication by 0x0001000100010001
+// reduces all four lanes into the top lane. Each group sums to <= 2040.
+fn wasm_byte_sum(n)
+    let head = wasm_begin(4)
+    let size = wasm_ops([32,0,167,173,33,1])
+    let source = wasm_unpack(0)
+    let group = wasm_group(2, 1)
+    let acc = wasm_arg(3)
+    let word = wasm_load(0, 2, 41)
+    let saved = two(34, 4)
+    let even = constant(71777214294589695)
+    let odd = wasm_ops([131,32,4,66,8,136])
+    let mask = constant(71777214294589695)
+    let pairs = two(131, 124)
+    let lanes = constant(281479271743489)
+    let sum = wasm_ops([126,66,48,136,124,33,3])
+    let advance = wasm_step(2, 8)
+    wasm_byte_sum_tail(n)
+
+fn wasm_byte_sum_tail(n)
+    let tail = wasm_tail(2, 1)
+    let acc = wasm_arg(3)
+    let value = wasm_load(0, 2, 49)
+    let sum = three(124, 33, 3)
+    let advance = wasm_step(2, 1)
+    let result = wasm_arg(3)
+    function_end(n)

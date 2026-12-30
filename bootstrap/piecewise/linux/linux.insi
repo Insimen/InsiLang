@@ -1,0 +1,46 @@
+fn rel8(delta)
+    if (delta + 128) * (delta - 127) > 0
+        fail "Short branch is outside the signed byte range."
+    else
+        delta + 256 - 256 * ((delta + 256) / 256)
+
+fn literal(value)
+    if value > 255
+        fail "Instruction byte exceeds 255."
+    else
+        value
+
+fn octet(value, position)
+    if value < 0
+        rel8(0 - value - position - 1)
+    else
+        literal(value)
+
+fn pack(bytes: [int], base, high)
+    for index in 1..8 with result = high - 256 * (high / 128)
+        256 * result + octet(at(bytes, 7 - index), base + 7 - index)
+
+fn block(base, bytes: [int]) -> i64le
+    if len(bytes) != 8
+        fail "Expected eight instruction bytes or label references."
+    else
+        pack(bytes, base, octet(at(bytes, 7), base + 7))
+
+fn field(model: [int], index)
+    let value = at(model, index)
+    if value * value + 1000000 * (len(model) - 5) * (len(model) - 5) > 998001
+        fail "Expected five model fields between -999 and 999."
+    else
+        value
+
+fn threshold(model: [int]) -> i64le
+    1023418127 + 4294967296 * field(model, 0)
+
+fn affine(model: [int], arm, add) -> i64le
+    let immediate = field(model, 1 + 2 * arm + add)
+    let multiply = 3630778512 + 536870912 * arm
+    let plus = 3280029840 + 67108864 * arm
+    if arm * (arm - 1) + add * (add - 1) != 0
+        fail "Expected an arm and operation of 0 or 1."
+    else
+        multiply + (plus - multiply) * add + 4294967296 * immediate

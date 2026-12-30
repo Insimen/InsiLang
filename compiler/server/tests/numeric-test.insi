@@ -1,0 +1,92 @@
+// Request an arena with exactly 64 FP32 lanes. Empty input runs positive
+// cases. Each input length 1..12 must instead fail with status 2.
+fn num_expect(actual, expected)
+    if actual == expected
+        1
+    else
+        fail "Numeric mismatch."
+
+// Repeated log and exp calls check that both sides pop the x87 stack.
+fn num_scalars(n)
+    let add = num_expect(fadd(real(-3),real(1)),real(-2))
+    let sub = num_expect(fsub(real(3),real(2)),real(1))
+    let mul = num_expect(fmul(real(3),real(-7)),real(-21))
+    let div = num_expect(trunc(fdiv(real(-25),real(2))),-12)
+    let gt = num_expect(fgt(real(-3),real(-8)),1)
+    let eq = num_expect(fgt(real(0),real(0)),0)
+    let root = num_expect(trunc(fmul(fsqrt(real(2)),real(1000000000))),1414213562)
+    let log = num_expect(trunc(fmul(flog(real(2)),real(1000000000))),693147180)
+    let exp = num_expect(trunc(fmul(fexp(real(-1)),real(1000000000))),367879441)
+    let limit = num_expect(trunc(real(-9223372036854775808)),-9223372036854775808)
+    let repeat = for i in 0..128 with count = 0
+        count + num_expect(trunc(fadd(flog(fexp(real(i + 1))),fdiv(real(1),real(2)))),i + 1)
+    num_expect(repeat,128)
+
+fn num_lanes(count)
+    let clear = fzero(0,64)
+    let guard = st(32,real(75))
+    let values = for i in 0..count with done = 0
+        st(i + 1,real(i + 1))
+    let copied = axpy(33,1,count,real(-2))
+    let sum = count * (count + 1) * (2 * count + 1) / 6
+    let cross = num_expect(fdot(1,33,count),real(-2 * sum))
+    let twice = axpy(33,33,count,real(1))
+    let norm = num_expect(fdot(33,33,count),real(16 * sum))
+    let sentinel = num_expect(ld(32),guard)
+    let reset = fzero(33,count)
+    num_expect(fdot(33,33,count),real(0))
+
+fn num_invalid(n)
+    let staged = send(0,65)
+    if n == 1
+        ld(-1)
+    else
+        if n == 2
+            st(64,real(1))
+        else
+            if n == 3
+                fzero(1,-1)
+            else
+                if n == 4
+                    fdot(0,2,63)
+                else
+                    if n == 5
+                        axpy(1,0,8,real(3))
+                    else
+                        num_invalid_value(n)
+
+fn num_invalid_value(n)
+    if n == 6
+        fdiv(real(1),real(0))
+    else
+        if n == 7
+            fsqrt(real(-1))
+        else
+            if n == 8
+                flog(real(0))
+            else
+                if n == 9
+                    fexp(real(1000))
+                else
+                    if n == 10
+                        trunc(real(9223372036854775807))
+                    else
+                        if n == 11
+                            st(0,fexp(real(100)))
+                        else
+                            axpy(0,8,4,fexp(real(100)))
+
+fn main(n)
+    let memory = arena(64)
+    if n
+        num_invalid(n)
+    else
+        let scalar = num_scalars(n)
+        let lanes = for i in 0..32 with count = 0
+            count + num_lanes(i)
+        let checked = num_expect(lanes,32)
+        let end = num_expect(fdot(64,64,0),real(0))
+        let left = send(0,79)
+        let right = send(1,75)
+        let lf = send(2,10)
+        3

@@ -1,0 +1,174 @@
+// Optional source linker for ordinary programs with a single main.
+// Use after type checking the complete source. All calls are static.
+// Slots 16..271 are hash buckets. Six words per function begin at 272.
+// Each declaration enters a 256-item work queue at most once.
+fn trim_byte(i)
+    if (i < 0) + (i >= get(0))
+        10
+    else
+        read(i)
+
+fn trim_letter(c)
+    (c == 95) + (c >= 65) * (c <= 90) + (c >= 97) * (c <= 122)
+
+fn trim_digit(c)
+    (c >= 48) * (c <= 57)
+
+fn trim_name(i, n, hash)
+    let c = trim_byte(i + n)
+    if trim_letter(c) + trim_digit(c)
+        if n == 48
+            fail "Name too long."
+        else
+            let next = hash * 33 + c
+            trim_name(i,n + 1,next - next / 256 * 256)
+    else
+        n * 256 + hash
+
+fn trim_space(i, count)
+    if (count == 0) + (trim_byte(i) != 32)
+        i
+    else
+        trim_space(i + 1,count - 1)
+
+fn trim_skip(i)
+    let next = trim_space(i,128)
+    if next == i + 128
+        trim_skip(next)
+    else
+        next
+
+fn trim_match(a, b, length)
+    for j in 0..length with diff = 0
+        diff + (read(a + j) != read(b + j))
+
+fn trim_find(slot, i, length)
+    if slot == 0
+        0
+    else
+        if get(slot + 2) == length
+            if trim_match(get(slot + 1),i,length) == 0
+                slot
+            else
+                trim_find(get(slot + 3),i,length)
+        else
+            trim_find(get(slot + 3),i,length)
+
+fn trim_enqueue(slot)
+    if (slot == 0) + get(slot + 4)
+        0
+    else
+        let marked = put(slot + 4,1)
+        let tail = put(2048 + get(2),slot)
+        put(2,get(2) + 1)
+
+fn trim_root(pos, length, slot)
+    if length == 4
+        let name = read(pos) + 256 * read(pos + 1) + 65536 * read(pos + 2) + 16777216 * read(pos + 3)
+        if name == 1852399981
+            trim_enqueue(slot)
+        else
+            0
+    else
+        0
+
+fn trim_record(start)
+    let name = trim_skip(start + 2)
+    let key = trim_name(name,0,0)
+    let length = key / 256
+    let bucket = 16 + key - length * 256
+    let slot = 272 + 6 * get(1)
+    if (get(1) >= 256) + (length == 0) + (trim_find(get(bucket),name,length) != 0)
+        fail "Duplicate, missing or excessive function declaration."
+    else
+        let first = put(slot,start)
+        let symbol = put(slot + 1,name)
+        let size = put(slot + 2,length)
+        let next = put(slot + 3,get(bucket))
+        let head = put(bucket,slot)
+        let count = put(1,get(1) + 1)
+        let root = trim_root(name,length,slot)
+        name + length
+
+fn trim_header(i)
+    if (trim_byte(i - 1) == 10) * (read(i) == 102)
+        if (trim_byte(i + 1) == 110) * (trim_byte(i + 2) == 32)
+            trim_record(i)
+        else
+            i + 1
+    else
+        i + 1
+
+// Skip quoted text and comments. Native string literals have no escapes.
+fn trim_next(i, state)
+    let c = read(i)
+    if state == 1
+        (c != 10)
+    else
+        if state == 2
+            2 * (c != 34)
+        else
+            (c == 47) * (trim_byte(i + 1) == 47) + 2 * (c == 34)
+
+fn trim_token(i)
+    let key = trim_name(i,0,0)
+    let length = key / 256
+    let end = i + length
+    if trim_byte(trim_skip(end)) == 40
+        let bucket = 16 + key - 256 * length
+        let mark = trim_enqueue(trim_find(get(bucket),i,length))
+        end
+    else
+        end
+
+fn trim_scan_at(i, mode)
+    if mode == 0
+        trim_header(i)
+    else
+        let state = put(3,trim_next(i,get(3)))
+        if (state == 0) * trim_letter(read(i))
+            trim_token(i)
+        else
+            i + 1
+
+fn trim_advance(i, mode, cursor)
+    if i < cursor
+        cursor
+    else
+        trim_scan_at(i,mode)
+
+fn trim_scan(start, count, mode, cursor)
+    if count <= 256
+        for i in 0..count with next = cursor
+            trim_advance(start + i,mode,next)
+    else
+        let half = count / 2
+        let next = trim_scan(start,half,mode,cursor)
+        trim_scan(start + half,count - half,mode,next)
+
+fn trim_visit(i)
+    if i < get(2)
+        let slot = get(2048 + i)
+        let start = get(slot + 1) + get(slot + 2)
+        let reset = put(3,0)
+        trim_scan(start,get(slot + 6) - start,1,start)
+    else
+        0
+
+fn trim_emit(slot, pos)
+    if get(slot + 4)
+        write_bytes(pos,bytes(get(slot),get(slot + 6) - get(slot)))
+    else
+        pos
+
+fn main(n)
+    let size = put(0,n)
+    let headers = trim_scan(0,n,0,0)
+    let last = put(272 + 6 * get(1),n)
+    if get(2) != 1
+        fail "Expected one main function."
+    else
+        let calls = for i in 0..get(1) with done = 0
+            trim_visit(i)
+        for i in 0..get(1) with pos = 0
+            trim_emit(272 + i * 6,pos)

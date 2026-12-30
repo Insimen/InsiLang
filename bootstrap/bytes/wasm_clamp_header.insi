@@ -1,0 +1,14 @@
+fn type_section(part) -> i64le
+    if part == 0
+        6131245312
+    else
+        9187201417331410945
+
+fn export_section(part) -> i64le
+    if part == 0
+        794603863582932737
+    else
+        3706582758523602689
+
+fn start_code(part) -> i64le
+    88103020792905778

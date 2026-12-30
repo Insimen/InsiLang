@@ -1,0 +1,88 @@
+// Accumulate below zero so the signed minimum needs no positive magnitude.
+fn decimal_append(value, byte)
+    if (byte - 48) * (byte - 57) > 0
+        fail "Expected an ASCII decimal digit."
+    else
+        value * 10 - (byte - 48)
+
+fn decimal_digits(source: [byte], start, count, initial)
+    if count <= 256
+        for i in 0..count with value = initial
+            decimal_append(value, at(source, start + i))
+    else
+        let half = count / 2
+        let left = decimal_digits(source, start, half, initial)
+        decimal_digits(source, start + half, count - half, left)
+
+fn parse_decimal(source: [byte], start, end)
+    if (start < 0) + (start >= end) + (end > len(source))
+        fail "Expected a nonempty decimal range inside the input."
+    else
+        let negative = at(source, start) == 45
+        let first = start + negative
+        if first == end
+            fail "Missing digits after minus."
+        else
+            (2 * negative - 1) * decimal_digits(source, first, end - first, 0)
+
+// Scan the first 128 bytes directly. Split longer tails to bound depth.
+fn decimal_until_lf(source: [byte], pos, limit)
+    if pos == limit
+        limit
+    else
+        if at(source, pos) == 10
+            pos
+        else
+            decimal_until_lf(source, pos + 1, limit)
+
+fn decimal_find_lf(source: [byte], start, end)
+    if end - start <= 128
+        decimal_until_lf(source, start, end)
+    else
+        let middle = start + (end - start) / 2
+        let left = decimal_find_lf(source, start, middle)
+        if left < middle
+            left
+        else
+            decimal_find_lf(source, middle, end)
+
+fn decimal_line_end(source: [byte], start)
+    let end = len(source)
+    if end - start <= 128
+        decimal_until_lf(source, start, end)
+    else
+        let pos = decimal_until_lf(source, start, start + 128)
+        if pos < start + 128
+            pos
+        else
+            decimal_find_lf(source, pos, end)
+
+fn decimal_line(source: [byte], start)
+    let end = decimal_line_end(source, start)
+    if end == start
+        fail "Empty decimal line."
+    else
+        let cr = (end < len(source)) * (at(source, end - 1) == 13)
+        parse_decimal(source, start, end - cr)
+
+// Only a line's first byte owns its contribution, even across blocks.
+fn decimal_line_step(source: [byte], index, total)
+    if at(source, index - 1) == 10
+        total + decimal_line(source, index)
+    else
+        total
+
+fn decimal_lines(source: [byte], start, count, initial)
+    if count <= 256
+        for lane in 0..count with total = initial
+            decimal_line_step(source, start + lane, total)
+    else
+        let half = count / 2
+        let left = decimal_lines(source, start, half, initial)
+        decimal_lines(source, start + half, count - half, left)
+
+fn sum_decimal_lines(source: [byte])
+    if len(source) == 0
+        fail "Expected at least one decimal line."
+    else
+        decimal_lines(source, 1, len(source) - 1, decimal_line(source, 0))

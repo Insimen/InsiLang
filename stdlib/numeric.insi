@@ -1,0 +1,43 @@
+fn min_int(left, right)
+    if left < right
+        left
+    else
+        right
+
+fn max_int(left, right)
+    if left > right
+        left
+    else
+        right
+
+fn clamp_int(value, lower, upper)
+    if lower > upper
+        fail "Clamp lower bound must not exceed the upper bound."
+    else
+        max_int(lower, min_int(value, upper))
+
+fn floor_positive(value, divisor)
+    let quotient = value / divisor
+    if value < divisor * quotient
+        quotient - 1
+    else
+        quotient
+
+fn floor_div(value, divisor)
+    if divisor <= 0
+        fail "The divisor must be positive."
+    else
+        floor_positive(value, divisor)
+
+fn remainder_positive(value, divisor)
+    let remainder = value - (value / divisor) * divisor
+    if remainder < 0
+        remainder + divisor
+    else
+        remainder
+
+fn floor_mod(value, divisor)
+    if divisor <= 0
+        fail "The divisor must be positive."
+    else
+        remainder_positive(value, divisor)

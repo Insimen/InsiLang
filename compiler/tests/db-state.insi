@@ -1,0 +1,86 @@
+// Feed bytes 0 through 255 repeated 256 times. Exercise exact signed
+// octet round trips, descending inserts, checked rollback and limits.
+fn db_descending(i)
+    let key = bytes(255 - i,1)
+    db_set(key,bytes(i,257),0)
+
+fn db_exact(i)
+    let key = bytes(i,1)
+    let row = db_find(key)
+    let mismatch = (row != i + 1) + (db_key_byte(row,0) != i)
+    let value = (db_value_size(row) != 257) + (db_value_byte(row,256) != 255 - i)
+    mismatch + value + (db_version(row) != 1) + (db_prefix(row,key) != 1)
+
+fn db_many(n)
+    let opened = db_empty(0)
+    let count = for i in 0..256 with total = 0
+        total + db_descending(i)
+    let invalid = for i in 0..256 with total = 0
+        total + db_exact(i)
+    if invalid + (count != 256) + (db_lower("") != 1) + (db_count(0) != 256)
+        fail "Index order mismatch."
+    else
+        let full = db_set("another","value",0)
+        let failed = db_commit(0)
+        if full + failed + get(1001) + (db_error(0) != 4)
+            fail "Database operation limit failed."
+        else
+            1
+
+fn db_conflicts(n)
+    let opened = db_empty(0)
+    let first = db_set("a","one",0)
+    let second = db_set("ab","two",0)
+    let third = db_set("abc","three",0)
+    let removed = db_delete("ab",1)
+    let updated = db_set("a","A",1)
+    let order = (db_find("a") != 1) + (db_find("abc") != 2) + db_find("ab")
+    let near = db_prefix(2,"aa")
+    let duplicate = db_set("abc","other",0)
+    let suffix = db_delete("abc",1)
+    let failure = db_commit(0)
+    if (first + second + third + removed + updated != 5) + order + near + duplicate + suffix + failure + get(1001)
+        fail "Conditional update failure."
+    else
+        if db_error(0) != 2
+            fail "Expected a conflict."
+        else
+            1
+
+fn db_limits(n)
+    let opened = db_open(0)
+    let missing = db_delete("gone",-1)
+    let status = db_error(0)
+    let restarted = db_open(0)
+    let huge = db_set("a",bytes(0,n),0)
+    let invalid = db_error(0)
+    let reloaded = db_open(0)
+    let wide = db_set(bytes(0,255),bytes(1,65535),0)
+    let large = db_set("other",bytes(0,65535),0)
+    if missing + (status != 3) + huge + (invalid != 1) + (wide != 1) + large + (db_error(0) != 4)
+        fail "Transaction staging bounds failed."
+    else
+        1
+
+fn db_finalize(n)
+    let opened = db_open(0)
+    let empty = db_commit(0)
+    let inserted = db_set("x","",0)
+    let commit = db_commit(0)
+    let generation = db_generation(0)
+    let size = get(1001)
+    let restored = db_open(0)
+    if opened + empty + (inserted != 1) + (commit != 1) + (generation != 1) + (size != 56) + db_count(0)
+        fail "Commit signaling or rollback failed."
+    else
+        1
+
+fn main(n)
+    if n != 65536
+        fail "Expected a repeated byte sequence."
+    else
+        let checks = db_many(n) + db_conflicts(n) + db_limits(n) + db_finalize(n)
+        if checks != 4
+            fail "Expected four database checks."
+        else
+            write_lf(write_bytes(0,"Database checks passed"))

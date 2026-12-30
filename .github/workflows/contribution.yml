@@ -1,0 +1,35 @@
+name: Contribution verification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contribution-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    name: Portable compiler verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check license and contribution files
+        run: |
+          set -euo pipefail
+          test -s LICENSE
+          test -s NOTICE
+          test -s CONTRIBUTING.md
+          test -s SECURITY.md
+          grep -q 'Version 2.0, January 2004' LICENSE
+      - name: Verify the portable compiler
+        run: bash tools/release/check.sh

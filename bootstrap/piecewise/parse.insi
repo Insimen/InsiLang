@@ -1,0 +1,51 @@
+fn same(a, b)
+    if a == b
+        1
+    else
+        0
+
+fn digit(fields: [int], cursor)
+    let end = cursor / 1024
+    let value = at(fields, end) - 48
+    if value * (value - 9) > 0
+        cursor
+    else
+        1024 * (end + 1) + 10 * (cursor - 1024 * end) + value
+
+fn digits(fields: [int], start)
+    for index in 0..3 with cursor = 1024 * start
+        digit(fields, cursor)
+
+fn number(fields: [int], start, negative)
+    let token = digits(fields, start)
+    let end = token / 1024
+    if end == start
+        fail "Expected one to three decimal digits."
+    else
+        2048 * end + 1000 + (1 - 2 * negative) * (token - 1024 * end)
+
+fn next_number(fields: [int], end, bias)
+    let negative = same(at(fields, end + 1 - bias), 45)
+    if bias * (1 - negative - same(at(fields, end), 43)) + (1 - bias) * (1 - same(at(fields, end), 10)) != 0
+        fail "Expected a signed bias or end of line."
+    else
+        number(fields, end + 1 + negative * (1 - bias), negative)
+
+fn decode(fields: [int], stop)
+    let negative = same(at(fields, 0), 45)
+    for index in 1..stop with cursor = number(fields, negative, negative)
+        next_number(fields, cursor / 2048, 1 - index + 2 * (index / 2))
+
+fn unpack(fields: [int], tokens: [int], index)
+    let end = at(tokens, 4) / 2048
+    let token = at(tokens, index)
+    if same(len(fields), end + 1) + same(at(fields, end), 10) != 2
+        fail "Expected a final newline after the second bias."
+    else
+        token - 2048 * (token / 2048) - 1000
+
+fn parse_piece(fields: [int]) -> [int]
+    let tokens = for stop in 1..6
+        decode(fields, stop)
+    for index in 0..5
+        unpack(fields, tokens, index)

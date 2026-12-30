@@ -1,0 +1,226 @@
+// OpenCL 2.1 Kernel execution model, SPIR-V 1.0. Keep one program and
+// kernel per device. Width carries the operation number in its high word.
+// The global range is [output columns, batch], reduced to [1, batch]
+// for softmax. All offsets are 64-bit.
+fn spv(pos, opcode, args: [int])
+    let first = write_u32_le(pos, (1 + len(args)) * 65536 + opcode)
+    for i in 0..len(args) with cursor = first
+        write_u32_le(cursor, at(args, i))
+
+fn product_kernel(pos)
+    let header = write_u32_le(pos, 0x07230203)
+    let version = write_u32_le(header, 0x10000)
+    let bound = write_u32_le(version + 4, 380)
+    let addresses = spv(bound + 4, 17, [4])
+    let kernel = spv(addresses, 17, [6])
+    let wide = spv(kernel, 17, [11])
+    // OpenCL.std supplies exp, log, rsqrt and fmax.
+    let math = spv(wide, 11, [44,0x6E65704F,0x732E4C43,0x6474])
+    let memory = spv(math, 14, [2,2])
+    let entry = spv(memory, 15, [6,13,0x646F7270,0x746375,12])
+    let gid = spv(entry, 71, [12,11,28])
+    product_types(gid)
+
+fn product_types(pos)
+    let empty = spv(pos, 19, [1])
+    let boolean = spv(empty, 20, [2])
+    let index = spv(boolean, 21, [3,64,0])
+    let scalar = spv(index, 22, [4,32])
+    let axes = spv(scalar, 23, [5,3,3])
+    let input = spv(axes, 32, [6,1,5])
+    let buffer = spv(input, 32, [7,5,4])
+    let signature = spv(buffer, 33, [8,1,7,7,7,3,3])
+    let small = spv(signature, 21, [51,32,0])
+    let zero = spv(small, 43, [3,9,0,0])
+    let one = spv(zero, 43, [3,10,1,0])
+    let initial = spv(one, 43, [4,11,0])
+    let mask = spv(initial, 43, [3,46,0xFFFFFFFF,0])
+    let shift = spv(mask, 43, [3,50,32,0])
+    let plain = spv(shift, 43, [51,52,14])
+    product_entry(spv(plain,59,[6,12,1]))
+
+fn product_entry(pos)
+    let start = spv(pos, 54, [1,13,0,8])
+    let a = spv(start, 55, [7,14])
+    let b = spv(a, 55, [7,15])
+    let c = spv(b, 55, [7,16])
+    let width = spv(c, 55, [3,45])
+    let columns = spv(width, 55, [3,18])
+    let label = spv(columns, 248, [19])
+    let low = spv(label, 199, [3,17,45,46])
+    let high = spv(low, 194, [3,49,45,50])
+    let operation = spv(high, 113, [51,47,49])
+    let axes = spv(operation, 61, [5,20,12])
+    let col = spv(axes, 81, [3,21,20,0])
+    let row = spv(col, 81, [3,22,20,1])
+    product_dispatch(row)
+
+fn product_dispatch(pos)
+    let left = spv(pos, 132, [3,23,22,17])
+    let right = spv(left, 132, [3,24,21,17])
+    let base = spv(right, 132, [3,25,22,18])
+    let index = spv(base, 128, [3,26,25,21])
+    let address = spv(index, 67, [7,27,16,26])
+    let dispatch = spv(address,251,[47,81,0,48,14,48,10,200,11,360])
+    let matrix = product_start(dispatch)
+    let vector = product_vector(matrix)
+    let softmax = product_softmax(vector)
+    let reduce = product_reduce(softmax,360,3)
+    let store = spv(reduce,62,[27,363,2,4])
+    let end = write_u32_le(store,65536 + 253)
+    write_u32_le(end,65536 + 56)
+
+// For A * transpose(B), start at B[col,0] and step by one.
+// For A * B, start at B[0,col] and step by the output width.
+fn product_start(pos)
+    let block = spv(pos,248,[48])
+    let plain = spv(block,170,[2,53,47,52])
+    let start = spv(plain,169,[3,54,53,21,24])
+    let stride = spv(start,169,[3,55,53,18,10])
+    let branch = spv(stride,249,[28])
+    let header = spv(branch,248,[28])
+    let index = spv(header,245,[3,29,9,48,42,41])
+    let sum = spv(index,245,[4,30,11,48,40,41])
+    let test = spv(sum,176,[2,31,29,17])
+    let merge = spv(test,246,[43,41,0])
+    let choose = spv(merge,250,[31,32,43])
+    let body = spv(choose,248,[32])
+    let i = spv(body,128,[3,33,23,29])
+    let offset = spv(i,132,[3,56,29,55])
+    let j = spv(offset,128,[3,34,54,56])
+    product_finish(j)
+
+fn product_finish(pos)
+    let left = spv(pos, 67, [7,35,14,33])
+    let right = spv(left, 67, [7,36,15,34])
+    let a = spv(right, 61, [4,37,35,2,4])
+    let b = spv(a, 61, [4,38,36,2,4])
+    let mul = spv(b, 133, [4,39,37,38])
+    let sum = spv(mul, 129, [4,40,30,39])
+    let branch = spv(sum, 249, [41])
+    let step = spv(branch, 248, [41])
+    let next = spv(step, 128, [3,42,29,10])
+    let repeat = spv(next, 249, [28])
+    let exit = spv(repeat, 248, [43])
+    let store = spv(exit, 62, [27,30,2,4])
+    write_u32_le(store,65536 + 253)
+
+// Each case reads B at the matching element, at zero for a scalar,
+// or at the row index for broadcasting. Unary operations never read B.
+fn product_vector(pos)
+    let block = spv(pos,248,[81])
+    let pointer = spv(block,67,[7,82,14,26])
+    let a = spv(pointer,61,[4,83,82,2,4])
+    let choose = spv(a,251,[47,80,1,65,2,66,3,67,4,68,5,69,6,70,7,71,8,72,9,73,12,76,13,77])
+    let stop = spv(choose,248,[80])
+    let end = write_u32_le(stop,65536 + 253)
+    let codes = [0,129,133,133,27,169,131,37,56,129,0,0,133,131]
+    for op in 1..14 with cursor = end
+        product_case(cursor,op,at(codes,op),90 + op * 5)
+
+fn product_case(pos,op,code,id)
+    if code == 0
+        pos
+    else
+        let start = spv(pos,248,[64 + op])
+        let value = product_value(start,op,code,id)
+        let store = spv(value,62,[27,id,2,4])
+        write_u32_le(store,65536 + 253)
+
+fn product_value(pos,op,code,id)
+    if op == 4
+        spv(pos,12,[4,id,44,code,83,11])
+    else
+        if (op == 7) + (op == 8)
+            spv(pos,12,[4,id,44,code,83])
+        else
+            let lane = 26 - 17 * ((op == 3) + (op == 9)) - 4 * (op >= 12)
+            let ptr = spv(pos,67,[7,id + 1,15,lane])
+            let b = spv(ptr,61,[4,id + 2,id + 1,2,4])
+            if op == 5
+                let positive = spv(b,186,[2,id + 3,83,11])
+                spv(positive,code,[4,id,id + 3,id + 2,11])
+            else
+                spv(b,code,[4,id,83,id + 2])
+
+// Exactly one work item owns each softmax row. Three linear passes
+// avoid both a per-column reduction and scratch allocations on device.
+// Max subtraction protects large logits. Inputs are nonempty.
+fn product_softmax(pos)
+    let block = spv(pos,248,[200])
+    let owner = spv(block,170,[2,201,21,9])
+    let branch = spv(owner,250,[201,203,202])
+    let skip = spv(branch,248,[202])
+    let end = write_u32_le(skip,65536 + 253)
+    let first = spv(end,248,[203])
+    let ptr = spv(first,67,[7,204,14,23])
+    let value = spv(ptr,61,[4,205,204,2,4])
+    let start = spv(value,249,[300])
+    let maximum = product_reduce(start,300,0)
+    let sum = product_reduce(maximum,320,1)
+    let scaled = product_reduce(sum,340,2)
+    write_u32_le(scaled,65536 + 253)
+
+// Generate max (0), sum-exp (1), normalize (2), or row sum (3).
+fn product_reduce(pos,id,kind)
+    let block = spv(pos,248,[id])
+    let branch = spv(block,249,[id + 1])
+    let header = spv(branch,248,[id + 1])
+    let index = spv(header,245,[3,id + 2,9,id,id + 13,id + 12])
+    let sum = product_accumulator(index,id,kind)
+    let test = spv(sum,176,[2,id + 4,id + 2,17])
+    let merge = spv(test,246,[id + 14,id + 12,0])
+    let choose = spv(merge,250,[id + 4,id + 5,id + 14])
+    let body = spv(choose,248,[id + 5])
+    let offset = spv(body,128,[3,id + 6,23,id + 2])
+    let ptr = spv(offset,67,[7,id + 7,14,id + 6])
+    let a = spv(ptr,61,[4,id + 8,id + 7,2,4])
+    let op = product_accumulate(a,id,kind)
+    product_continue(op,id)
+
+fn product_accumulator(pos,id,kind)
+    if kind == 2
+        pos
+    else
+        let initial = 11 + 194 * (kind == 0)
+        let sum = spv(pos,245,[4,id + 3,initial,id,id + 11,id + 12])
+        if kind == 0
+            sum
+        else
+            spv(sum,245,[4,id + 16,11,id,id + 19,id + 12])
+
+// Carry the low-order error through the reduction in one extra register.
+// Kahan summation preserves small contributions on long rows without
+// requesting FP64 support or allocating a partial-sum buffer.
+fn product_add(pos,id,value)
+    let adjusted = spv(pos,131,[4,id + 17,value,id + 16])
+    let total = spv(adjusted,129,[4,id + 11,id + 3,id + 17])
+    let actual = spv(total,131,[4,id + 18,id + 11,id + 3])
+    spv(actual,131,[4,id + 19,id + 18,id + 17])
+
+fn product_accumulate(pos,id,kind)
+    if kind == 0
+        spv(pos,12,[4,id + 11,44,27,id + 3,id + 8])
+    else
+        if kind == 3
+            product_add(pos,id,id + 8)
+        else
+            let diff = spv(pos,131,[4,id + 9,id + 8,303])
+            let exp = spv(diff,12,[4,id + 10,44,19,id + 9])
+            if kind == 1
+                product_add(exp,id,id + 10)
+            else
+                let value = spv(exp,136,[4,id + 11,id + 10,323])
+                let out = spv(value,67,[7,id + 15,16,id + 6])
+                spv(out,62,[id + 15,id + 11,2,4])
+
+fn product_continue(pos,id)
+    let branch = spv(pos,249,[id + 12])
+    let step = spv(branch,248,[id + 12])
+    let next = spv(step,128,[3,id + 13,id + 2,10])
+    let repeat = spv(next,249,[id + 1])
+    let exit = spv(repeat,248,[id + 14])
+    if id < 340
+        spv(exit,249,[id + 20])
+    else
+        exit

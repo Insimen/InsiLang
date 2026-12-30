@@ -1,0 +1,573 @@
+// Add a native Metal Performance Shaders bridge to an InsiLang ARM64
+// server object. The system linker resolves six imported entry points.
+// The system frameworks implement matrix and graph execution. InsiLang
+// emits all host instructions and relocations directly.
+// Slots 0..4 are the file cursor, relocation count, export count,
+// failure target and no-device target. x28 addresses the workspace.
+fn word(pos, value)
+    write_i64_le(pos,value)
+
+fn arm_runtime(pos, entry)
+    pos
+
+fn m_op(value)
+    put(0,write_u32_le(get(0),value))
+
+fn m_ops(values: [int])
+    for i in 0..len(values) with end = get(0)
+        m_op(at(values,i))
+
+fn m_load(reg, offset)
+    m_op(0xF9400380 + reg + offset * 128)
+
+fn m_store(reg, offset)
+    m_op(0xF9000380 + reg + offset * 128)
+
+// Emit a BL with an ARM64_RELOC_BRANCH26 relocation. Each pair has the
+// section-relative address in its low word and an external symbol index.
+fn m_call(index)
+    let site = get(0) - 320
+    let ordinal = put(1,get(1) + 1)
+    let info = put(100 + ordinal,site + 4294967296 * (0x2D000000 + get(2) + index))
+    m_op(0x94000000)
+
+fn m_name(text: [byte])
+    let adr = m_op(0x10000040)
+    let words = (len(text) + 4) / 4
+    let pos = m_op(0x14000001 + words)
+    let end = write_bytes(pos,text)
+    put(0,pos + 4 * words)
+
+fn m_rel(site, dest, range)
+    let distance = (dest - site) / 4
+    distance + (distance < 0) * range
+
+fn m_not_null(dest)
+    m_op(0xB4000000 + 32 * m_rel(get(0),dest,0x80000))
+
+fn m_selector(receiver, name: [byte])
+    let text = m_name(name)
+    let selector = m_call(1)
+    let move = m_op(0xAA0003E1)
+    m_load(0,receiver)
+
+fn m_send(receiver, name: [byte])
+    let args = m_selector(receiver,name)
+    m_call(3)
+
+fn m_save(offset)
+    let checked = m_not_null(get(3))
+    m_store(0,offset)
+
+fn m_owned(offset)
+    let store = m_save(offset)
+    m_send(offset,"autorelease")
+
+fn m_class(name: [byte])
+    let data = m_name(name)
+    let cls = m_call(2)
+    m_save(296)
+
+fn m_alloc(name: [byte])
+    let cls = m_class(name)
+    let obj = m_send(296,"alloc")
+    m_save(304)
+
+// Each submission uses a bounded autorelease pool. A failed device
+// creation has a distinct diagnostic for hosts without Metal hardware.
+fn m_failure(message: [byte])
+    let start = get(0)
+    let pool = m_load(0,208)
+    let pop = m_call(5)
+    let len_op = m_op(0xD2800000 + 32 * (len(message) + 1))
+    let addr = m_op(0x10000041)
+    let branch = m_op(0x14000000 + m_rel(get(0),496,0x4000000))
+    let end = write_lf(write_bytes(branch,message))
+    let next = put(0,(end + 3) / 4 * 4)
+    start
+
+// x0..x12 were checked by the server primitive. Convert the supplied
+// lane indices to pointers and the three element counts to bytes.
+fn m_capture(n)
+    let frame = m_op(0xA9BF7BFD)
+    let tagged = m_op(0xD360FCA5)
+    let operation = m_store(5,96)
+    let bases = m_ops([0xF9400389,0x8B000920,0x8B010921,0x8B020922])
+    let dst = m_store(0,128)
+    let weights = m_store(1,136)
+    let inputs = m_store(2,144)
+    let rows = m_store(3,152)
+    let width = m_store(4,160)
+    let tokens = m_store(6,168)
+    let pitch = m_store(7,176)
+    let lengths = m_ops([0x9B067C6C,0xD37EF54A,0xD37EF56B,0xD37EF58C])
+    let a = m_store(10,184)
+    let b = m_store(11,192)
+    m_store(12,200)
+
+fn m_device(n)
+    let pool = m_call(4)
+    let remember = m_store(0,208)
+    let existing = m_load(0,224)
+    let ready = get(0)
+    let cached = m_op(0)
+    let create = m_call(0)
+    let device = m_not_null(get(4))
+    let keep = m_store(0,216)
+    let queue = m_send(216,"newCommandQueue")
+    let retained = m_save(224)
+    write_u32_le(ready,0xB5000000 + 32 * m_rel(ready,get(0),0x80000))
+
+// Both the success and trap paths restore SP at body offset 132.
+// Take that exit through a single cleanup block. After restoring SP,
+// x19 is free to preserve the result across calls until the caller's
+// registers are reloaded. Failed queue creation leaves a nil receiver.
+fn m_cleanup(n)
+    let redirect = write_u32_le(452,0x14000000 + m_rel(452,get(0),0x4000000))
+    let restore = m_ops([0x9100031F,0xAA0003F3])
+    let device = m_load(0,216)
+    let idle = get(0)
+    let skip = m_op(0)
+    let pool = m_call(4)
+    let token = m_store(0,208)
+    let cache_release = m_send(104,"release")
+    let clear_cache = m_store(31,104)
+    m_release_device(idle)
+
+fn m_release_device(idle)
+    let queue_release = m_send(224,"release")
+    let device_release = m_send(216,"release")
+    let clear_queue = m_store(31,224)
+    let clear_device = m_store(31,216)
+    let saved = m_load(0,208)
+    let pop = m_call(5)
+    let empty = write_u32_le(idle,0xB4000000 + 32 * m_rel(idle,get(0),0x80000))
+    let result = m_op(0xAA1303E0)
+    m_op(0x14000000 + m_rel(get(0),456,0x4000000))
+
+fn m_buffer(index)
+    if index < 2
+        let args = m_selector(216,"newBufferWithBytes:length:options:")
+        let ptr = m_load(2,144 - 8 * index)
+        let size = m_load(3,184 + 8 * index)
+        let shared = m_op(0xD2800004)
+        let result = m_call(3)
+        m_owned(240 + 8 * index)
+    else
+        let args = m_selector(216,"newBufferWithLength:options:")
+        let size = m_load(2,200)
+        let shared = m_op(0xD2800003)
+        let result = m_call(3)
+        m_owned(256)
+
+fn m_matrix(index, rows, columns)
+    let buffer = m_buffer(index)
+    let descriptor = m_class("MPSMatrixDescriptor")
+    let method = m_selector(296,"matrixDescriptorWithRows:columns:rowBytes:dataType:")
+    let height = m_load(2,rows)
+    let width = m_load(3,columns)
+    let dims = m_rhs_dimensions(index)
+    // rowBytes = 4 * columns, MPSDataTypeFloat32 = 0x10000020
+    let types = m_ops([0xD37EF464,0x52800405,0x72A20005])
+    let result = m_call(3)
+    let saved = m_save(312)
+    let matrix = m_alloc("MPSMatrix")
+    let init = m_selector(304,"initWithBuffer:descriptor:")
+    let data = m_load(2,240 + index * 8)
+    let shape = m_load(3,312)
+    let ready = m_call(3)
+    m_owned(264 + index * 8)
+
+// A direct right-hand product (op 14) reads B as [width, rows].
+// Reuse its original storage, including when computing dX = dY W.
+fn m_rhs_dimensions(index)
+    if index == 1
+        let op = m_load(4,96)
+        m_ops([0xB4000084,0xAA0203E5,0xAA0303E2,0xAA0503E3])
+    else
+        get(0)
+
+// C[batch, rows] = A[batch, width] times B (14) or transpose(B) (0).
+fn m_product(n)
+    let matrix = m_alloc("MPSMatrixMultiplication")
+    let method = m_selector(304,"initWithDevice:transposeLeft:transposeRight:resultRows:resultColumns:interiorColumns:alpha:beta:")
+    let device = m_load(2,216)
+    let op = m_load(4,96)
+    let transpose = m_ops([0xD2800003,0xF100009F,0x9A9F17E4])
+    let batch = m_load(5,168)
+    let rows = m_load(6,152)
+    let width = m_load(7,160)
+    let coefficients = m_ops([0x1E6E1000,0x9E6703E1])
+    let kernel = m_call(3)
+    m_owned(288)
+
+fn m_encode(n)
+    let method = m_selector(288,"encodeToCommandBuffer:leftMatrix:rightMatrix:resultMatrix:")
+    let command = m_load(2,232)
+    let a = m_load(3,264)
+    let b = m_load(4,272)
+    let c = m_load(5,280)
+    let encode = m_call(3)
+    let commit = m_send(232,"commit")
+    let wait = m_send(232,"waitUntilCompleted")
+    let status = m_send(232,"status")
+    let complete = m_op(0xF100101F)
+    m_op(0x54000001 + 32 * m_rel(get(0),get(3),0x80000))
+
+// Move eight FP32 values per vector pair. Finish each row with a
+// scalar tail before skipping the gap in the original output pitch.
+fn m_readback(n)
+    let ptr = m_send(256,"contents")
+    let ok = m_not_null(get(3))
+    let dest = m_load(1,128)
+    let rows = m_load(2,168)
+    let count = m_load(3,152)
+    let pitch = m_load(5,176)
+    let skip = m_op(0xCB0300A5)
+    let row = m_ops([0xAA0303E4,0xF100209F,0x540000C3])
+    let pairs = m_ops([0xACC10400,0xAC810420,0xD1002084,0xF100209F,0x54FFFF82])
+    let tail = m_ops([0xB40000A4,0xB8404406,0xB8004426,0xF1000484,0x54FFFFA1])
+    let loop = m_ops([0x8B050821,0xF1000442,0x54FFFE21])
+    m_finish(n)
+
+fn m_finish(n)
+    let pool = m_load(0,208)
+    let pop = m_call(5)
+    m_ops([0xA8C17BFD,0xD2800000,0xD65F03C0])
+
+fn m_matrices(n)
+    let command = m_send(224,"commandBuffer")
+    let saved = m_save(232)
+    let input = m_matrix(0,168,160)
+    let weights = m_matrix(1,152,160)
+    let output = m_matrix(2,168,152)
+    let product = m_product(n)
+    let work = m_encode(n)
+    m_readback(n)
+
+// Graph submissions share the same device, queue and validated inputs.
+// Scratch at 320..344 holds the graph, A, B and result tensor. The two
+// input data objects occupy consecutive words at 368 and 376.
+fn g_address(reg, offset)
+    m_op(0x91000380 + reg + 1024 * offset)
+
+fn g_mov(reg, value)
+    m_op(0xD2800000 + reg + 32 * value)
+
+fn g_patch(site, code)
+    write_u32_le(site,code + 32 * m_rel(site,get(0),0x80000))
+
+fn g_number(offset, target)
+    let cls = m_class("NSNumber")
+    let args = m_selector(296,"numberWithUnsignedLongLong:")
+    let val = m_load(2,offset)
+    let number = m_call(3)
+    m_save(target)
+
+fn g_array(source, count, output)
+    let cls = m_class("NSArray")
+    let args = m_selector(296,"arrayWithObjects:count:")
+    let data = g_address(2,source)
+    let size = g_mov(3,count)
+    let array = m_call(3)
+    m_save(output)
+
+fn g_placeholder(rows, cols, target)
+    let height = g_number(rows,432)
+    let width = g_number(cols,440)
+    let shape = g_array(432,2,352)
+    let method = m_selector(320,"placeholderWithShape:dataType:name:")
+    let dims = m_load(2,352)
+    let fp32 = m_ops([0x52800403,0x72A20003,0xD2800004])
+    let tensor = m_call(3)
+    m_save(target)
+
+// B is [1,1], [M,1] or [M,K]. Its checked element count determines
+// both axes, including the degenerate cases M = 1 or K = 1.
+fn g_operands(n)
+    let op = m_load(9,96)
+    let mask = g_mov(10,0xD90)
+    // Count one operand for ops 4, 7, 8, 10 and 11. All others take two.
+    let count = m_ops([0x9AC9254A,0xF240015F,0xD280002A,0x9A8A154A])
+    let save = m_store(10,448)
+    let length = m_load(9,192)
+    let batch = m_load(10,168)
+    let shape = m_ops([0xD342FD29,0xEB0A013F,0x9A8A312A,0x9ACA0929])
+    let height = m_store(10,456)
+    m_store(9,464)
+
+fn g_placeholders(n)
+    let obj = m_alloc("MPSGraph")
+    let init = m_send(304,"init")
+    let graph = m_owned(320)
+    let left = g_placeholder(168,160,328)
+    // Duplicate A in the cached tuple for unary operations. Only the
+    // actual operands are included in the feed dictionary.
+    let copy = m_store(0,336)
+    let count = m_load(9,448)
+    let compare = m_op(0xF100053F)
+    let site = m_op(0) - 4
+    let right = g_placeholder(456,464,336)
+    g_patch(site,0x54000000)
+
+// Kind 0 is unary, 1 binary, 2 reversed binary and 3 uses axis 1.
+fn g_operand(kind)
+    if kind == 0
+        g_mov(3,0)
+    else
+        if kind == 3
+            g_mov(3,1)
+        else
+            m_load(3,336 - 8 * (kind == 2))
+
+fn g_case(op, kind, name: [byte])
+    let compare = m_op(0xF100013F + 1024 * op)
+    let skip = m_op(0) - 4
+    let method = m_selector(320,name)
+    let first = m_load(2,328 + 8 * (kind == 2))
+    let second = g_operand(kind)
+    let unnamed = g_mov(4,0)
+    let result = m_call(3)
+    let end = put(10 + op,m_op(0) - 4)
+    g_patch(skip,0x54000001)
+
+fn g_operation(n)
+    let op = m_load(9,96)
+    let plus = g_case(1,1,"additionWithPrimaryTensor:secondaryTensor:name:")
+    let mul = g_case(2,1,"multiplicationWithPrimaryTensor:secondaryTensor:name:")
+    let scale = g_case(3,1,"multiplicationWithPrimaryTensor:secondaryTensor:name:")
+    let relu = g_case(4,0,"reLUWithTensor:name:")
+    let grad = g_case(5,2,"reLUGradientWithIncomingGradient:sourceTensor:name:")
+    let sub = g_case(6,1,"subtractionWithPrimaryTensor:secondaryTensor:name:")
+    let log = g_case(7,0,"logarithmWithTensor:name:")
+    let rsqrt = g_case(8,0,"reciprocalSquareRootWithTensor:name:")
+    g_operation_tail(0)
+
+fn g_operation_tail(n)
+    let bias = g_case(9,1,"additionWithPrimaryTensor:secondaryTensor:name:")
+    let softmax = g_case(10,3,"softMaxWithTensor:axis:name:")
+    let sum = g_case(11,3,"reductionSumWithTensor:axis:name:")
+    let row_scale = g_case(12,1,"multiplicationWithPrimaryTensor:secondaryTensor:name:")
+    let row_sub = g_case(13,1,"subtractionWithPrimaryTensor:secondaryTensor:name:")
+    let invalid = m_op(0x14000000 + m_rel(get(0),get(3),0x4000000))
+    let patches = for i in 11..24 with done = 0
+        write_u32_le(get(i),0x14000000 + m_rel(get(i),get(0),0x4000000))
+    m_save(344)
+
+// Cache only graph structure and placeholders. Fresh tensor data,
+// including changed weights, is supplied on every invocation. M and K
+// occupy 29 bits each, followed by four bits for the operation.
+fn g_lookup(n)
+    let cache = m_load(0,104)
+    let exists = m_op(0) - 4
+    let obj = m_alloc("NSMutableDictionary")
+    let init = m_send(304,"init")
+    let saved = m_save(104)
+    let ready = g_patch(exists,0xB5000000)
+    let rows = m_load(9,168)
+    let cols = m_load(10,160)
+    let id = m_load(11,96)
+    let key = m_ops([0xAA0A116B,0xAA09856B])
+    let value = m_store(11,112)
+    let number = g_number(112,120)
+    let method = m_selector(104,"objectForKey:")
+    let arg = m_load(2,120)
+    m_call(3)
+
+fn g_restore(i)
+    let arg = m_selector(424,"objectAtIndex:")
+    let index = g_mov(2,i)
+    let get_value = m_call(3)
+    m_save(320 + 8 * i)
+
+fn g_record(n)
+    let length = m_send(104,"count")
+    let cmp = m_op(0xF101001F)
+    let skip = m_op(0) - 4
+    let reset = m_send(104,"removeAllObjects")
+    let after = g_patch(skip,0x54000003)
+    let objects = g_array(320,4,424)
+    let insert = m_selector(104,"setObject:forKey:")
+    let graph = m_load(2,424)
+    let key = m_load(3,120)
+    m_call(3)
+
+fn g_graph(n)
+    let operands = g_operands(n)
+    let hit = g_lookup(n)
+    let cold = m_op(0) - 4
+    let tuple = m_store(0,424)
+    let restore = for i in 0..4 with done = 0
+        g_restore(i)
+    let hot = m_op(0) - 4
+    let build = g_patch(cold,0xB4000000)
+    let tensors = g_placeholders(n)
+    let op = g_operation(n)
+    let record = g_record(n)
+    write_u32_le(hot,0x14000000 + m_rel(hot,get(0),0x4000000))
+
+fn g_data(index)
+    let buffer = m_buffer(index)
+    let get_shape = m_send(328 + 8 * index,"shape")
+    let shape = m_save(352)
+    let obj = m_alloc("MPSGraphTensorData")
+    let method = m_selector(304,"initWithMTLBuffer:shape:dataType:")
+    let source = m_load(2,240 + 8 * index)
+    let dims = m_load(3,352)
+    let fp32 = m_ops([0x52800404,0x72A20004])
+    let data = m_call(3)
+    m_owned(368 + 8 * index)
+
+fn g_feeds(n)
+    let a = g_data(0)
+    let count = m_load(9,448)
+    let compare = m_op(0xF100053F)
+    let skip = m_op(0) - 4
+    let b = g_data(1)
+    let ready = g_patch(skip,0x54000000)
+    let cls = m_class("NSDictionary")
+    let args = m_selector(296,"dictionaryWithObjects:forKeys:count:")
+    let values = g_address(2,368)
+    let keys = g_address(3,328)
+    let length = m_load(4,448)
+    let feeds = m_call(3)
+    let inputs = m_save(384)
+    g_array(344,1,392)
+
+fn g_run(n)
+    let method = m_selector(320,"runWithMTLCommandQueue:feeds:targetTensors:targetOperations:")
+    let queue = m_load(2,224)
+    let feeds = m_load(3,384)
+    let targets = m_load(4,392)
+    let empty = g_mov(5,0)
+    let run = m_call(3)
+    let dictionary = m_save(400)
+    let fetch = m_selector(400,"objectForKey:")
+    let key = m_load(2,344)
+    let data = m_call(3)
+    let result = m_save(408)
+    let array = m_send(408,"mpsndarray")
+    m_save(416)
+
+// All graph operations have compact output. Check the size before
+// asking the driver to copy packed bytes to the original arena.
+fn g_readback(n)
+    let element = m_send(416,"dataTypeSize")
+    let size = m_store(0,352)
+    let dimensions = m_send(416,"numberOfDimensions")
+    let rank = m_op(0xF100081F)
+    let valid = m_op(0x54000008 + 32 * m_rel(get(0),get(3),0x80000))
+    let count = m_store(0,360)
+    let elements = g_layout(0)
+    let bytes = m_load(0,352)
+    let expected = m_load(1,200)
+    let match = m_op(0xEB01001F)
+    let fits = m_op(0x54000001 + 32 * m_rel(get(0),get(3),0x80000))
+    g_copy(n)
+
+fn g_layout(n)
+    let start = put(7,get(0))
+    let next = m_load(2,360)
+    let end = m_op(0) - 4
+    let decrement = m_op(0xD1000442)
+    let index = m_store(2,360)
+    let method = m_selector(416,"lengthOfDimension:")
+    let arg = m_load(2,360)
+    let length = m_call(3)
+    let prev = m_load(1,352)
+    let product = m_op(0x9B007C20)
+    let total = m_store(0,352)
+    let repeat = m_op(0x14000000 + m_rel(get(0),start,0x4000000))
+    g_patch(end,0xB4000002)
+
+fn g_copy(n)
+    let read_method = m_selector(416,"readBytes:strideBytes:")
+    let dest = m_load(2,128)
+    let compact = g_mov(3,0)
+    let copy = m_call(3)
+    m_finish(n)
+
+fn m_bridge(n)
+    let cleanup = m_cleanup(n)
+    let error = put(3,m_failure("Metal tensor operation failed."))
+    let missing = put(4,m_failure("No Metal device."))
+    let dispatch = write_u32_le(528,0x14000000 + m_rel(528,get(0),0x4000000))
+    let frame = m_capture(n)
+    let gpu = m_device(n)
+    let op = m_load(9,96)
+    let check = m_ops([0xB4000069,0xF100393F])
+    let graph = m_op(0) - 4
+    let product = m_matrices(n)
+    let prepare = g_patch(graph,0x54000001)
+    g_submit(n)
+
+fn g_submit(n)
+    let shape = g_graph(n)
+    let feeds = g_feeds(n)
+    let run = g_run(n)
+    g_readback(n)
+
+// Write relocations in descending section order, then nlist_64 records
+// for the exports followed by six unresolved entry points.
+fn m_symbols(first, names, offset, name: [byte])
+    let number = get(6)
+    let symbol = word(first + 16 * number,offset + 4294967296)
+    let next = put(6,number + 1)
+    write_bytes(names + offset,name) + 1 - names
+
+fn m_tables(first, names, exports)
+    let run = apple_pair(first,1,271)
+    let name = write_bytes(names + 1,"_insi_run")
+    let cli = m_cli(first,name,exports)
+    let count = put(6,exports)
+    let device = m_symbols(first,names,cli - names,"_MTLCreateSystemDefaultDevice")
+    let selector = m_symbols(first,names,device,"_sel_registerName")
+    let cls = m_symbols(first,names,selector,"_objc_getClass")
+    let send_op = m_symbols(first,names,cls,"_objc_msgSend")
+    let pool = m_symbols(first,names,send_op,"_objc_autoreleasePoolPush")
+    let end = m_symbols(first,names,pool,"_objc_autoreleasePoolPop")
+    let size = (end + 7) / 8 * 8
+    let tables = apple_tables(first,names,exports + 6,size)
+    let ext = apple_pair(248,0,exports)
+    let undefined = apple_pair(256,exports,6)
+    names + size
+
+fn m_cli(first, name, exports)
+    if exports == 2
+        let start = apple_pair(first + 16,11,271)
+        let address = word(start,get(5))
+        write_bytes(name + 1,"_start") + 1
+    else
+        name + 1
+
+fn m_output(image: [byte], length, target)
+    let mac = target == 1
+    let defined = put(2,1 + mac)
+    let entry = m_entry(image,mac)
+    let text = put(0,write_bytes(320,bytes(320,length)))
+    let end = m_bridge(0)
+    let header = apple_header(end - 320,target,15 - 2 * mac)
+    let reloc = (end + 7) / 8 * 8
+    let count = get(1)
+    let section = apple_pair(160,reloc,count)
+    let first = for i in 0..count with pos = reloc
+        word(pos,get(100 + count - i))
+    m_tables(first,first + (6 + defined) * 16,defined)
+
+fn m_entry(image: [byte], mac)
+    if mac
+        put(5,read_i64_le(image,read_u32_le(image,216) + 24))
+    else
+        0
+
+fn main(n)
+    let image = bytes(0,n)
+    let target = read_u32_le(image,192)
+    let size = read_i64_le(image,144)
+    if (read_u32_le(image,0) != 0xFEEDFACF) + (read_u32_le(image,4) != 0x100000C) + (read_u32_le(image,152) != 320)
+        fail "Expected an InsiLang ARM64 Mach-O object."
+    else
+        if (size < 256) + (size > n - 320) + (target < 1) + (target > 2) + (read_u32_le(image,528) != 0xF9402F90) + (read_u32_le(image,452) != 0x9100031F)
+            fail "Missing the ARM64 server dispatch entry."
+        else
+            m_output(image,size,target)

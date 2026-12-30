@@ -1,0 +1,5 @@
+// Production transport for the shared tile planner in tiles.insi.
+// The OpenCL bridge reads a packed device rectangle directly into
+// its final destination, including the gaps between partial rows.
+fn gpu_submit(dst, weights, src, rows, width, shape)
+    gpumat(dst, weights, src, rows, width, shape)

@@ -1,0 +1,232 @@
+# Native language and executable format
+
+This page documents the single-file Linux x86-64 compiler and the
+[modular frontend](core.insi). Its [target guides](targets/README.md) cover the other
+instruction sets, file formats and runtime entry points.
+The optional [server profiles](server/README.md) add larger input buffers,
+tensor storage and floating-point arithmetic. Linux x86-64 also supports
+parallel CPU workers.
+
+The [self-hosting compiler](README.md) implements a bounded InsiLang
+dialect. The [compiler source](insic.insi) and [language
+tests](tests/language.insi) are complete programs for this dialect.
+Earlier expression, model and web target experiments have different entry
+points and limits.
+
+## Modular language
+
+Use a [current seed](seeds/README.md) for these features. They are
+available across the seven outputs and the optional server profiles.
+The original single-file bootstrap compiler implements the smaller
+source contract below.
+
+```insi
+fn field(line: [byte]) -> [byte]
+    let split = find8(line, 0, len(line), 61)
+    if split < len(line) && at(line, 0) != 35
+        slice(line, split + 1, len(line) - split - 1)
+    else
+        ""
+```
+
+For `field("mode=fast")` the result borrows the four bytes of `fast`.
+An empty input skips the read at index zero. Neither operation allocates
+a vector. The view remains valid for the lifetime of the invocation.
+
+| Tightest to loosest | Meaning |
+| --- | --- |
+| Calls and parentheses | Grouping and evaluated arguments |
+| `* / %` | Checked multiplication, truncating division and signed remainder |
+| `+ -` | Checked addition and subtraction |
+| `== != < <= > >=` | Scalar comparisons |
+| `&&` | Evaluate the right operand only if the left is nonzero |
+| `\|\|` | Evaluate the right operand only if the left is zero |
+
+All binary operators associate left to right. Both operands are
+type-checked even when the right side is skipped. Logical results are
+always 0 or 1. A nonzero remainder has the sign of the dividend.
+`-17 % 5` yields −2 and `-9223372036854775808 % -1` yields 0.
+Division and remainder by zero fail. Hex literals accept `0x` or `0X`
+and up to 16 digits representing a nonnegative signed 64-bit integer.
+
+Portable scalar folds accept `0 <= lo <= hi <= 65536`. A fold can
+visit a full input buffer using only three local slots.
+
+```insi
+fn lines(data: [byte])
+    for i in 0..len(data) with count = 0
+        count + (at(data, i) == 10)
+```
+
+The portable upper bound for vector-producing loops stays at 256.
+The server profile retains its larger bounds and 256-element vector limit.
+The optional [record generator](records/README.md) turns a schema into
+checked accessors before compilation. See the
+[general language tests](tests/general.insi) for boundary cases.
+
+## Source contract
+
+- Supply one file or concatenated files on stdin, up to 65,536 bytes.
+  Use LF or CRLF and four spaces per block. A final newline is optional.
+  Blank lines and `//` comments are allowed. Identifiers use ASCII letters,
+  digits and underscores, begin with a letter or underscore and contain
+  at most 48 bytes.
+- Declare up to 256 functions, including exactly one `fn main(n)` taking
+  a scalar and returning a scalar. The parameter name can vary. Each
+  function takes 1–8 parameters. Scalars are signed 64-bit integers.
+  Use `data: [byte]` or `values: [int]` for an immutable view. A result
+  defaults to a scalar. Use `-> [int]`, `-> [byte]` or `-> text` for
+  views. Text is a byte view. Declare a view-returning function before
+  its first use. Scalar calls allow forward references and mutual recursion.
+- Bind a value with `let`. A block ends with an expression, a loop,
+  `fail "message"`, or `if` and a mandatory `else` with nested blocks.
+  Both arms are checked. Only the selected arm runs. Zero means false.
+  A local cannot shadow an active name. At most 15 local slots are
+  available along one path, excluding parameters. A loop needs three
+  available slots. Function bodies begin at indentation 4 and nested
+  conditional bodies can reach indentation 96.
+- Decimal literals have at most 19 digits with an optional leading minus.
+  Arithmetic checks overflow, division by zero and signed minimum divided
+  by −1. Division truncates toward zero. Precedence from tightest to
+  loosest is parentheses and calls, `* /`, `+ -`, then
+  `== != < <= > >=`. Binary operators associate left to right.
+  Comparisons produce 0 or 1. Operands and arguments execute left to right.
+  Parser nesting must stay below 48 with at most 128 infix steps per level.
+- Double-quoted literals contain up to 96 printable ASCII bytes. A backslash
+  is literal. There are no escapes. A failure message must be nonempty.
+  Use input views for arbitrary binary or UTF-8 data.
+- Array literals such as `[3, 4]` have 1–256 scalar elements. A loop
+  `for i in lo..hi` produces a nonempty integer vector. Add
+  `with total = initial` for a scalar fold which permits an empty range.
+  The indented loop body is one scalar expression. Bounds are evaluated
+  once and must satisfy `0 <= lo <= hi <= 256`. The upper bound is
+  exclusive. A loop may be a final result or initialize a local.
+- The compiler emits every declaration. There are no imports, dynamic
+  calls, automatic module discovery, floating-point operations, matrix
+  intrinsics or platform APIs for files or networking in this dialect.
+
+## Native primitives
+
+| Expression | Meaning |
+| --- | --- |
+| `read(i)` | Read an input byte as 0–255. |
+| `bytes(start, count)` | Take a checked view of the original input. Empty slices are valid, including at EOF. |
+| `slice(data, start, count)` | Modular only. Borrow a subview of any byte view, including literals and slices. Requires nonnegative offsets and counts within the parent. |
+| `find8(data, start, end, byte)` | Modular only. Return the first matching index relative to data in [start, end), or end if absent or the needle is outside 0–255. Requires 0 ≤ start ≤ end ≤ len(data). |
+| `span8(data, start, end, low, high)` | Modular only. Return the first index in [start, end) whose byte is outside the inclusive interval [low, high], or end. Requires 0 ≤ start ≤ end ≤ len(data) and 0 ≤ low ≤ high ≤ 255. |
+| `same8(a, b, fold)` | Modular only. Compare two byte views. Return 1 on equality and 0 otherwise. Any nonzero fold makes ASCII A–Z equal to a–z. All other bytes compare exactly. |
+| `copy8(pos, data)` | Modular only. Copy the view into the output buffer and return pos + len(data). Check 0 ≤ pos ≤ pos + len(data) ≤ 1,048,576 before writing. |
+| `sum8(data)` | Modular only. Sum unsigned bytes into a signed 64-bit scalar. An empty view returns 0. |
+| `len(view)` | Return the number of bytes or integer elements. |
+| `at(view, i)` | Read one element at a zero-based index. |
+| `dot8(left, right)` | Modular compiler only. Sum signed 8-bit pairwise products of two equal-length byte views. Empty views give zero. A mismatch fails at runtime. |
+| `get(i)`, `put(i, value)` | Read or set a zero-initialized scalar scratch slot. The setter returns the stored value. |
+| `send(i, byte)` | Store and return a byte in the output buffer. |
+| `error(count)` | Attempt to send the output prefix to stderr and exit with status 2. |
+
+These byte operations allocate no vectors. Use `slice` for a subrange.
+For example, `span8("123x", 0, 4, 48, 57)` returns 3, and
+`copy8(copy8(0, "id="), "42")` writes five bytes. `same8` may stop on the
+first mismatch and is unsuitable for comparing secrets.
+
+`main` returns the length of the stdout prefix, from 0 to 1,048,576.
+The buffer starts at zero and permits overwrites. On a successful return,
+the program drains that prefix and exits with status 0. The reader and
+stdout writer retry interrupted operations and handle short transfers.
+A failed OS write can leave a partial stream. A closed pipe can signal
+the process.
+
+A compiler diagnostic reports a code and the zero-based byte offset of
+the parser cursor or unresolved call. `fail` writes a message and LF to
+stderr. Runtime checks, including exhausted space and arithmetic errors,
+can exit with status 2 silently. They run before the stdout drain.
+There is no language-level recovery or OS sandbox.
+
+## How the compiler works
+
+The single-file compiler scans the original bytes, emits instructions as it parses
+and returns the executable length. It keeps source offsets for names
+and compares whole identifiers. It retains no syntax tree. Compiler
+scratch slots are separate from the address space of a compiled program.
+
+| Slot | Contents |
+| --- | --- |
+| 0–9 | Input length, cursor, output position, symbol end, patch end, entry address, parameter count, active name count, spare, result kind |
+| 16–38, 48–70 | Name offsets and kinds for parameters and locals |
+| 128–895 | Three slots per function for name, signature and executable offset |
+| 1152–1919 | Result kinds at the corresponding symbol offset plus 1,024 |
+| 2048–65535 | Pairs of function slot and relative call displacement location |
+
+The modular frontend uses slot 8 for its extension count. Slots 896–1151
+hold symbol buckets, 1152–1919 hold result kinds and bucket links, and
+1920–2047 hold up to 64 primitive names and packed arity/address records.
+It packs each unresolved call into a single slot starting at 2048.
+
+The low 16 bits of a signature encode up to eight two-bit argument kinds.
+The high bits encode arity. Kind 0 means scalar, 1 means byte view and
+2 means integer view. A forward call creates a scalar symbol and records
+its signature. The definition must agree. After parsing all functions,
+`resolve` divides the call table into halves recursively and patches each
+call. Finally `elf` and `startup` write the header and entry code.
+
+The [modular frontend](core.insi) links each symbol to the next in
+its bucket at its slot plus 1,025 and patches known calls immediately.
+Native backends cache the code offsets of `dot8` and `find8` in
+compiler slots 10 and 11. On x64, slots 12 and 13 track the end
+and operand of a load that can be fused with an adjacent push. Slots
+72–75 on x64 and 12–15 on ARM64 cache the other four byte helpers.
+Native backends use slot 80 for parameter cleanup. WASI caches helper
+ordinals in 81 and 83–86 and queues pending bodies in 82.
+Literal decimal scratch indices of up to five digits within 0–65535
+use direct loads and stores on all targets. Other operands use the usual
+checked call path.
+These compiler choices consume no scratch slots in the user's program. See
+[the measurements](performance.md) for the impact on self-compilation.
+
+## Linux x86-64 target
+
+All instruction encodings are little-endian numbers in InsiLang source.
+The executable has a fixed base of `0x400000`, two loadable segments,
+a non-executable stack and no dynamic loader or imported symbols.
+These offsets are relative to the start of the executable. The runtime
+uses Linux read, write and exit system calls.
+
+| File offset | Code or data |
+| ---: | --- |
+| 0–255 | ELF64 file header, three program headers and padding |
+| 256 | Read to EOF, check size, call the entry thunk, validate and drain stdout, exit |
+| 384 | Exit with status 2 |
+| 400, 418, 448 | Checked `read`, `get` and `put` |
+| 480, 528, 551 | Checked `send`, `error` and shared stderr write |
+| 576 | Set the stack floor, call counter and vector cursor, then jump to `main` |
+| 601 onward | Emitted functions in declaration order, including inline literals |
+
+R12 holds input size. R13 marks a stack floor 1 MiB below the initial
+entry thunk's stack pointer. R14D starts at 67,108,864, decrements on
+each generated function entry and rejects zero. R15 advances through
+the vector arena. Each function starts with 22 bytes of stack and counter
+checks and frame setup. The caller pushes arguments left to right.
+The modular x64 backend uses `ret n` for internal calls. Callers still
+clean up arguments for the first declaration, `main` and external routines.
+The ARM64 backend uses post-indexed frame restoration for internal calls,
+preserving the adapter convention for the first declaration.
+RBP anchors parameters above the frame and
+locals below. RAX holds a result. The stack check occurs at function
+entry only. The OS stack limit must also accommodate frame temporaries.
+The call counter does not measure instructions or wall time.
+
+| Virtual range, end exclusive | Use |
+| --- | --- |
+| `0x400000` to end of file mapping | Readable executable code and literal bytes |
+| `0x600000–0x620000` | Input, one extra byte to detect oversize input, reserved space |
+| `0x620000–0x6a0000` | 65,536 eight-byte scratch slots |
+| `0x6a0000–0x700000` | 384 KiB vector arena including length words |
+| `0x700000–0x800000` | 1 MiB output |
+
+The writable segment reserves 2 MiB of zero-initialized virtual memory.
+It occupies no bytes in the ELF file. Resident memory depends on touched
+pages, code and stack. A byte view packs an address in its upper 32 bits
+and a length in its lower 32 bits. An integer view points to a length
+word followed by eight-byte lanes. Vectors live until process exit and
+share 49,152 words including headers. Repeated allocations consume that
+fixed capacity. Scalar operations cannot turn integers into views.

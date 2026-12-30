@@ -1,0 +1,150 @@
+name: Resident trainer checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/peer.yml'
+      - 'compiler/**'
+      - 'stdlib/native/**'
+      - 'stdlib/llm/**'
+      - 'examples/llm/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build the trainer and exercise all ELF driver calls with an ABI fixture
+        run: |
+          set -euo pipefail
+          cuda=compiler/gpu/cuda
+          cases=compiler/server/tests
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          tr a-f A-F < "compiler/seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+          grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 "$seed"
+          ic="./$seed"
+          if test "$seed" = insic-arm64; then
+            cat compiler/core.insi compiler/targets/arm64.insi compiler/server/arm-{numeric,runtime}.insi | "$ic" > server
+            cat stdlib/native/{binary,io}.insi compiler/targets/{elf-arm64,apple}.insi compiler/server/arm-{cli,host}.insi | "$ic" > host
+            chmod 700 host
+            printf a > arch
+          else
+            cat compiler/core.insi compiler/targets/{x64,elf-x64}.insi compiler/server/{numeric,random,runtime,workers}.insi | "$ic" > server
+            : > arch
+          fi
+          chmod 700 server
+          cat stdlib/native/{binary,io}.insi compiler/gpu/{elf,host}.insi "$cuda"/{imports,linux}.insi | ./server > link-core
+          if test -s arch; then
+            { printf l; cat link-core; } | ./host > link-linux
+          else
+            mv link-core link-linux
+          fi
+          cat stdlib/native/io.insi "$cuda"/{kernel,emit-kernel}.insi | "$ic" > emit
+          cat stdlib/native/{io,binary}.insi "$cuda"/imports.insi "$cases"/peer-abi.insi | "$ic" > abi-gen
+          chmod 700 link-linux emit abi-gen
+          ./emit < /dev/null > resident.ptx
+          mkdir fixture
+          ./abi-gen < arch > fixture/libcuda.so.1
+          cat stdlib/native/{io,binary}.insi stdlib/llm/{transformer,resident,checkpoint,replica}.insi > model.insi
+          cat "$cuda"/stub.insi model.insi "$cuda"/driver.insi examples/llm/resident.insi > resident.insi
+          cat "$cuda"/stub.insi stdlib/native/io.insi "$cases"/peer-check.insi > check.insi
+          for name in check resident; do
+            if test -s arch; then
+              ./server < "$name.insi" > core.raw
+              { printf l; cat core.raw; } | ./host > unlinked
+            else
+              ./server < "$name.insi" > unlinked
+            fi
+            cat resident.ptx unlinked | ./link-linux > "$name"
+            chmod 700 "$name"
+          done
+          wc -c resident resident.ptx
+          LD_LIBRARY_PATH="$PWD/fixture" ./check < /dev/null | grep -Fx 'ELF driver ABI checked'
+          status=0
+          printf x | LD_LIBRARY_PATH="$PWD/fixture" ./check > invalid || status=$?
+          test "$status" = 2
+          test ! -s invalid
+          status=0
+          cat resident.ptx resident | ./link-linux > invalid || status=$?
+          test "$status" = 2
+          test ! -s invalid
+      - name: Compare the CPU reference schedule to independent SGD workers
+        if: runner.arch == 'X64'
+        run: |
+          set -euo pipefail
+          cat model.insi compiler/gpu/cuda/driver.insi compiler/server/tests/peer-{driver,ops}.insi examples/llm/resident.insi | ./server > reference
+          cat stdlib/native/{io,binary}.insi stdlib/llm/{parallel,transformer,backward,checkpoint}.insi > cpu.insi
+          cat cpu.insi examples/llm/decoder.insi | ./server > decoder
+          cat cpu.insi stdlib/llm/{replica,distributed,distributed-cpu}.insi examples/llm/distributed.insi | ./server > worker
+          cat stdlib/native/io.insi compiler/server/tests/distributed.insi | ./server > compare
+          chmod 700 reference decoder worker compare
+          printf 'i 32 4 64 2 32 256 42\n' | ./decoder 4>base.ilm
+          for cpname in one two three rank0 rank1 split bad; do cp base.ilm "$cpname.ilm"; done
+          printf 't 17 0 0 2 20000 8\nabcabcabc' | ./worker 3<>rank0.ilm
+          printf 't 17 0 1 2 20000 8\nbcabcabca' | ./worker 3<>rank1.ilm
+          printf 'r 2 0 1 20000 8\nabcabcabcbcabcabca' | ./reference 3<>two.ilm
+          cat rank0.ilm rank1.ilm two.ilm > triple
+          ./compare < /dev/null 3<triple
+          printf 'r 1 0 50 20000 8\nabcabcabc' | ./reference 3<>one.ilm > history
+          test "$(wc -l < history)" = 50
+          test "$(tail -1 history)" -lt "$(head -1 history)"
+          printf 'g 1 8\na' | ./decoder 3<one.ilm | grep -Fx bcabcabc
+          batch=abcabcabcbcabcabcacabcabcab123456789234567891345678912
+          printf 'r 3 1 3 20000 8\n%s' "$batch" | ./reference 3<>three.ilm > history
+          test "$(wc -l < history)" = 9
+          for steps in 1 2; do
+            printf 'r 3 1 %d 20000 8\n%s' "$steps" "$batch" | ./reference 3<>split.ilm
+          done
+          cmp three.ilm split.ilm
+          for request in 'r 2 231 1 1 1\nxyxz' 'r 2 0 1 1 1\nxyz' 'r 2 0 1 1 33\nx' 'r 8 0 4097 1 1\nx' 'r 2 255 1 1 1\nxyxz'; do
+            status=0
+            printf '%b' "$request" | ./reference 3<>bad.ilm > invalid || status=$?
+            test "$status" = 2
+            test ! -s invalid
+            cmp bad.ilm base.ilm
+          done
+          # Corrupt an unused token embedding. Loss alone cannot detect this.
+          printf '\000\000\200\377' | dd of=bad.ilm bs=1 seek=4096 conv=notrunc status=none
+          cp bad.ilm before.ilm
+          status=0
+          printf 'r 2 0 1 1 1\nxyxz' | ./reference 3<>bad.ilm > invalid 2> reason || status=$?
+          test "$status" = 2
+          test ! -s invalid
+          grep -F 'Nonfinite device weights' reason
+          cmp bad.ilm before.ilm
+          # Non-aligned projection tiles, 32-bit IDs and all eight ranks.
+          printf 'i 18 3 19 2 8 512 42\n' | ./decoder 4>wide.ilm
+          {
+            printf 'r 8 0 2 20000 3\n'
+            for i in {1..8}; do
+              printf '\001\001\000\000\002\001\000\000\003\001\000\000\004\001\000\000'
+            done
+          } | ./reference 3<>wide.ilm > history
+          test "$(wc -l < history)" = 16
+          test "$(tail -1 history)" -lt "$(head -1 history)"
+          # Cross the query-strip boundary during forward and reverse attention.
+          printf 'i 4 1 12 1 2050 8 42\n' | ./decoder 4>long.ilm
+          head -c 2050 /dev/zero | tr '\000' '\003' > tokens
+          { printf 'r 1 0 1 1000 2049\n'; cat tokens; } | ./reference 3<>long.ilm > before
+          { printf 'e 1 2049\n'; cat tokens; } | ./decoder 3<long.ilm > after
+          test "$(cat after)" -lt "$(cat before)"

@@ -1,0 +1,48 @@
+// The first label has logit -1000, its competitor +1000. Its softmax
+// probability rounds to zero. The next row is a tie. The mean is
+// (2000 + log(2)) / 2. Check both the loss and the in-place derivative.
+fn main(n)
+    let budget = gpu_budget(0)
+    let memory = arena(128)
+    let width = put(0,1)
+    let positions = put(6,2)
+    let classifier = put(14,0)
+    let input = put(18,2)
+    let output = put(20,4)
+    let scalar = put(40,8)
+    let scratch = put(41,9)
+    let y = put(129,1)
+    let positive = st(0,real(1000))
+    let negative = st(1,real(-1000))
+    let first = st(2,real(1))
+    let product = device_op(0,4,2,0,2,1,2)
+    let loss = lm_cross_entropy(2)
+    gpu_loss_check(loss)
+
+fn gpu_loss_check(loss)
+    let incorrect = (ld(4) != real(1)) + (ld(5) != real(-1))
+    let half = fdiv(real(1),real(2))
+    let tie = (ld(6) != fsub(real(0),half)) + (ld(7) != half)
+    let error = fsub(loss,fadd(real(1000),fmul(half,flog(real(2)))))
+    if incorrect + tie + fgt(fmul(error,error),fdiv(real(1),real(100000000)))
+        fail "Extreme classifier loss or derivative mismatch."
+    else
+        write_lf(write_bytes(0,"GPU loss checks passed"))
+
+// Scratch beyond the common activation tape and scalar for the dense
+// four-position example. Check all three allocation policies without
+// having to map the model. Generation reuses one maximum-prefix arena.
+fn gpu_budget(n)
+    let regular = put(24,1)
+    let training = device_workspace(4,2048,128,8192)
+    let send = put(50,1)
+    let exporting = device_workspace(4,2048,128,8192)
+    let reset = put(50,0)
+    let forward = put(24,0)
+    let inference = device_workspace(4,2048,128,8192)
+    let before = device_workspace(4096,1,1,2)
+    let after = device_workspace(4097,1,1,2)
+    if (training != 8388608) + (exporting != 65536) + (inference != 8196) + (before > after)
+        fail "Unexpected GPU workspace size."
+    else
+        0

@@ -1,0 +1,239 @@
+// Nonblocking HTTPS. Slots 100..164 store struct pollfd entries.
+// Slots 180..499 hold 64 groups of five words, one per connection:
+// SSL handle, absolute deadline, offset, target length and phase.
+// Phase 0 = handshake, 1 = request, 2 = response. The per-connection
+// backing area is demand paged and released after each connection.
+fn pool_slot(i)
+    180 + 5 * i
+
+fn pool_buffer(i)
+    0x800000 + i * 524288
+
+fn pool_fd(i)
+    let word = get(101 + i)
+    word - word / 4294967296 * 4294967296
+
+fn pool_watch(i,events)
+    put(101 + i,pool_fd(i) + 4294967296 * events)
+
+fn pool_drop(i,base)
+    let release = abi(14,get(base),0,0)
+    let close = call(26,pool_fd(i),0,0)
+    let disable = put(101 + i,4294967295)
+    let idle = put(base,0)
+    let pages = call(34,pool_buffer(i),524288,4)
+    put(4,get(4) - 1)
+
+fn pool_again(i,base,result)
+    let err = call(12,get(base),result,0)
+    if (err == 2) + (err == 3)
+        pool_watch(i,1 + 3 * (err == 3))
+    else
+        pool_drop(i,base)
+
+fn pool_send(i,base)
+    let clear = abi(15,0,0,0)
+    let sent = call(11,get(base),pool_buffer(i),get(base + 3))
+    if sent <= 0
+        pool_again(i,base,sent)
+    else
+        let shut = call(13,get(base),0,0)
+        pool_drop(i,base)
+
+fn pool_reply(i,base,length)
+    let success = length > 0
+    let size = put(base + 3,length * success + 74 * (1 - success))
+    let source = 0x3FE200 + success * (0x700000 - 0x3FE200)
+    let copy = abi(35,pool_buffer(i),source,size)
+    let logged = pool_event(base,source,size)
+    let stage = put(base + 4,2)
+    let deadline = put(base + 1,time_ms(0) + 5000)
+    pool_send(i,base)
+
+// The application asks for a precise remaining body size only after
+// checking the complete request headers. No incremental request replay.
+fn pool_dispatch(i,base,n)
+    let request = abi(35,0x600000,pool_buffer(i),n)
+    let output = host_request(n)
+    let needed = get(65534)
+    if (output == 0) * (needed > n) * (needed <= 65536)
+        let target = put(base + 3,needed)
+        let reset = host_reset(0)
+        pool_watch(i,1)
+    else
+        let reply = pool_reply(i,base,output)
+        host_reset(0)
+
+fn pool_complete(i,base,old,size)
+    let target = get(base + 3)
+    if target
+        size >= target
+    else
+        let scan = (old - 3) * (old > 3)
+        let found = platform(37,pool_buffer(i) + scan,size - scan,0x3FE018,4,0,0)
+        (size >= 8192) + (found != 0)
+
+fn pool_receive(i,base)
+    let old = get(base + 2)
+    let clear = abi(15,0,0,0)
+    let added = call(10,get(base),pool_buffer(i) + old,65536 - old)
+    if added <= 0
+        pool_again(i,base,added)
+    else
+        let size = put(base + 2,old + added)
+        if pool_complete(i,base,old,size)
+            pool_dispatch(i,base,size)
+        else
+            pool_watch(i,1)
+
+fn pool_negotiate(i,base)
+    let clear = abi(15,0,0,0)
+    let result = call(9,get(base),0,0)
+    if result == 1
+        let phase = put(base + 4,1)
+        let deadline = put(base + 1,time_ms(0) + 10000)
+        pool_receive(i,base)
+    else
+        pool_again(i,base,result)
+
+fn pool_step(i,base,now)
+    if (get(base) == 0) + (get(101 + i) < 281474976710656) * (get(base + 1) > now)
+        0
+    else
+        if now >= get(base + 1)
+            pool_drop(i,base)
+        else
+            let phase = get(base + 4)
+            if phase == 0
+                pool_negotiate(i,base)
+            else
+                if phase == 1
+                    pool_receive(i,base)
+                else
+                    pool_send(i,base)
+
+fn pool_add(i,base,fd)
+    let ssl = put(base,abi(7,get(1),0,0))
+    if ssl == 0
+        call(26,fd,0,0)
+    else
+        let active = put(4,get(4) + 1)
+        let watch = put(101 + i,4294967296 + fd)
+        let deadline = put(base + 1,time_ms(0) + 5000)
+        let start = put(base + 2,0)
+        let target = put(base + 3,0)
+        let stage = put(base + 4,0)
+        if call(8,ssl,fd,0) == 1
+            pool_negotiate(i,base)
+        else
+            pool_drop(i,base)
+
+fn pool_accept(remaining)
+    if (remaining == 0) + (get(4) >= 64)
+        0
+    else
+        let fd = cint(platform(22,get(5),0,0,0x80800,0,0))
+        if fd < 0
+            0
+        else
+            let free = for i in 0..64 with pos = -1
+                pos + (i + 1) * (pos < 0) * (get(pool_slot(i)) == 0)
+            let added = pool_add(free,pool_slot(free),fd)
+            pool_accept(remaining - 1)
+
+fn pool_run(n)
+    let watch = put(100,get(5) + (get(4) < 64) * 4294967296)
+    let ready = call(23,slots(100),65,250)
+    let now = time_ms(0)
+    let events = for i in 0..64 with done = 0
+        pool_step(i,pool_slot(i),now)
+    let accepted = pool_accept(16 * (get(100) >= 281474976710656))
+    0
+
+fn pool_token(n)
+    let size = host_file(0x3FE060,0x600000,66)
+    if (size < 32) + (size > 65)
+        0
+    else
+        let count = put(512,size - (read(size - 1) == 10))
+        let invalid = for i in 0..count with bad = 0
+            bad + pool_character(i)
+        (count >= 32) * (count <= 64) * (invalid == 0)
+
+fn pool_character(i)
+    let c = put(513 + i,read(i))
+    let hex = (c >= 48) * (c <= 57) + (c >= 97) * (c <= 102)
+    1 - hex
+
+fn pool_socket(n)
+    let fd = put(5,call(18,2,0x80801,0))
+    let reuse = platform(19,fd,1,2,0x3FE010,4,0)
+    let workers = platform(19,fd,1,15,0x3FE010,4,0)
+    let bind = call(20,fd,0x3FE000,16)
+    let wait = call(21,fd,1024,0)
+    if (fd < 0) + (reuse != 0) + (workers != 0) + (bind != 0) + (wait != 0)
+        host_exit(0)
+    else
+        let clean = for i in 0..64 with done = 0
+            put(101 + i,4294967295)
+        put(0,1) - 1
+
+fn pool_tls(ctx)
+    if ctx == 0
+        host_exit(0)
+    else
+        let minimum = platform(3,ctx,123,0x304,0,0,0)
+        let tickets = call(17,ctx,0,0)
+        let cert = call(4,ctx,0x3FE020,0)
+        let key = call(5,ctx,0x3FE040,1)
+        let matches = call(6,ctx,0,0)
+        if minimum * tickets * cert * key * matches == 1
+            pool_socket(0)
+        else
+            host_exit(0)
+
+fn pool_open(n)
+    let signal = abi(25,13,1,0)
+    let flags = abi(35,slots(7),0x3FE180,8)
+    let page = call(39,0,0,0)
+    let boundary = put(8,(slots(1000) + page - 1) / page * page)
+    let log = put(9,call(27,0x3FE260,get(7) + 3073,0))
+    let lock = put(2,call(27,0x3FE080,get(7) + 66,384))
+    let directory = put(3,call(27,0x3FE0E0,0,0))
+    let data = host_file(0x3FE0A0,0x622000,262145)
+    if (lock < 0) + (directory < 0) + (data < 32) + (data > 262144) + (pool_token(0) != 1)
+        host_exit(0)
+    else
+        let reset = host_reset(0)
+        let method = abi(1,0,0,0)
+        pool_tls(put(1,abi(2,method,0,0)))
+
+fn main(n)
+    if get(0)
+        pool_run(0)
+    else
+        pool_open(0)
+
+// Optional, fixed-width service events compatible with stdlib/compute.
+// Only the route class is recorded. Never log URLs, values or tokens.
+fn pool_event(base,source,size)
+    if (get(9) < 0) + (size < 12) + (size > 65535)
+        0
+    else
+        let clear = put(26,0)
+        let copied = abi(35,slots(26),source + 9,3)
+        let first = get(26) - get(26) / 256 * 256
+        let second = get(26) / 256 - get(26) / 65536 * 256
+        let status = first * 100 + second * 10 + get(26) / 65536 - 5328
+        let duration = time_ms(0) - get(base + 1) + 10000
+        if (status < 100) + (status > 599) + (duration < 0) + (duration > 65535)
+            0
+        else
+            let lower = get(905) + status * 65536
+            let high = duration + (size - (size >= 32768) * 65536) * 65536
+            let row = put(27,lower + high * 4294967296)
+            if abi(29,get(9),slots(27),8) == 8
+                1
+            else
+                let close = call(26,get(9),0,0)
+                put(9,-1)

@@ -1,0 +1,178 @@
+// Server profile IDP1. Each append writes one IDB1 image, the changed
+// path through three 64-way directories, then a fixed-size commit record.
+// Scratch 769..776 holds the trailer, 784..981 the current path.
+fn catalog_tag(previous, byte)
+    if previous < 0
+        previous
+    else
+        if byte == 58
+            0 - previous - 1
+        else
+            db_mix32(previous,byte)
+
+fn catalog_partition(state)
+    let hash = state + (state < 0) * (0 - 2 * state - 1)
+    let reduced = db_mix32(db_mix32(hash,37),211)
+    reduced - reduced / 262144 * 262144
+
+// An optional prefix before ':' chooses a shared transaction namespace.
+fn catalog_shard(key: [byte])
+    if (len(key) == 0) + (len(key) > 255)
+        fail "Invalid catalog key."
+    else
+        let hash = for i in 0..len(key) with value = 1
+            catalog_tag(value,at(key,i))
+        catalog_partition(hash)
+
+fn catalog_record_shard(row)
+    let desc = get(db_slot(row))
+    let hash = for i in 0..db_width(desc) with value = 1
+        catalog_tag(value,db_byte(desc,i))
+    catalog_partition(hash)
+
+fn catalog_validate_keys(shard)
+    let errors = for i in 0..db_count(0) with bad = 0
+        bad + (catalog_record_shard(i + 1) != shard)
+    if errors
+        fail "Catalog transaction crossed a shard boundary."
+    else
+        1
+
+fn catalog_checksum(slot, count)
+    for i in 0..count with hash = 1
+        db_mix(hash,get(slot + i))
+
+fn catalog_write(index, slot, count)
+    let stored = for i in 0..count with rest = 0
+        db_store(index + 8 * i,get(slot + i))
+    index + 8 * count
+
+fn catalog_header(length, revision, parent, shard, rows, payload)
+    let magic = put(769,0x31504449)
+    let size = put(770,length)
+    let epoch = put(771,revision)
+    let previous = put(772,parent)
+    let path = put(773,shard)
+    let count = put(774,rows)
+    let bytes_count = put(775,payload)
+    put(776,catalog_checksum(769,7))
+
+fn catalog_init(n)
+    let empty = catalog_header(64,0,0,-1,0,0)
+    catalog_write(0,769,8)
+
+fn catalog_generation(n)
+    get(771)
+
+fn catalog_count(n)
+    get(774)
+
+fn catalog_shape(size, revision, parent, shard, rows, payload)
+    if (revision < 0) + (revision > 9223372036854775806) + (rows < 0) + (rows > 2147483648)
+        0
+    else
+        if size == 64
+            (revision == 0) * (parent == 0) * (shard == -1) * (rows == 0) * (payload == 0)
+        else
+            if (size < 1744) + (revision < 1)
+                0
+            else
+                if parent == 0
+                    (shard == -1) * (payload == 0)
+                else
+                    if (payload < 32) + (payload > 262144) + (payload / 8 * 8 != payload)
+                        0
+                    else
+                        (parent == size - 1648 - payload) * (shard >= 0) * (shard < 262144)
+
+fn catalog_open_at(size)
+    if (size < 64) + (size > fsize(3)) + (size / 8 * 8 != size)
+        fail "Invalid catalog file size."
+    else
+        let loaded = pread(3,size - 64,769,64)
+        let valid = catalog_shape(size,get(771),get(772),get(773),get(774),get(775))
+        if (get(769) != 0x31504449) + (get(770) != size) + (get(776) != catalog_checksum(769,7)) + (valid == 0)
+            fail "Invalid catalog commit record."
+        else
+            let root = put(777,(size - 592) * (size > 64))
+            let clear = put(778,-1)
+            get(771)
+
+fn catalog_open(n)
+    catalog_open_at(fsize(3))
+
+// Offsets must point strictly before the referencing directory.
+fn catalog_location(offset, limit, size)
+    if (offset < 64) + (offset > limit - size) + (offset / 8 * 8 != offset)
+        fail "Invalid catalog record address."
+    else
+        offset
+
+fn catalog_directory(slot, id, offset, limit)
+    if offset == 0
+        let clear = for i in 0..66 with done = 0
+            put(slot + i,0)
+        put(slot,id)
+    else
+        let start = catalog_location(offset,limit,528)
+        let data = pread(3,start,slot,528)
+        if (get(slot) != id) + (get(slot + 65) != catalog_checksum(slot,65))
+            fail "Catalog directory damaged."
+        else
+            id
+
+fn catalog_load(shard, offset, limit)
+    if offset == 0
+        let empty = put(1000,0)
+        db_open(0)
+    else
+        let first = catalog_location(offset,limit,32)
+        let prefix = pread(3,first,782,16)
+        let header = get(783)
+        let size = header - header / 4294967296 * 4294967296
+        if (size < 32) + (size > 262144) + (offset > limit - size)
+            fail "Invalid catalog shard length."
+        else
+            let count = put(1000,size)
+            let data = pread(3,first,1024,size)
+            let revision = db_open(0)
+            let checked = catalog_validate_keys(shard)
+            revision
+
+fn catalog_select(key: [byte])
+    let shard = put(778,catalog_shard(key))
+    let high = shard / 4096
+    let middle = shard / 64 - high * 64
+    let low = shard - shard / 64 * 64
+    let root = catalog_directory(784,1,get(777),get(770) - 64)
+    let parent = get(785 + high)
+    let branch = catalog_directory(850,2 + high,parent,get(777))
+    let pointer = get(851 + middle)
+    let leaf = catalog_directory(916,66 + shard / 64,pointer,parent)
+    let revision = catalog_load(shard,get(917 + low),pointer)
+    let previous = put(779,db_count(0))
+    revision
+
+fn catalog_update(index, slot, child, offset)
+    let changed = put(slot + 1 + child,offset)
+    let hash = put(slot + 65,catalog_checksum(slot,65))
+    catalog_write(index,slot,66)
+
+// Return the exact number of bytes to append under an external writer
+// lock. The immutable file used to prepare the request stays untouched.
+fn catalog_append(n)
+    if (get(778) < 0) + (get(1008) == 0) + db_error(0) + (fsize(3) != get(770)) + (get(771) >= 9223372036854775806)
+        fail "Catalog transaction cannot be committed."
+    else
+        let shard = get(778)
+        let checked = catalog_validate_keys(shard)
+        let length = db_export(0)
+        let parent = get(770)
+        let high = shard / 4096
+        let leaf = catalog_update(length,916,shard - shard / 64 * 64,parent)
+        let middle = catalog_update(leaf,850,shard / 64 - 64 * high,parent + length)
+        let root = catalog_update(middle,784,high,parent + leaf)
+        let count = get(774) - get(779) + db_count(0)
+        let trailer = catalog_header(parent + root + 64,get(771) + 1,parent,shard,count,length)
+        let sealed = put(1004,0)
+        catalog_write(root,769,8)

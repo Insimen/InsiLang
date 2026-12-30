@@ -1,0 +1,8 @@
+fn plus(a, b)
+    a + b
+
+fn square(n)
+    n * n
+
+fn quadratic(left, right)
+    plus(square(left), square(right)) - 3

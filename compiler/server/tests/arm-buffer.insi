@@ -1,0 +1,153 @@
+// Native probe for the mobile insi_run buffer ABI. Feed the trusted raw
+// decoder to this generator, then package the result with arm-host.insi.
+// The outer CLI runs with empty input and no FD 3. It supplies the first
+// 8 MiB of its anonymous arena for a complete in-memory lifecycle.
+//
+// x19 independent 2 MiB workspace, x20 FP32 model, x21 init arena,
+// x22 BF16 model, x23 outer stdout, x27 diagnostic stage. Each inner
+// call uses a clean workspace, so the FD 4 callback at +80 stays null.
+// Scratch slots 0, 2 and 5 hold the cursor, failure and return sites.
+fn probe_failure(n)
+    let error = put(2,get(0))
+    // On failure write the failing stage letter and LF to stderr.
+    let message = cli_code([0x390002FB,0xD2800149,0x390006E9,0x92800040])
+    let restore = put(5,get(0))
+    cli_code([0xA8C173FB,0xA8C16BF9,0xA8C163F7,0xA8C15BF5,0xA8C153F3,0xA8C17BFD,0xD65F03C0])
+
+fn probe_start(n)
+    let skip = cli_code([0xA9BF7BFD,0])
+    let core = put(0,write_bytes(skip,bytes(0,n)))
+    let labels = probe_failure(0)
+    let entry = write_u32_le(4,0x14000000 + cli_rel(4,get(0),0x4000000))
+    let save = cli_code([0xA9BF53F3,0xA9BF5BF5,0xA9BF63F7,0xA9BF6BF9,0xA9BF73FB])
+    let output = cli_code([0x91440017,0xD280083B,0xF100003F])
+    let empty = cli_branch(1,get(2))
+    let control = cli_code([0xA9412414,0xF100013F])
+    let file = cli_branch(1,get(2))
+    let pointer = cli_op(0xF100029F)
+    let present = cli_branch(0,get(2))
+    let size = cli_code([0xF9401009,0xD2A0100A,0xEB0A013F])
+    let capacity = cli_branch(3,get(2))
+    cli_code([0x91480295,0x914802B6,0x914802D3])
+
+// Load the actual value into x10 and compare to an inline x9 constant.
+fn probe_check(load, expected)
+    let value = cli_op(load)
+    let literal = cli_code([0x58000049,0x14000003])
+    let next = put(0,write_i64_le(literal,expected))
+    let compare = cli_op(0xEB09015F)
+    cli_branch(1,get(2))
+
+// Set x9 to a multiple of 4096. Clear from base+offset through base+2 MiB.
+fn probe_pages(pages)
+    let units = cli_imm(9,pages)
+    cli_op(0xD374CD29)
+
+fn probe_clear(base, pages)
+    let offset = probe_pages(pages)
+    let first = cli_op(0x8B09000A + base * 32)
+    let end = cli_op(0x9148000B + base * 32)
+    cli_code([0xA8817D5F,0xEB0B015F,0x54FFFFC3])
+
+// Reuse the checkpoint bytes alone. Clear its trailing activation space.
+// mode = 1 allows updates, mode = 0 leaves write access disabled.
+fn probe_setup(stage, base, file_pages, capacity_pages, mode)
+    let label = cli_imm(27,stage)
+    let workspace = probe_clear(19,0)
+    let scratch = probe_clear(base,file_pages)
+    let pointer = cli_op(0xF9000A60 + base)
+    let length = probe_pages(file_pages)
+    let bytes_used = cli_op(0xF9000E69)
+    let capacity = probe_pages(capacity_pages)
+    let limit = cli_op(0xF9001269)
+    let flags = cli_imm(9,mode)
+    cli_op(0xF9002669)
+
+fn probe_export(base, pages)
+    let pointer = cli_op(0xF9001660 + base)
+    let size = probe_pages(pages)
+    cli_op(0xF9001A69)
+
+fn probe_call(command: [byte], payload: [byte])
+    let size = len(command) + 1 + len(payload)
+    let workspace = cli_op(0xAA1303E0)
+    let length = cli_imm(1,size)
+    let data = cli_code([0x10000042,0x14000001 + (size + 3) / 4])
+    let header = write_lf(write_bytes(data,command))
+    let end = write_bytes(header,payload)
+    let cursor = put(0,(end + 3) / 4 * 4)
+    cli_call(8)
+
+// B asks for too little arena storage. C leaves room for just the header.
+// D repeats initialization with an exact-fit 139264-byte destination.
+fn probe_init(n)
+    let small = probe_setup(66,21,0,256,0)
+    let output = probe_export(20,34)
+    let attempt = probe_call("i 32 4 64 2 32 256 42","")
+    let rejected = probe_check(0xAA0003EA,-1)
+    let required = probe_check(0xF940226A,1052672)
+    let none = probe_check(0xF9401E6A,0)
+    let enough = probe_setup(67,21,0,257,0)
+    let short = probe_export(20,1)
+    let partial = probe_call("i 32 4 64 2 32 256 42","")
+    let failed = probe_check(0xAA0003EA,-1)
+    let written = probe_check(0xF9401E6A,4096)
+    let guard = probe_check(0xB950028A,0)
+    probe_save(n)
+
+fn probe_save(n)
+    let setup = probe_setup(68,21,0,257,0)
+    let output = probe_export(20,34)
+    let init = probe_call("i 32 4 64 2 32 256 42","")
+    let result = probe_check(0xAA0003EA,7)
+    let written = probe_check(0xF9401E6A,139264)
+    let signature = probe_check(0xB940028A,0x314D4C49)
+    probe_check(0xF940128A,0)
+
+// E denies writing. F permits training but supplies only the checkpoint
+// itself. Neither failure may mark the file dirty or advance the step.
+fn probe_train(n)
+    let locked = probe_setup(69,20,34,512,0)
+    let denied = probe_call("t 1 50 20000 8","abcabcabc")
+    let access = probe_check(0xAA0003EA,-1)
+    let before = probe_check(0xF940128A,0)
+    let short = probe_setup(70,20,34,34,1)
+    let insufficient = probe_call("t 1 50 20000 8","abcabcabc")
+    let refused = probe_check(0xAA0003EA,-1)
+    let required = probe_check(0xF940226A,178208)
+    let clean = probe_check(0xF940128A,0)
+    let ready = probe_setup(71,20,34,44,1)
+    let train = probe_call("t 1 50 20000 8","abcabcabc")
+    let sign = cli_op(0xF100001F)
+    let success = cli_branch(13,get(2))
+    probe_check(0xF940128A,50 * 4294967296)
+
+// H and J require identical continuations after the one-byte prompt.
+fn probe_generate(stage, base, pages)
+    let setup = probe_setup(stage,base,pages,512,0)
+    let run = probe_call("g 1 8","a")
+    let length = probe_check(0xAA0003EA,8)
+    let output = cli_op(0x91440269)
+    probe_check(0xF940012A,0x6362616362616362)
+
+fn probe_pack(n)
+    let setup = probe_setup(73,20,34,512,0)
+    let output = probe_export(22,22)
+    let run = probe_call("b","")
+    let result = probe_check(0xAA0003EA,6)
+    let written = probe_check(0xF9401E6A,90112)
+    let original = probe_check(0xB940028A,0x314D4C49)
+    probe_check(0xB94002CA,0x31424C49)
+
+fn main(n)
+    if (n < 256) + (n > 1040384) + (n / 4 * 4 != n) + (read_u32_le(bytes(0,n),0) != 0xA9BF7BFD)
+        fail "Expected a trusted raw ARM64 decoder."
+    else
+        let start = probe_start(n)
+        let init = probe_init(n)
+        let train = probe_train(n)
+        let fp32 = probe_generate(72,20,34)
+        let packed = probe_pack(n)
+        let bf16 = probe_generate(74,22,22)
+        let result = cli_code([0xF90002EA,0xD2800100])
+        cli_op(0x14000000 + cli_rel(get(0),get(5),0x4000000))

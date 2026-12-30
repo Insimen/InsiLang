@@ -1,0 +1,31 @@
+// Linux x64 server. Reserve a whole number of signed 64-bit words.
+// The arena is shared across fork. The caller partitions it by worker.
+fn compute_limit(n)
+    16
+
+fn compute_reserve(words)
+    if words < 0
+        fail "Negative shared allocation."
+    else
+        if words == 0
+            0
+        else
+            arena(2 * words)
+
+fn compute_store(slot, value)
+    let q = value / 4294967296
+    let r = value - q * 4294967296
+    let lo = poke(2 * slot,r)
+    let hi = poke(2 * slot + 1,q - (r < 0))
+    value
+
+fn compute_load(slot)
+    let high = raw(2 * slot + 1)
+    let low = raw(2 * slot)
+    high * 4294967296 + (low + 4294967296 * (low < 0))
+
+fn compute_start(workers)
+    launch(workers)
+
+fn compute_wait(id)
+    join(id)

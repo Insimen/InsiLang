@@ -1,0 +1,162 @@
+name: Native database checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/database.yml'
+      - 'compiler/**'
+      - 'stdlib/db/**'
+      - 'stdlib/native/io.insi'
+      - 'stdlib/web/views.insi'
+      - 'examples/db/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  database:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build portable and server database programs
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          tr a-f A-F < "compiler/seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+          grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 "$seed"
+          ic="./$seed"
+          cat stdlib/native/io.insi stdlib/db/store.insi examples/db/init.insi | "$ic" > init
+          cat stdlib/native/io.insi stdlib/web/views.insi stdlib/db/{store,import}.insi examples/db/{edit,kv}.insi | "$ic" > kv
+          cat stdlib/native/io.insi compiler/tests/db-input.insi | "$ic" > fixture
+          cat stdlib/native/io.insi stdlib/db/{store,import}.insi compiler/tests/db-state.insi | "$ic" > state
+          cat stdlib/native/io.insi stdlib/web/views.insi stdlib/db/{store,catalog,compact}.insi examples/db/{edit,catalog}.insi > catalog.insi
+          if test "$seed" = insic-arm64; then
+            cat compiler/core.insi compiler/targets/arm64.insi compiler/server/arm-{numeric,runtime}.insi | "$ic" > server
+            cat stdlib/native/{binary,io}.insi compiler/targets/{elf-arm64,apple}.insi compiler/server/arm-{cli,host}.insi | "$ic" > host
+            chmod 700 server host
+            ./server < catalog.insi > catalog.raw
+            { printf l; cat catalog.raw; } | ./host > catalog
+          else
+            cat compiler/core.insi compiler/targets/{x64,elf-x64}.insi compiler/server/{numeric,random,runtime,workers}.insi | "$ic" > server
+            chmod 700 server
+            ./server < catalog.insi > catalog
+          fi
+          chmod 700 init kv fixture state catalog
+          wc -c init kv catalog
+      - name: Exercise ordering, binary values, conditional writes and failure paths
+        run: |
+          set -euo pipefail
+          ./fixture < /dev/null > all.bin
+          ./state < all.bin | grep -Fx 'Database checks passed'
+          ./init < /dev/null > empty.idb
+          printf 'init\n' | ./kv | cmp - empty.idb
+          { printf 'edit 0\nput 0 z 0\n\nput 0 a 5\nParis\nend\n'; cat empty.idb; } | ./kv > first.idb
+          { printf 'list\n'; cat first.idb; } | ./kv > listing
+          printf '1 5 1 a\n1 0 1 z\n' | cmp - listing
+          { printf 'edit 1\ndel 1 z\nput 1 a 4\nOslo\nend\n'; cat first.idb; } | ./kv > second.idb
+          { printf 'get a\n'; cat second.idb; } | ./kv | grep -Fx Oslo
+          { printf 'check\n'; cat second.idb; } | ./kv | grep -Fx '2 1 56'
+          head -c 60000 all.bin > body
+          { printf 'edit 0\nput 0 binary 60000\n'; cat body; printf '\nend\n'; cat empty.idb; } | ./kv > binary.idb
+          { printf 'get binary\n'; cat binary.idb; } | ./kv | cmp - body
+          reject() {
+            status=0
+            ./kv > rejected || status=$?
+            test "$status" = 2
+            test ! -s rejected
+          }
+          { printf 'edit 1\ndel 1 a\nput 0 z 1\nx\nend\n'; cat first.idb; } | reject
+          { printf 'edit 0\ndel 1 a\nend\n'; cat first.idb; } | reject
+          { printf 'get z\n'; cat second.idb; } | reject
+          { printf 'check\n'; head -c -8 first.idb; } | reject
+          { printf 'check\n'; cat first.idb; printf x; } | reject
+          printf 'check\n' | reject
+          for offset in 0 8 12 16 24 32 40 48 54; do
+            cp second.idb bad.idb
+            printf '\376' | dd of=bad.idb bs=1 seek="$offset" conv=notrunc status=none
+            { printf 'check\n'; cat bad.idb; } | reject
+          done
+          for ((batch=0;batch<7;batch++)); do
+            if test "$batch" = 0; then cp empty.idb sorted; fi
+            {
+              printf 'edit %d\n' "$batch"
+              for ((i=255;i>=0;i--)); do printf 'put 0 k%05d 0\n\n' "$((batch*256+i))"; done
+              printf 'end\n'
+              cat sorted
+            } | ./kv > changed
+            mv changed sorted
+          done
+          {
+            printf 'edit 7\n'
+            for ((i=0;i<256;i++)); do printf 'del 1 k%05d\n' "$i"; done
+            printf 'end\n'
+            cat sorted
+          } | ./kv > shorter
+          { printf 'list k0025\n'; cat shorter; } | ./kv > matches
+          printf '2 0 6 k00256\n2 0 6 k00257\n2 0 6 k00258\n2 0 6 k00259\n' | cmp - matches
+      - name: Check indexed lookups, multi-record transactions, compaction and recovery
+        run: |
+          set -euo pipefail
+          printf 'init\n' | ./catalog > data.idp
+          printf 'check\n' | ./catalog 3<data.idp | grep -Fx '0 0 64'
+          printf 'edit 0\nput 0 demo:us 6\nAustin\nput 0 demo:eu 5\nParis\nend\n' | ./catalog 3<data.idp > segment
+          cat segment >> data.idp
+          first=$(wc -c < data.idp)
+          printf 'list demo:\n' | ./catalog 3<data.idp > listing
+          printf '1 5 7 demo:eu\n1 6 7 demo:us\n' | cmp - listing
+          printf 'edit 1\nput 0 other:x 0\n\nend\n' | ./catalog 3<data.idp > segment
+          cat segment >> data.idp
+          printf 'edit 2\nput 1 demo:us 5\nSalem\ndel 1 demo:eu\nend\n' | ./catalog 3<data.idp > segment
+          cat segment >> data.idp
+          reject() {
+            status=0
+            ./catalog 3<"$1" > rejected || status=$?
+            test "$status" = 2
+            test ! -s rejected
+          }
+          printf 'edit 2\ndel 2 demo:us\nend\n' | reject data.idp
+          printf 'edit 3\ndel 2 demo:us\ndel 1 other:x\nend\n' | reject data.idp
+          printf 'edit 3\nput 0 demo:w 0\n\nend\n' | ./catalog 3<data.idp > segment
+          cp data.idp torn
+          head -c -1 segment >> torn
+          printf 'check\n' | reject torn
+          printf 'restore %d\n' "$first" | ./catalog 3<torn 4>restored
+          printf 'get demo:us\n' | ./catalog 3<restored | grep -Fx Austin
+          cp data.idp damaged
+          printf '\000' | dd of=damaged bs=1 seek=$(($(wc -c < data.idp) - 592)) conv=notrunc status=none
+          printf 'check\n' | reject damaged
+          { printf 'edit 3\nput 0 demo:binary 60000\n'; cat body; printf '\nend\n'; } | ./catalog 3<data.idp > segment
+          cat segment >> data.idp
+          for ((i=4;i<516;i++)); do
+            printf 'edit %d\nput 0 test%d:k 4\ndata\nend\n' "$i" "$i" | ./catalog 3<data.idp > segment
+            cat segment >> data.idp
+          done
+          printf 'compact\n' | ./catalog 3<data.idp 4>clean.idp
+          test "$(wc -c < clean.idp)" -lt "$(wc -c < data.idp)"
+          for path in data.idp clean.idp; do
+            printf 'check\n' | ./catalog 3<"$path" | grep '^516 515 '
+            printf 'get demo:binary\n' | ./catalog 3<"$path" | cmp - body
+            printf 'get demo:us\n' | ./catalog 3<"$path" | grep -Fx Salem
+            printf 'get test515:k\n' | ./catalog 3<"$path" | grep -Fx data
+            printf 'get demo:eu\n' | reject "$path"
+          done
+          printf 'edit 516\ndel 2 demo:us\nend\n' | ./catalog 3<clean.idp > segment
+          cat segment >> clean.idp
+          printf 'check\n' | ./catalog 3<clean.idp | grep '^517 514 '

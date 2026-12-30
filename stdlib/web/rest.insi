@@ -1,0 +1,330 @@
+// REST extends the portable parser without changing the methods accepted
+// by http_parse. Slot 65529 stores the methods advertised by this route.
+fn rest_parse(n)
+    let allowed = put(65529,127)
+    let start = bytes(0,http_limit(n,8))
+    let method = bytes(0,view_search(start,0,len(start),32))
+    let write = 4 * text_is(method,"PUT") + 5 * text_is(method,"PATCH")
+    let other = 6 * text_is(method,"DELETE") + 7 * text_is(method,"OPTIONS")
+    if n > 65536
+        413
+    else
+        http_request(n,write + other)
+
+// All locations are opaque pairs of absolute input offsets. Reuse only
+// within this request, after successful framing. No string table needed.
+fn rest_view(loc) -> [byte]
+    if loc <= 0
+        bytes(0,0)
+    else
+        let start = loc / 65536
+        bytes(start,loc - start * 65536 - start)
+
+fn rest_fields(data: [byte], name: [byte], pos, found)
+    if pos >= len(data)
+        found
+    else
+        let end = view_search(data,pos,len(data),13)
+        let split = view_search(data,pos,end,58)
+        if ascii_equal(bytes(pos,split - pos),name)
+            if found
+                -1
+            else
+                let a = http_trim(split + 1,end,0)
+                let b = http_trim(a,end,1)
+                rest_fields(data,name,end + 2,65536 * a + b)
+        else
+            rest_fields(data,name,end + 2,found)
+
+fn rest_field(name: [byte])
+    rest_fields(bytes(0,get(65525) - 2),name,get(65524) + 11,0)
+
+fn rest_header(name: [byte]) -> [byte]
+    rest_view(rest_field(name))
+
+fn rest_segment(data: [byte], pos, index)
+    if (pos >= len(data)) + (index < 0) + (index >= 32)
+        0
+    else
+        let end = view_search(data,pos,len(data),47)
+        if index == 0
+            pos * 65536 + end
+        else
+            rest_segment(data,end + 1,index - 1)
+
+fn rest_part(index) -> [byte]
+    rest_view(rest_segment(bytes(0,get(65522)),get(65521) + 1,index))
+
+fn rest_slug(c)
+    http_letter(c) + http_digit(c) + (c == 45) + (c == 95)
+
+fn rest_valid(data: [byte], maximum)
+    if (len(data) < 1) + (len(data) > 256) + (len(data) > maximum)
+        0
+    else
+        let bad = for i in 0..len(data) with count = 0
+            count + (rest_slug(at(data,i)) == 0)
+        bad == 0
+
+fn rest_key(index, maximum) -> [byte]
+    let part = rest_part(index)
+    if rest_valid(part,maximum)
+        part
+    else
+        bytes(0,0)
+
+fn rest_positive(data: [byte], maximum)
+    let num = decimal_up_to(data,maximum)
+    if num <= 0
+        -1
+    else
+        if at(data,0) == 48
+            -1
+        else
+            num
+
+fn rest_id(index, maximum)
+    rest_positive(rest_part(index),maximum)
+
+fn rest_literal(pattern: [byte], a, b, loc, count)
+    if at(pattern,a) == 58
+        (b > a + 1) * rest_valid(bytes(loc,count),256)
+    else
+        if (b - a != count) + (count > 256)
+            0
+        else
+            let bad = for i in 0..count with diff = 0
+                diff + (read(loc + i) != at(pattern,a + i))
+            bad == 0
+
+fn rest_path(pattern: [byte], a, data: [byte], pos, depth)
+    if (depth >= 32) + (a >= len(pattern)) + (pos >= len(data))
+        0
+    else
+        let b = view_search(pattern,a,len(pattern),47)
+        let end = view_search(data,pos,len(data),47)
+        if (b == a) + (pos == end) + (rest_literal(pattern,a,b,pos,end - pos) == 0)
+            0
+        else
+            if (b == len(pattern)) + (end == len(data))
+                (b == len(pattern)) * (end == len(data))
+            else
+                rest_path(pattern,b + 1,data,end + 1,depth + 1)
+
+fn rest_route(pattern: [byte])
+    if len(pattern) < 2
+        text_is(pattern,"/") * http_path_is("/")
+    else
+        if at(pattern,0) != 47
+            0
+        else
+            rest_path(pattern,1,bytes(0,get(65522)),get(65521) + 1,0)
+
+// One Authorization header. The key is supplied out-of-band. For equal
+// lengths compare every byte, even when an earlier byte mismatched.
+fn rest_token_byte(c)
+    rest_slug(c) + (c == 46) + (c == 126) + (c == 43) + (c == 47)
+
+fn rest_credential(count) -> [byte]
+    let loc = rest_field("Authorization")
+    let a = loc / 65536
+    if (loc < 1) + (count < 16) + (count > 256) + (loc - a * 65537 != 7 + count)
+        bytes(0,0)
+    else
+        if ascii_equal(bytes(a,7),"Bearer ")
+            bytes(a + 7,count)
+        else
+            bytes(0,0)
+
+fn rest_token_diff(token: [byte], i, value)
+    let c = at(token,i)
+    (c != value) + (rest_token_byte(c) == 0)
+
+fn rest_bearer(secret: [byte])
+    let token = rest_credential(len(secret))
+    if len(token)
+        let bad = for i in 0..len(token) with diff = 0
+            diff + rest_token_diff(token,i,at(secret,i))
+        bad == 0
+    else
+        0
+
+fn rest_bearer_slots(base, count)
+    let token = rest_credential(count)
+    if (len(token) == 0) + (base < 0) + (base > 65536 - len(token))
+        0
+    else
+        let bad = for i in 0..len(token) with diff = 0
+            diff + rest_token_diff(token,i,get(base + i))
+        bad == 0
+
+// Accept a single strong quoted decimal tag, or '*'. A numeric value
+// must have one canonical encoding to preserve strong tag comparison.
+fn rest_condition(name: [byte])
+    let loc = rest_field(name)
+    if loc <= 0
+        loc
+    else
+        let tag = rest_view(loc)
+        let n = len(tag)
+        if text_is(tag,"*")
+            -2
+        else
+            if (n < 3) + (n > 21)
+                -1
+            else
+                if (at(tag,0) != 34) + (at(tag,n - 1) != 34)
+                    -1
+                else
+                    rest_positive(bytes(loc / 65536 + 1,n - 2),9223372036854775807)
+
+fn rest_match(none)
+    if none
+        rest_condition("If-None-Match")
+    else
+        rest_condition("If-Match")
+
+fn rest_check(method, revision)
+    let yes = rest_match(0)
+    let no = rest_match(1)
+    if (yes == -1) + (no == -1) + (yes != 0) * (no != 0) + (revision < 0)
+        400
+    else
+        if (yes != 0) * ((revision == 0) + (yes > 0) * (yes != revision))
+            412
+        else
+            if (revision > 0) * ((no == -2) + (no == revision))
+                412 - 108 * (method <= 2)
+            else
+                if (method >= 4) * (method <= 6) * (yes == 0) * (no == 0)
+                    428
+                else
+                    200
+
+fn rest_reason(status) -> text
+    if status == 201
+        "Created"
+    else
+        if status == 202
+            "Accepted"
+        else
+            if status == 204
+                "No Content"
+            else
+                if status == 304
+                    "Not Modified"
+                else
+                    if status == 401
+                        "Unauthorized"
+                    else
+                        if status == 403
+                            "Forbidden"
+                        else
+                            if status == 409
+                                "Conflict"
+                            else
+                                if status == 412
+                                    "Precondition Failed"
+                                else
+                                    if status == 415
+                                        "Unsupported Media Type"
+                                    else
+                                        if status == 422
+                                            "Unprocessable Content"
+                                        else
+                                            if status == 428
+                                                "Precondition Required"
+                                            else
+                                                if status == 429
+                                                    "Too Many Requests"
+                                                else
+                                                    if status == 503
+                                                        "Service Unavailable"
+                                                    else
+                                                        http_reason(status)
+
+fn rest_verb(index) -> text
+    if index == 0
+        "GET"
+    else
+        if index == 1
+            "HEAD"
+        else
+            if index == 2
+                "POST"
+            else
+                if index == 3
+                    "PUT"
+                else
+                    if index == 4
+                        "PATCH"
+                    else
+                        if index == 5
+                            "DELETE"
+                        else
+                            "OPTIONS"
+
+fn rest_methods(mask)
+    if (mask < 1) + (mask > 127)
+        fail "Invalid method mask."
+    else
+        put(65529,mask)
+
+fn rest_allow(pos, start, mask, i)
+    if mask == 0
+        http_crlf(pos)
+    else
+        let tail = mask / 2
+        if mask == tail * 2
+            rest_allow(pos,start,tail,i + 1)
+        else
+            let comma = copy8(pos,", ")
+            let name = copy8(pos + 2 * (pos > start),rest_verb(i))
+            rest_allow(name,start,tail,i + 1)
+
+fn rest_meta(pos, status)
+    if status == 401
+        http_crlf(copy8(pos,"WWW-Authenticate: Bearer"))
+    else
+        if (status == 405) + (get(65520) == 7) * (status == 204)
+            let start = copy8(pos,"Allow: ")
+            rest_allow(start,start,get(65529),0)
+        else
+            if (status == 429) + (status == 503)
+                http_crlf(copy8(pos,"Retry-After: 1"))
+            else
+                pos
+
+fn rest_prefix(status, revision)
+    let code = write_int(copy8(0,"HTTP/1.1 "),status)
+    let line = http_crlf(copy8(write_byte(code,32),rest_reason(status)))
+    let close = http_crlf(copy8(line,"Connection: close"))
+    let cache = http_crlf(copy8(close,"Cache-Control: no-store"))
+    let sniff = http_crlf(copy8(cache,"X-Content-Type-Options: nosniff"))
+    let meta = rest_meta(sniff,status)
+    if revision < 0
+        fail "Invalid revision."
+    else
+        if revision == 0
+            meta
+        else
+            let value = write_int(write_byte(copy8(meta,"ETag: "),34),revision)
+            http_crlf(write_byte(value,34))
+
+fn rest_empty(status, revision)
+    if (status == 204) + (status == 304)
+        http_crlf(rest_prefix(status,revision))
+    else
+        fail "Expected 204 or 304."
+
+fn rest_begin(status, kind, revision)
+    if (status == 204) + (status == 304)
+        fail "Use rest_empty for 204 and 304."
+    else
+        let meta = rest_prefix(status,revision)
+        let media = http_crlf(copy8(copy8(meta,"Content-Type: "),http_type(kind)))
+        let length = copy8(media,"Content-Length:        ")
+        put(65528,http_crlf(http_crlf(length)))
+
+fn rest_problem(status)
+    http_finish(copy8(rest_begin(status,0,0),rest_reason(status)))

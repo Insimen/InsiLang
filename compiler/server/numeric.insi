@@ -1,0 +1,215 @@
+// FP64 scalar values travel as 64-bit words. FP32 arena base and size
+// in elements live at 0x611000 and 0x611008 respectively. Check ranges
+// in elements before scaling offsets by four. The last scalar argument
+// is at RSP+8, and the caller discards all arguments after the return.
+fn num_check(n)
+    // Extract exponent without the sign. Reject infinity and NaN.
+    let exponent = x64_bytes([0x48,0x8D,12,0,72,193,233,53,129,249,255,7,0,0])
+    let finite = jump_on(132)
+    byte(195)
+
+fn num_return(n)
+    num_check(x64_bytes([0x66,72,15,126,192]))
+
+fn num_math(label: [byte], op)
+    let start = register(label, 2)
+    let left = x64_bytes([242,15,16,68,36,16])
+    num_return(x64_bytes([242,15,op,68,36,8]))
+
+fn num_x87(n)
+    // Store the rounded result in the caller's disposable argument slot.
+    num_check(x64_bytes([221,92,36,8,72,139,68,36,8]))
+
+fn num_exp(n)
+    let start = register("fexp", 1)
+    // y = x log2(e). Split it at the nearest integer. F2XM1 sees
+    // only [-0.5,0.5], then FSCALE restores the integral exponent.
+    let y = x64_bytes([217,234,221,68,36,8,222,201])
+    let split = x64_bytes([217,192,217,252,217,201,216,225])
+    let power = x64_bytes([217,240,217,232,222,193,217,253,221,217])
+    num_x87(power)
+
+fn num_transcend(n)
+    let root = register("fsqrt", 1)
+    let done = num_return(x64_bytes([242,15,81,68,36,8]))
+    // FYL2X multiplies log2(x) by ln(2), yielding the natural logarithm.
+    let log = register("flog", 1)
+    let result = num_x87(x64_bytes([217,237,221,68,36,8,217,241]))
+    num_exp(result)
+
+fn num_casts(n)
+    let start = register("real", 1)
+    let from = num_return(x64_bytes([242,72,15,42,68,36,8]))
+    let to = register("trunc", 1)
+    let cvt = x64_bytes([242,72,15,44,68,36,8,72,137,193,72,247,217])
+    // CVTTSD2SI returns INT64_MIN on overflow. Permit exactly -2^63.
+    let test = x64_bytes([113,21,72,185,0,0,0,0,0,0,224,195,72,59,76,36,8])
+    let valid = jump_on(133)
+    byte(195)
+
+fn num_element(offset)
+    let slot = x64_bytes([72,139,116,36,offset,72,59,52,37,8,16,97,0])
+    let valid = jump_on(131)
+    x64_bytes([72,139,20,37,0,16,97,0])
+
+fn num_access(n)
+    let load = register("ld", 1)
+    let address = num_element(8)
+    let result = num_return(x64_bytes([243,15,90,4,178]))
+    let store = register("st", 2)
+    let destination = num_element(16)
+    // CVTSD2SS can overflow even with finite input. Return the original
+    // FP64 value only after the narrowed value passes the finite check.
+    let scalar = x64_bytes([242,15,90,68,36,8,102,15,126,192])
+    let exponent = x64_bytes([37,0,0,128,127,61,0,0,128,127])
+    let finite = jump_on(132)
+    x64_bytes([243,15,17,4,178,72,139,68,36,8,195])
+
+// RCX counts remaining elements. RDI and RSI are contiguous FP32 runs.
+fn num_range(offset, paired)
+    let length = x64_bytes([72,139,76,36,offset,72,139,20,37,8,16,97,0])
+    let remaining = three(72,41,202)
+    let fits = jump_on(130)
+    let dst = x64_bytes([72,139,124,36,offset + 8 + 8 * paired,72,57,215])
+    let first = jump_on(135)
+    let base = x64_bytes([72,139,4,37,0,16,97,0,72,141,60,184])
+    if paired
+        let src = x64_bytes([72,139,116,36,offset + 8,72,57,214])
+        let second = jump_on(135)
+        four(72,141,52,176)
+    else
+        get(2)
+
+fn num_loop_start(n)
+    let test = four(72,131,249,4)
+    let short = two(15,130)
+    emit(0,4)
+
+fn num_loop_end(top)
+    let advance = x64_bytes([72,131,199,16,72,131,198,16,72,131,233,4,72,131,249,4])
+    let branch = two(15,131)
+    let repeat = emit(top - branch - 4,4)
+    target(top - 4,get(2))
+
+fn num_tail(top)
+    let advance = x64_bytes([72,131,199,4,72,131,198,4,72,255,201])
+    let branch = byte(117)
+    let again = byte(top - branch - 1)
+    target(top - 4,get(2))
+
+fn num_dot(n)
+    let begin = register("fdot", 3)
+    let data = num_range(8,1)
+    let zero = x64_bytes([15,87,192,15,87,201])
+    let top = num_loop_start(0)
+    // Two independent pairs of double accumulators. CVTPS2PD reads
+    // exactly two FP32 elements, with no alignment requirement.
+    let lo = x64_bytes([15,90,23,15,90,30,102,15,89,211,102,15,88,194])
+    let hi = x64_bytes([15,90,103,8,15,90,110,8,102,15,89,229,102,15,88,204])
+    let vector = num_loop_end(top)
+    let reduce = x64_bytes([102,15,88,193,15,18,200,242,15,88,193])
+    let empty = x64_bytes([72,133,201,15,132])
+    let tail = emit(0,4)
+    let step = x64_bytes([243,15,90,15,243,15,90,22,242,15,89,202,242,15,88,193])
+    num_return(num_tail(tail))
+
+// Compare all exponent fields to 255 before storing a group. The
+// scalar MOVSS load also clears the three unused lanes.
+fn num_axpy_store(scalar)
+    let exponent = x64_bytes([15,40,217,15,84,220,102,15,118,220])
+    let mask = x64_bytes([15,80,195,133,192])
+    let finite = jump_on(133)
+    if scalar
+        four(243,15,17,15)
+    else
+        three(15,17,15)
+
+fn num_axpy(n)
+    let begin = register("axpy", 4)
+    let data = num_range(16,1)
+    // Exact aliasing is valid. Reject partially overlapping ranges.
+    let distance = x64_bytes([72,137,250,72,41,242,116,18,121,3,72,247,218,72,193,234,2,72,57,202])
+    let valid = jump_on(130)
+    // Round the multiplier once to FP32. MULPS and ADDPS round separately.
+    let broadcast = x64_bytes([242,15,90,68,36,8,15,198,192,0])
+    let mask = x64_bytes([184,0,0,128,127,102,15,110,224,102,15,112,228,0])
+    let top = num_loop_start(0)
+    let update = x64_bytes([15,16,14,15,16,23,15,89,200,15,88,202])
+    let stored = num_axpy_store(0)
+    let vector = num_loop_end(top)
+    let empty = x64_bytes([72,133,201,15,132])
+    let tail = emit(0,4)
+    let step = x64_bytes([243,15,16,14,243,15,89,200,243,15,88,15])
+    let last = num_axpy_store(1)
+    let done = num_tail(tail)
+    three(49,192,195)
+
+fn numeric_init(n)
+    let add = num_math("fadd",88)
+    let sub = num_math("fsub",92)
+    let mul = num_math("fmul",89)
+    let div = num_math("fdiv",94)
+    let greater = register("fgt",2)
+    let cmp = x64_bytes([242,15,16,68,36,16,102,15,46,68,36,8])
+    let ordered = jump_on(138)
+    let above = x64_bytes([15,151,192,15,182,192,195])
+    let casts = num_casts(n)
+    let transcend = num_transcend(n)
+    let memory = num_access(n)
+    let dot = num_dot(n)
+    let ax = num_axpy(n)
+    let zero = register("fzero",2)
+    let target_start = num_range(8,0)
+    x64_bytes([49,192,243,171,195])
+
+// Both BF16 kernels take a packed base in four-byte lanes, a normal FP32
+// base and a positive multiple of four elements. Validate before scaling.
+// RDI points to n/2 lanes and RSI to n lanes.
+fn bf_ranges(n)
+    let length = x64_bytes([72,139,76,36,8,72,133,201])
+    let positive = jump_on(142)
+    let groups = three(246,193,3)
+    let aligned = jump_on(133)
+    let remaining = x64_bytes([72,139,20,37,8,16,97,0,72,41,202])
+    let fits = jump_on(130)
+    let normal = x64_bytes([72,139,116,36,16,72,57,214])
+    let valid = jump_on(135)
+    let room = x64_bytes([72,137,200,72,209,232,72,1,194])
+    let packed = x64_bytes([72,139,124,36,24,72,57,215])
+    let checked = jump_on(135)
+    x64_bytes([72,139,4,37,0,16,97,0,72,141,60,184,72,141,52,176])
+
+// Round to nearest, ties to even, by adding 0x7fff + the retained
+// low bit before shifting. Reject any input that rounds to infinity.
+fn bf_pack(n)
+    let start = register("bpack",3)
+    let ranges = bf_ranges(n)
+    let left = x64_bytes([72,141,4,79,72,57,240])
+    let disjoint = server_branch(134)
+    let right = x64_bytes([72,141,4,142,72,57,248])
+    let valid = jump_on(135)
+    let ready = target(disjoint,get(2))
+    let top = get(2)
+    let magnitude = x64_bytes([139,6,137,194,129,226,255,255,255,127,129,250,0,128,127,127])
+    let finite = jump_on(131)
+    let tie = x64_bytes([137,194,193,234,16,131,226,1])
+    let round_even = x64_bytes([141,132,16,255,127,0,0,193,232,16,102,137,7])
+    let advance = x64_bytes([72,131,198,4,72,131,199,2,72,255,201])
+    let again = back(133,top)
+    three(49,192,195)
+
+// Expand four BF16 values directly in XMM registers with PUNPCKLWD.
+// Match the FP64 accumulator order of fdot. No tensor copy or AVX needed.
+fn bf_dot(n)
+    let pack = bf_pack(n)
+    let start = register("bdot",3)
+    let ranges = bf_ranges(n)
+    let zero = x64_bytes([15,87,192,15,87,201])
+    let top = get(2)
+    let unpack = x64_bytes([243,15,126,31,15,87,210,102,15,97,211])
+    let pairs = x64_bytes([15,90,218,15,18,210,15,90,210])
+    let lo = x64_bytes([15,90,38,102,15,89,220,102,15,88,195])
+    let hi = x64_bytes([15,90,110,8,102,15,89,213,102,15,88,202])
+    let advance = x64_bytes([72,131,199,8,72,131,198,16,72,131,233,4])
+    let again = back(133,top)
+    num_return(x64_bytes([102,15,88,193,15,18,200,242,15,88,193]))

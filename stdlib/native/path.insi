@@ -1,0 +1,63 @@
+// A suffix scan carries -1 until the first non-dot byte of a component,
+// then 0 until a delimiter, then the position just after the latest dot.
+fn path_step(state, suffix, index, byte)
+    if byte == 0
+        fail "Path contains NUL."
+    else
+        if (byte == 47) + (byte == 92)
+            if suffix
+                -1
+            else
+                index + 1
+        else
+            if suffix == 0
+                state
+            else
+                if state < 0
+                    0 - (byte == 46)
+                else
+                    if byte == 46
+                        index + 1
+                    else
+                        state
+
+fn path_scan(source: [byte], start, count, suffix, initial)
+    if count <= 256
+        for i in 0..count with state = initial
+            path_step(state, suffix, start + i, at(source, start + i))
+    else
+        let half = count / 2
+        let left = path_scan(source, start, half, suffix, initial)
+        path_scan(source, start + half, count - half, suffix, left)
+
+fn path_basename_start(source: [byte])
+    path_scan(source, 0, len(source), 0, 0)
+
+fn path_extension_start(source: [byte])
+    let offset = path_scan(source, 0, len(source), 1, -1)
+    if offset <= 0
+        len(source)
+    else
+        offset
+
+fn path_copy(index, source: [byte], start, count)
+    if count <= 256
+        for i in 0..count with cursor = index
+            cursor + 1 + 0 * send(cursor, at(source, start + i))
+    else
+        let half = count / 2
+        let next = path_copy(index, source, start, half)
+        path_copy(next, source, start + half, count - half)
+
+fn path_tail(index, source: [byte], start)
+    let count = len(source) - start
+    if (index < 0) + (index > 1048576 - count)
+        fail "Path field outside the output buffer."
+    else
+        path_copy(index, source, start, count)
+
+fn write_basename(index, source: [byte])
+    path_tail(index, source, path_basename_start(source))
+
+fn write_extension(index, source: [byte])
+    path_tail(index, source, path_extension_start(source))

@@ -1,0 +1,90 @@
+// Minimal Linux x86-64 ELF executable. The loader writes GLOB_DAT slots
+// in the zero-filled RW segment. Code, strings and SPIR-V stay read-only.
+fn gpu_pair(pos, a, b)
+    write_i64_le(write_i64_le(pos, a), b)
+
+fn gpu_segment(pos, kind, offset, address, size, memory, align)
+    let head = gpu_pair(pos, kind, offset)
+    let addresses = gpu_pair(head, address, address)
+    let lengths = gpu_pair(addresses, size, memory)
+    write_i64_le(lengths, align)
+
+// When linking a server program, prefix the unchanged image with three
+// pages. Its original virtual addresses and entry point stay fixed.
+fn gpu_addr(offset)
+    0x400000 - 12288 * (get(1) > 0) + offset
+
+fn gpu_elf(size)
+    let linked = get(1) > 0
+    let entry = 0x402000 - (8192 - 601) * linked
+    let magic = gpu_pair(0, 0x10102464C457F, 0)
+    let machine = gpu_pair(16, 0x1003E0002, entry)
+    let tables = gpu_pair(32, 64, 0)
+    let widths = gpu_pair(48, 0x38004000000000, 6)
+    let headers = gpu_layout(size, linked)
+    let path = write_bytes(7096, "/lib64/ld-linux-x86-64.so.2")
+    let strings = gpu_imports(1649)
+    let tags = gpu_tags(strings - 1648)
+    size
+
+fn gpu_layout(size, linked)
+    let length = 6 * 56
+    let phdr = gpu_segment(64, 0x400000006, 64, gpu_addr(64), length, length, 8)
+    let interp = gpu_segment(120, 0x400000003, 7096, gpu_addr(7096), 28, 28, 1)
+    let text = gpu_segment(176, 0x500000001, 0, gpu_addr(0), size, size, 4096)
+    let data = gpu_segment(232, 0x600000001, 0, 0x600000, 0, 4096 + linked * 2093056, 4096)
+    let dynamic = gpu_segment(288, 0x400000002, 456, gpu_addr(456), 160, 160, 8)
+    gpu_segment(344, 0x66474E551, 0, 0, 0, 0, 16)
+
+fn gpu_tags(bytes_used)
+    let library = gpu_pair(456, 1, 1)
+    let hash = gpu_pair(library, 4, gpu_addr(616))
+    let strings = gpu_pair(hash, 5, gpu_addr(1648))
+    let symbols = gpu_pair(strings, 6, gpu_addr(712))
+    let size = gpu_pair(symbols, 10, bytes_used)
+    let stride = gpu_pair(size, 11, 24)
+    let relocs = gpu_pair(stride, 7, gpu_addr(1192))
+    let length = gpu_pair(relocs, 8, 17 * 24)
+    let width = gpu_pair(length, 9, 24)
+    let buckets = write_i64_le(616, 0x1200000001)
+    write_u32_le(624, 1)
+
+fn gpu_import(index, pos, name: [byte])
+    let symbol = write_i64_le(712 + index * 24, 0x1200000000 + pos - 1648)
+    let next = write_u32_le(628 + 4 * index, (index + 1) * (index != 17))
+    let target = 0x600000 + index * 8
+    let reloc = gpu_pair(1192 + (index - 1) * 24, target, index * 4294967296 + 6)
+    write_bytes(pos, name) + 1
+
+fn gpu_imports(pos)
+    let lib = write_bytes(pos, "libOpenCL.so.1")
+    let platforms = gpu_import(1, lib + 1, "clGetPlatformIDs")
+    let devices = gpu_import(2, platforms, "clGetDeviceIDs")
+    let query = gpu_import(3, devices, "clGetDeviceInfo")
+    let context = gpu_import(4, query, "clCreateContext")
+    let queue = gpu_import(5, context, "clCreateCommandQueue")
+    let module = gpu_import(6, queue, "clCreateProgramWithIL")
+    let build = gpu_import(7, module, "clBuildProgram")
+    let kernel = gpu_import(8, build, "clCreateKernel")
+    let buffer = gpu_import(9, kernel, "clCreateBuffer")
+    let argument = gpu_import(10, buffer, "clSetKernelArg")
+    let enqueue = gpu_import(11, argument, "clEnqueueNDRangeKernel")
+    let receive = gpu_readback(enqueue)
+    gpu_releases(receive)
+
+fn gpu_readback(pos)
+    if get(1)
+        gpu_import(12, pos, "clEnqueueReadBufferRect")
+    else
+        gpu_import(12, pos, "clEnqueueReadBuffer")
+
+fn gpu_releases(pos)
+    let buffer = gpu_import(13, pos, "clReleaseMemObject")
+    let kernel = gpu_import(14, buffer, "clReleaseKernel")
+    let program = gpu_import(15, kernel, "clReleaseProgram")
+    let queue = gpu_import(16, program, "clReleaseCommandQueue")
+    let end = gpu_import(17, queue, "clReleaseContext")
+    if end > 2048
+        fail "OpenCL import table overflow."
+    else
+        end

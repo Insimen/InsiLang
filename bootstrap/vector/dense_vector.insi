@@ -1,0 +1,30 @@
+fn rectangular_rows(weight_count, columns)
+    let rows = weight_count / columns
+    if rows * columns != weight_count
+        fail "Flattened weight count must be a multiple of the column count."
+    else
+        rows
+
+fn matched_rows(weight_count, feature_count, columns)
+    if columns != feature_count
+        fail "Column count must match the feature count."
+    else
+        rectangular_rows(weight_count, columns)
+
+fn row_total(weights: [int], features: [int], row)
+    let columns = len(features)
+    for column in 0..columns with total = 0
+        total + at(weights, row * columns + column) * at(features, column)
+
+fn row_score(weights: [int], features: [int], row)
+    row_total(weights, features, row) / 100
+
+fn dense_vector(weights: [int], features: [int], columns) -> [int]
+    let rows = matched_rows(len(weights), len(features), columns)
+    for row in 0..rows
+        row_score(weights, features, row)
+
+fn matvec(weights: [int], input: [int]) -> [int]
+    let rows = rectangular_rows(len(weights), len(input))
+    for row in 0..rows
+        row_score(weights, input, row)

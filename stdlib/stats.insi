@@ -1,0 +1,33 @@
+fn stats_total(values: [int])
+    for index in 0..len(values) with total = 0
+        total + at(values, index)
+
+fn sum_squares(values: [int])
+    for index in 0..len(values) with total = 0
+        total + at(values, index) * at(values, index)
+
+fn stats_scale(value, divisor, scale)
+    let whole = scale / divisor
+    let remainder = scale - whole * divisor
+    if scale <= 0
+        fail "Statistics scale must be positive."
+    else
+        value * whole + value * remainder / divisor
+
+fn mean_scaled(values: [int], scale)
+    stats_scale(stats_total(values), len(values), scale)
+
+fn variance_numerator(values: [int])
+    let total = stats_total(values)
+    len(values) * sum_squares(values) - total * total
+
+fn population_variance(values: [int], scale)
+    let count = len(values)
+    stats_scale(variance_numerator(values), count * count, scale)
+
+fn sample_variance(values: [int], scale)
+    let count = len(values)
+    if count < 2
+        fail "Sample variance needs at least two values."
+    else
+        stats_scale(variance_numerator(values), count * (count - 1), scale)

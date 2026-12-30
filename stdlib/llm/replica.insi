@@ -1,0 +1,49 @@
+// Distributed worker, packet producer and rank-zero reducer. Slot 30 is
+// the input cursor. Each rank has a private checkpoint for the whole step.
+fn dist_number(value, count, delimiter)
+    let index = get(30)
+    let digit = read(index)
+    let next = put(30,index + 1)
+    if (digit == delimiter) * (count > 0)
+        value
+    else
+        if (digit < 48) + (digit > 57) + (count >= 10)
+            fail "Invalid distributed command field."
+        else
+            dist_number(10 * value + digit - 48,count + 1,delimiter)
+
+fn dist_token(pos, width)
+    if width == 1
+        read(pos)
+    else
+        read_u32_le(bytes(pos,4),0)
+
+fn dist_input(index, width)
+    let id = dist_token(get(30) + index * width,width)
+    if id >= get(5)
+        fail "Distributed token outside vocabulary."
+    else
+        put(128 + index,id)
+
+fn dist_fields(run, world, rank, rate, tokens)
+    if (run < 1) + (run > 2147483647) + (world < 2) + (world > 65536) + (rank < 0) + (rank >= world)
+        fail "Invalid distributed run or rank."
+    else
+        if (rate < 1) + (rate > 1000000) + (tokens < 1) + (tokens > get(4))
+            fail "Invalid distributed rate or token count."
+        else
+            tokens
+
+fn dist_high(value)
+    let top = value / 4294967296
+    top - (value - top * 4294967296 < 0)
+
+fn dist_bits(index, value)
+    let low = poke(index,value)
+    poke(index + 1,dist_high(value))
+
+// Little-endian signed words. The reducer's request begins with r and LF.
+fn dist_word(index)
+    let pos = 2 + 4 * index
+    let high = read(pos + 3)
+    read(pos) + 256 * read(pos + 1) + 65536 * read(pos + 2) + 16777216 * (high - 256 * (high >= 128))

@@ -1,0 +1,6 @@
+let score = dot([1, 2], [3, 4])
+
+if score > 10
+    "pass"
+else
+    "try again"

@@ -1,0 +1,87 @@
+module app
+use format
+use tsv
+use stats
+
+fn end_of_row(source: [byte], raw_end, pos)
+    raw_end - (raw_end < len(source) && raw_end > pos && at(source, raw_end - 1) == 13)
+
+fn status_row(first, second, line)
+    if second - first != 3
+        format.diagnostic(12, line)
+    else
+        let value = tsv.decimal(first, second, line)
+        if value < 200 || value > 599
+            format.diagnostic(12, line)
+        else
+            value
+
+fn latency_row(first, end, line)
+    if end - first < 1 || end - first > 5
+        format.diagnostic(13, line)
+    else
+        let width = span8(bytes(first, end - first), 0, end - first, 48, 57)
+        if width != end - first
+            format.diagnostic(13, line)
+        else
+            let value = tsv.decimal(first, end, line)
+            if value > 60000
+                format.diagnostic(13, line)
+            else
+                value
+
+fn parse_row(source: [byte], start, end, line)
+    let first = find8(source, start, end, 9)
+    if first == end
+        format.diagnostic(10, line)
+    else
+        let second = find8(source, first + 1, end, 9)
+        if second == end || find8(source, second + 1, end, 9) != end
+            format.diagnostic(10, line)
+        else
+            let route = tsv.route(start, first, line)
+            let status = status_row(first + 1, second, line)
+            let ms = latency_row(second + 1, end, line)
+            stats.add(start, first - start, status, ms, line)
+
+fn parse_step(source: [byte], i, next)
+    if i != next
+        next
+    else
+        let raw_end = find8(source, i, len(source), 10)
+        let end = end_of_row(source, raw_end, i)
+        let line = get(2)
+        let parsed = parse_row(source, i, end, line)
+        let counted = put(2, line + 1)
+        raw_end + 1
+
+fn parse_batch(source: [byte], pos)
+    for i in pos..len(source) with next = pos
+        parse_step(source, i, next)
+
+fn finish(n)
+    let first = copy8(0, "latency-report-v1")
+    let a = format.byte(first, 10)
+    let b = format.byte(copy8(a, "route"), 9)
+    let c = format.byte(copy8(b, "requests"), 9)
+    let d = format.byte(copy8(c, "5xx"), 9)
+    let e = format.byte(copy8(d, "5xx_bp"), 9)
+    let f = format.byte(copy8(e, "mean_ms"), 9)
+    let g = format.byte(copy8(f, "p50_ms"), 9)
+    let h = format.byte(copy8(g, "p95_ms"), 9)
+    let i = format.byte(copy8(h, "p99_ms"), 9)
+    stats.report(format.byte(copy8(i, "max_ms"), 10))
+
+fn main(n)
+    if n > 32768
+        format.diagnostic(2, 0)
+    else
+        let source = bytes(0, n)
+        let raw_end = find8(source, 0, n, 10)
+        let end = end_of_row(source, raw_end, 0)
+        if end != 10 || same8(bytes(0, end), "latency-v1", 0) == 0
+            format.diagnostic(1, 1)
+        else
+            let line = put(2, 2)
+            let accepted = parse_batch(source, raw_end + (raw_end < n))
+            finish(n)

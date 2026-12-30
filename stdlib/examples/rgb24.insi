@@ -1,0 +1,5 @@
+fn rgb24(source: [byte])
+    if len(source) != 6
+        fail "Expected six hexadecimal digits in RRGGBB order."
+    else
+        65536 * hex_read(source, 0) + 256 * hex_read(source, 2) + hex_read(source, 4)

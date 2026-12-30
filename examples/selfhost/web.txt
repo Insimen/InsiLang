@@ -1,0 +1,3 @@
+Coffee &amp; &lt;café&gt; &quot;A&quot;
+"Coffee & <café> \"A\""
+Coffee%20%26%20%3Ccaf%C3%A9%3E%20%22A%22

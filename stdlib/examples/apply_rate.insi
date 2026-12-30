@@ -1,0 +1,2 @@
+fn apply_rate(amount, rate)
+    amount + basis_points(amount, rate)

@@ -1,0 +1,69 @@
+// Exercise routing, preconditions and status framing without a database.
+// This public fixture key is for tests only. No mutations are persisted.
+fn web_auth(key: [byte])
+    let bytes = for i in 0..len(key) with done = 0
+        put(513 + i,at(key,i))
+    let from_slots = rest_bearer_slots(513,len(key))
+    if from_slots != rest_bearer(key)
+        fail "Inconsistent authorization."
+    else
+        from_slots
+
+fn web_change(method, revision, body: [byte])
+    if method == 6
+        rest_empty(204,0)
+    else
+        if ascii_equal(rest_header("Content-Type"),"text/plain")
+            if utf8_valid(body)
+                let start = rest_begin(200 + (revision == 0),1,revision + 1)
+                http_finish(write_json_string(start,body))
+            else
+                rest_problem(422)
+        else
+            rest_problem(415)
+
+fn web_resource(method, revision, body: [byte])
+    let condition = rest_check(method,revision)
+    if condition == 304
+        rest_empty(304,revision)
+    else
+        if condition != 200
+            rest_problem(condition)
+        else
+            if method <= 2
+                if revision == 0
+                    rest_problem(404)
+                else
+                    let start = rest_begin(200,0,revision)
+                    http_finish(write_bytes(start,rest_key(1,24)))
+            else
+                web_change(method,revision,body)
+
+fn web_route(method, body: [byte])
+    let verbs = rest_methods(123)
+    if rest_route("/teams/:team/notes/:id") == 0
+        rest_problem(404)
+    else
+        if (rest_id(3,1000) < 1) + (len(rest_key(1,24)) == 0)
+            rest_problem(400)
+        else
+            if method == 7
+                rest_empty(204,0)
+            else
+                if web_auth("fixture-only-0123456789") == 0
+                    rest_problem(401)
+                else
+                    if method == 3
+                        rest_problem(405)
+                    else
+                        web_resource(method,7 * (rest_id(3,1000) == 2),body)
+
+fn main(n)
+    let status = rest_parse(n)
+    if status == 200
+        web_route(get(65520),http_body(n))
+    else
+        if status == 0
+            0
+        else
+            rest_problem(status)

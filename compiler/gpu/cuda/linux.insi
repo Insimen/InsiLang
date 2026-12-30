@@ -1,0 +1,188 @@
+// Prefix the Linux server image with a small loader and the device
+// program. The original x64 virtual addresses and ARM64 PC-relative
+// branches are unchanged. The only imported library is the CUDA driver.
+fn cu_address(offset)
+    0x400000 - get(12) + offset
+
+fn cu_table(arm)
+    let hash = gpu_pair(640,0x1600000001,1)
+    let lib = write_bytes(1921,"libcuda.so.1")
+    let end = for i in 1..22 with pos = lib + 1
+        cu_import(i,pos,arm)
+    let entry = write_bytes(2600,"resident")
+    if end > 2600
+        fail "CUDA symbol table overflow."
+    else
+        let needed = gpu_pair(456,1,1)
+        let lookup = gpu_pair(needed,4,cu_address(640))
+        let names = gpu_pair(lookup,5,cu_address(1920))
+        let symbols = gpu_pair(names,6,cu_address(768))
+        let length = gpu_pair(symbols,10,end - 1920)
+        let stride = gpu_pair(length,11,24)
+        let reloc = gpu_pair(stride,7,cu_address(1344))
+        let bytes_count = gpu_pair(reloc,8,21 * 24)
+        gpu_pair(bytes_count,9,24)
+
+fn cu_import(i,pos,arm)
+    let symbol = write_i64_le(768 + i * 24,0x1200000000 + pos - 1920)
+    let chain = write_u32_le(652 + 4 * i,(i + 1) * (i != 21))
+    let reloc = gpu_pair(1344 + (i - 1) * 24,0x600000 + i * 8,i * 4294967296 + 6 + 1019 * arm)
+    cuda_name(pos,i)
+
+fn cu_interp(arm)
+    if arm
+        write_bytes(2700,"/lib/ld-linux-aarch64.so.1") + 1
+    else
+        write_bytes(2700,"/lib64/ld-linux-x86-64.so.2") + 1
+
+fn cu_image(size,entry,arm)
+    let magic = gpu_pair(0,0x10102464C457F,0)
+    let type = gpu_pair(16,0x1003E0002 + arm * 0x790000,0x400000 + entry)
+    let headers = gpu_pair(32,64,0)
+    let flags = gpu_pair(48,0x38004000000000,6)
+    let phdr = gpu_segment(64,0x400000006,64,cu_address(64),336,336,8)
+    let length = cu_interp(arm) - 2700
+    let interp = gpu_segment(120,0x400000003,2700,cu_address(2700),length,length,1)
+    let text = gpu_segment(176,0x500000001,0,cu_address(0),size,size,16384)
+    let data = gpu_segment(232,0x600000001,0,0x600000,0,0x200000,16384)
+    let dynamic = gpu_segment(288,0x400000002,456,cu_address(456),160,160,8)
+    let stack = gpu_segment(344,0x66474E551,0,0,0,0,16)
+    let imports = cu_table(arm)
+    size
+
+// id is on the language stack. Export only four fixed data pointers
+// or one of 21 imported functions. The driver takes up to 11 arguments.
+fn cu_x64_args(n)
+    let frame = native_code([0x55,0x48,0x89,0xE5,0x48,0x83,0xE4,0xF0,0x48,0x83,0xEC,48])
+    let table = native_code([0x4C,0x8B,0x14,0xC5])
+    let got = native_word(0x600000)
+    let stack = for i in 0..5 with end = 0
+        cu_x64_stack(i)
+    let regs = [7,6,2,1,8,9]
+    let params = for i in 0..6 with end = 0
+        loaded(at(regs,i),0x622000 + 8 * i)
+    native_code([0x41,0xFF,0xD2,0x89,0xC0,0xC9,0xC3])
+
+fn cu_x64_stack(i)
+    let parameter = loaded(0,0x622030 + 8 * i)
+    native_code([0x48,0x89,0x44,0x24,8 * i])
+
+fn cu_x64_ptr(negative,address)
+    let test = native_code([0x48,0x83,0xF8,negative,0x75,7])
+    let value = immediate(0,address)
+    native_code([0xC3])
+
+fn cu_x64(image: [byte])
+    let site = 3449
+    if (read_u32_le(image,16) != 0x3E0002) + (read_i64_le(image,24) != 0x400259) + (read_i64_le(image,96) != len(image)) + (read_u32_le(image,site) != 0x0fec394c) + (read_u32_le(image,site + 9) != 0xe5894855)
+        fail "Expected the Linux x64 server and CUDA stub first."
+    else
+        let signature = cu_verify(image,site + 30)
+        let start = put(0,4096)
+        let id = native_code([0x48,0x8B,0x44,0x24,8])
+        let scratch = cu_x64_ptr(0,0x620000)
+        let name = cu_x64_ptr(253,cu_address(2600))
+        let module = cu_x64_ptr(254,cu_address(4608))
+        let arena = native_code([0x48,0x83,0xF8,255,0x75,9])
+        let base = loaded(0,0x611000)
+        let check = native_code([0xC3,0x48,0x83,0xF8,21])
+        let trap = native_if(0x87,get(12) + 384)
+        let end = cu_x64_args(0)
+        cu_x64_finish(site,start)
+
+fn cu_x64_finish(site,start)
+    let normal = write_byte(get(12) + 360,231)
+    let error = write_byte(get(12) + 390,231)
+    let jump = write_byte(get(12) + site,233)
+    let rel = write_u32_le(jump,4294967296 + start - jump - 4)
+    601
+
+fn cu_verify(image: [byte],start)
+    let expected = "InsiLang GPU driver is not linked."
+    let bad = for i in 0..len(expected) with diff = 0
+        diff + (at(image,start + i) != at(expected,i))
+    if bad + (at(image,start + len(expected)) != 10)
+        fail "Expected CUDA driver adapter first."
+    else
+        start
+
+fn cu_arm_words(ops: [int])
+    for i in 0..len(ops) with end = 0
+        native_word(at(ops,i))
+
+fn cu_arm_ptr(tag,offset)
+    let check = cu_arm_words([0xB100013F + tag * 1024,0x54000061])
+    let pointer = native_word(0x10000000 + (offset - get(0) + 2097152 * (offset < get(0))) * 8)
+    native_word(0xD65F03C0)
+
+// X22 is scalar scratch, X28 the host workspace. Use the AAPCS64
+// parameter registers, plus 3 stack slots for cuLaunchKernel.
+fn cu_arm_bridge(site)
+    let start = put(0,4096)
+    let load = cu_arm_words([0xF94003E9,0xB5000069,0xAA1603E0,0xD65F03C0])
+    let arena = cu_arm_words([0xB100053F,0x54000061,0xF9400380,0xD65F03C0])
+    let ir = cu_arm_ptr(2,4608)
+    let name = cu_arm_ptr(3,2600)
+    let check = native_word(0xF100553F)
+    let bad = native_word(0x54000008 + 8 * (get(12) + 512 + 128 - get(0)))
+    let frame = cu_arm_words([0xD100C3FF,0xA9027BFD,0xD2A00C10,0xF8697A10,0x91400ACA])
+    let registers = cu_arm_words([0xA9400540,0xA9410D42,0xA9421544,0xA9431D46])
+    let stack = cu_arm_words([0xA944314B,0xF940294D,0xA90033EB,0xF9000BED])
+    let call = cu_arm_words([0xD63F0200,0x2A0003E0,0xA9427BFD,0x9100C3FF,0xD65F03C0])
+    write_u32_le(site,0x14000000 + (start - site + 0x10000000) / 4)
+
+fn cu_arm(image: [byte])
+    let entry = read_i64_le(image,24)
+    let site = 512 + 3540
+    if (entry < site + 64) + (entry >= len(image)) + (read_i64_le(image,96) != len(image)) + (read_u32_le(image,site) != 0x910003E9) + (read_u32_le(image,site + 12) != 0xA9BF7BFD)
+        fail "Expected a Linux ARM64 server command with CUDA stub first."
+    else
+        let signature = cu_verify(image,site + 32)
+        let bridge = cu_arm_bridge(get(12) + site)
+        let exits = for i in 0..(len(image) - entry) / 4 with count = 0
+            count + cu_process_exit(image,entry + i * 4)
+        entry
+
+fn cu_process_exit(image: [byte],pos)
+    if read_u32_le(image,pos) == 0xD2800BA8
+        let group = write_u32_le(get(12) + pos,0xD2800BC8)
+        1
+    else
+        0
+
+fn cu_patch(image: [byte],arm)
+    if arm
+        cu_arm(image)
+    else
+        cu_x64(image)
+
+// Stay within the portable compiler's 256-iteration limit. Stop looking
+// as soon as the device image ends, before the ELF header.
+fn cu_separator(start, count)
+    if count <= 256
+        for i in 0..count with found = 0
+            found + (start + i + 1) * (found == 0) * (read(start + i) == 0)
+    else
+        let half = count / 2
+        let first = cu_separator(start,half)
+        if first
+            first
+        else
+            cu_separator(start + half,count - half)
+
+// Trusted compiler output only. A NUL separates PTX and ELF.
+fn main(n)
+    let end = cu_separator(0,n)
+    let prefix = put(12,(4608 + end + 16383) / 16384 * 16384)
+    if (end < 2) + (end > 65536) + (n - end < 3543) + (n - end + prefix > 1048576)
+        fail "Expected a terminated CUDA program followed by an ELF command."
+    else
+        let image = bytes(end,n - end)
+        let arm = read_u32_le(image,16) == 0xB70003
+        if (read_u32_le(image,0) != 0x464C457F) + arm * (len(image) < 4120)
+            fail "Invalid CUDA server image."
+        else
+            let module = write_bytes(4608,bytes(0,end))
+            let copied = write_bytes(get(12),image)
+            let entry = cu_patch(image,arm)
+            cu_image(copied,entry,arm)

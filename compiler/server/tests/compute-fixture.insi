@@ -1,0 +1,15 @@
+// Exactly 1 MiB. Each route visits all 65,536 latencies once in an odd
+// stride permutation. Mean and nearest-rank percentiles are known.
+fn sample(i)
+    let route = i - i / 2 * 2
+    let x = i / 2 * 40503 + 113
+    let ms = x - x / 65536 * 65536
+    let status = 200 + 204 * (ms >= 32768) + 96 * (ms >= 49152)
+    let key = write_u16_le(8 * i,route)
+    let code = write_u16_le(key,status)
+    let latency = write_u16_le(code,ms)
+    write_u16_le(latency,65535)
+
+fn main(n)
+    for i in 0..131072 with end = 0
+        sample(i)

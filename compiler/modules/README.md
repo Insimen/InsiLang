@@ -1,0 +1,180 @@
+# Namespaced modules (build-time)
+
+Split a portable program into named modules and put dependencies before the modules
+that use them. End with `module app` and keep `main` private. Imports resolve at build
+time without a registry, filesystem discovery, or runtime lookup.
+
+```insi
+module number
+fn double(n)
+    n * 2
+export fn score(n)
+    double(n) + 1
+
+module app
+use number
+fn main(n)
+    let written = send(0, number.score(n))
+    1
+```
+
+`fn` is private. `export fn` exposes one function. A caller must declare its
+**direct** dependency with `use` and call `module.function(...)`; imports are
+not transitive. Bare user calls resolve only in the current module. A module
+may have a local function with the same name as another module's function.
+Calls to the current module use the bare name. Portable built-ins keep their
+normal meaning and cannot be redefined. The resolver does not modify strings
+or trailing comments. Whole-line comments and blank lines are omitted.
+
+## Build in one command
+
+On **x86-64 GNU/Linux**, run this from a trusted checkout. It needs Bash, GNU coreutils and awk. No download, manual seed unpacking, intermediate files or target runtime is needed to build.
+
+```sh
+compiler/modules/build -o grade compiler/modules/result.insi examples/modules/{grade,app}.insi
+printf '\052' | ./grade | od -An -tu1       # 0 45
+printf '\176' | ./grade | od -An -tu1       # 7 8
+```
+
+To produce WASI Preview 1 instead, use `--target wasi -o grade.wasm` with the same files. Linux-hosted cross-compilation uses the repository's InsiLang WASI generator; executing the output requires a WASI runtime. The driver detects missing final newlines between files and preserves CRLF source positions. Supply up to 64 regular files in dependency order (the 16-module/64 KiB language limits still apply). The output must be a **new path**; it is published only after a successful compile. Existing outputs, symlinks and source files are never overwritten. Use `--` before filenames that begin with a dash.
+
+A module diagnostic includes its original `file:line:byte-column`. On a portable compiler error, the original `Insi E… at byte …` message is retained and an extra `file:line` is added by [the optional InsiLang source-line index](locations.insi). The native compiler byte offset still refers to the lowered program. Mangling changes column widths, so no original column is claimed for these errors. The build driver is shell orchestration; the resolver, source map and emitters are InsiLang. Its temporary files are removed on exit and no network, package manager or runtime resolver is used.
+
+## Local package and optional lock
+
+Instead of passing each source on the command line, put a plain-text
+`insi.package` next to the source files:
+
+```text
+format 1
+target linux-x64
+source number.insi
+entry app.insi
+```
+
+```sh
+compiler/modules/build --package examples/modules/package/insi.package -o answer
+./answer | od -An -tu1  # 42
+compiler/modules/build --package examples/modules/package/insi.package --write-lock -o insi.lock
+compiler/modules/build --package examples/modules/package/insi.package --locked insi.lock -o locked-answer
+cmp answer locked-answer
+```
+
+The first two directives are `format 1` and `target linux-x64` (or
+`target wasi`). List zero or more `source` files in dependency order, then
+exactly one `entry`. Each file supplies one module; only the entry supplies
+`module app`. Paths refer to the manifest's directory, not the shell's
+working directory. Paths are case-sensitive ASCII relative paths up to
+192 bytes ending in `.insi`. A path component starts with a letter, digit,
+or underscore and can also contain dots and hyphens after that. Absolute
+paths, parent navigation, symlinks, duplicates, shell expressions and globs
+are not accepted. Use one ASCII space after a directive; empty lines and
+full-line `#` comments are allowed. LF, CRLF, and no final newline all work.
+The manifest fits 16 KiB and 64 path rows; the resolver still applies its own
+16-module, 256-function and 64 KiB limits.
+
+`--write-lock` emits a lock only after a successful real build. It refuses
+to replace an existing lock. `--locked` compares the lock against the exact
+manifest bytes, path order, original source snapshots, decoded seed and
+selected build/compiler files (including the WASI generator for that target).
+The lock contains no absolute paths and the same tracked inputs produce
+identical output after moving the package directory. Edits to content, target,
+toolchain inputs, or even manifest formatting require a new lock. Think of
+it as a checksum of selected inputs in a trusted checkout, not a signature
+or a security sandbox. There is no network, installation, registry,
+transitive dependency solver, version selection or package publishing.
+A parser error retains `PKG <code> <line>` plus the manifest location:
+
+| Code | Meaning |
+| --- | --- |
+| 10 | Manifest exceeds 16 KiB |
+| 11 | Unrecognized directive or non-ASCII manifest bytes |
+| 12 | Duplicate or out-of-order directive, or unsupported format |
+| 13 | Invalid local source path |
+| 14 | More than 64 source and entry rows |
+| 15 | Duplicate path |
+| 16 | Unsupported build target |
+| 17 | Missing entry or required header |
+
+Module and portable compiler diagnostics are preserved just as in the direct
+build. The [package test](test-package) runs both target outputs, tests
+changed source and toolchain bytes, and checks that malformed manifests,
+symlinks and failed builds do not publish artifacts.
+
+## Manual build on other hosts
+
+Here is the underlying pipeline, shown for a native executable seed and a host that can run its output. Object-based Apple seeds must first be linked as described in [compiler targets](../targets/README.md). Set `$ic` to the absolute path of the verified compiler and run from the repository root:
+
+```sh
+set -euo pipefail
+work=$(mktemp -d)
+cat stdlib/native/io.insi compiler/modules/modules.insi | "$ic" > "$work/resolve"
+chmod 700 "$work/resolve"
+cat compiler/modules/result.insi examples/modules/grade.insi examples/modules/app.insi |
+    "$work/resolve" > "$work/program.insi"
+"$ic" < "$work/program.insi" > "$work/grade"
+chmod 700 "$work/grade"
+printf '\052' | "$work/grade" | od -An -tu1  # 0 45: success
+printf '\176' | "$work/grade" | od -An -tu1  # 7 8: error 7, fallback 8
+```
+
+Direct pipelines do not insert separators; keep the compiler step because the resolver is not the type checker. A single bundled
+stdin stream is required, so insert a line break between files. No network or
+filesystem resolution occurs in the program. The unmodified portable compiler checks the lowered source and emits the program. Without the one-command driver you see its original diagnostics only; the build-time source-line index does not map runtime traps. View-returning
+functions must still appear before use. Keep the ordinary compiler path for
+flat programs and target-specific server intrinsics.
+
+## Integer results
+
+[The optional result module](result.insi) provides `result.ok(value)`,
+`result.err(positive_code)`, `result.is_ok(r)`, `result.code(r)`, and
+`result.value_or(r, fallback)`. This makes an expected failure a normal value
+instead of a process exit. The two-word data layouts are `[0, value]` and
+`[positive_code, 0]`; the accessors check their shape and tags. Malformed records
+are programmer errors and fail before stdout drains. The values are immutable
+integer vectors with two lanes plus a length word in the existing invocation
+arena, not a generic sum type or a new allocator. This library does not
+implement exceptions, unwinding or catching runtime traps.
+
+## Contract and diagnostics
+
+Input and generated source each fit 65,536 bytes. At most 16 modules, 256
+functions total and 44 bytes per function name leave room for deterministic
+compiler identifiers. Module and other identifiers fit the underlying 48-byte
+name limit. Module names and function names are case sensitive. The input is
+ASCII-syntax source; bytes inside comments/literals remain subject to native
+compiler rules. Declarations, `use` and `module` directives start at column
+zero; put qualified names together (no spaces around the dot). Directives can
+have trailing spaces or a line comment. Place imports before the first function
+of each module. Forward imports and cycles are rejected by dependency-first
+order. Only `app` may define `main`; it may not export it. No filesystem paths,
+re-exports, aliases, automatic topological sorting, or generic types.
+
+Module diagnostics write `MOD <code> <offset>\n` to stderr, exit 2, and
+publish no stdout. Both fields are decimal; the offset is a zero-based input
+byte (EOF for missing entry or exhausted output budget).
+
+| Code | Meaning |
+| --- | --- |
+| 10 | Invalid/oversized identifier |
+| 11 | Malformed directive, declaration, qualified call, or literal |
+| 20 | Duplicate module, too many modules, or module follows app |
+| 21 | Unknown, repeated, later, self, or misplaced import |
+| 22 | Invalid, reserved, duplicate, or excessive function declaration |
+| 23 | Missing application module or entry |
+| 30 | Qualified target not directly imported |
+| 31 | Qualified symbol not exported by that module |
+| 32 | Unknown unqualified function |
+| 40 | Lowered source would exceed the portable source limit |
+
+The resolver indexes declarations and direct-import edges before transforming
+any function bodies. Function symbols lower to `M01_name`, `M02_name`, etc.,
+in the declared module order. `main` is retained. No resolver code or namespace
+tables are linked into the generated app; the namespace feature is not a runtime
+permission/security sandbox. On pinned Linux x64, the resolver is 11,221 bytes;
+the example is 1,671 bytes. The WASI forms are 8,588 and 2,680 bytes. These are
+file sizes, not peak RAM or speed claims. Both targets emitted byte-identical
+flat source in testing.
+
+[CI regression checks](../../.github/workflows/module-resolver.yml) use the native
+seed. [Driver checks](test-build) also execute a cross-compiled WASI program. There is no package registry or implicit module discovery. The standalone seed still accepts flat source, not `module` directly; the driver is an integration layer, not a regenerated seed. Other host drivers and an original-column map for type errors are not yet supplied.

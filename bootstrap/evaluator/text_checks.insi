@@ -1,0 +1,11 @@
+fn heading(value) -> text
+    "InsiLang ready"
+
+fn blank(value) -> text
+    ""
+
+fn note(value) -> text
+    if value >= 1
+        "ready"
+    else
+        fail "Value must be positive."

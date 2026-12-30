@@ -1,0 +1,42 @@
+// Public sample inventory, priced per day in integer cents. Never a payment.
+fn directory_heading(unused) -> text
+    "Fieldwork gear library"
+
+fn directory_count(unused)
+    4
+
+fn directory_page_size(unused)
+    2
+
+fn gear_record(column, slug: [byte], title: [byte], description: [byte]) -> [byte]
+    if column == 0
+        slug
+    else
+        if column == 1
+            title
+        else
+            description
+
+fn directory_field(row, column) -> [byte]
+    if row == 0
+        gear_record(column, "tripod", "Travel tripod", "For field photography.")
+    else
+        if row == 1
+            gear_record(column, "recorder", "Stereo recorder", "Microphone & windscreen.")
+        else
+            if row == 2
+                gear_record(column, "lamp", "Camp lantern", "A rechargeable work light.")
+            else
+                gear_record(column, "scope", "Spotting scope", "For remote wildlife observation.")
+
+fn gear_daily_cents(row)
+    if row == 0
+        425
+    else
+        if row == 1
+            750
+        else
+            if row == 2
+                180
+            else
+                920

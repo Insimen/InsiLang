@@ -1,0 +1,128 @@
+// Query names are matched literally, before decoding any value.
+// Inspect at most 64 fields. Duplicate lookups fail closed.
+fn query_pick(source: [byte], name: [byte], start, end, previous)
+    let eq = find8(source, start, end, 61)
+    if same8(bytes(start, eq - start), name, 0)
+        if previous
+            -1
+        else
+            (eq + (eq < end)) * 65536 + end
+    else
+        previous
+
+fn query_scan(source: [byte], name: [byte], start, count, result)
+    let stop = get(65524)
+    if start >= stop
+        result
+    else
+        if (count >= 64) + (result < 0)
+            -1
+        else
+            let end = find8(source, start, stop, 38)
+            let next = query_pick(source, name, start, end, result)
+            query_scan(source, name, end + 1, count + 1, next)
+
+fn query_location(name: [byte])
+    query_scan(bytes(0, get(65524)), name, get(65523), 0, 0)
+
+fn query_view(location) -> [byte]
+    if location <= 0
+        bytes(0, 0)
+    else
+        let start = location / 65536
+        bytes(start, location - start * 65536 - start)
+
+fn query_value(name: [byte]) -> [byte]
+    query_view(query_location(name))
+
+fn query_number(name: [byte], maximum)
+    decimal_up_to(query_value(name), maximum)
+
+fn query_hex(digit)
+    let letter = view_lower(digit)
+    if (digit >= 48) * (digit <= 57)
+        digit - 48
+    else
+        if (letter >= 97) * (letter <= 102)
+            letter - 87
+        else
+            -1
+
+fn query_octet(data: [byte], i)
+    let byte = at(data, i)
+    if byte == 37
+        if i + 2 >= len(data)
+            -1
+        else
+            let high = query_hex(at(data, i + 1))
+            let low = query_hex(at(data, i + 2))
+            if (high < 0) + (low < 0)
+                -1
+            else
+                high * 16 + low
+    else
+        byte - 11 * (byte == 43)
+
+// Percent escapes may straddle fold boundaries. Pack the skip length
+// into the low two bits and keep one UTF-8 scanner state across blocks.
+fn query_step(source: [byte], i, state)
+    if state < 0
+        -1
+    else
+        let value = state / 4
+        if 4 * value != state
+            state - 1
+        else
+            let byte = query_octet(source, i)
+            if byte <= 0
+                -1
+            else
+                4 * utf8_step(value, byte) + 2 * (at(source, i) == 37)
+
+fn query_validate(source: [byte], start, count, previous)
+    if count <= 256
+        for i in 0..count with state = previous
+            query_step(source, start + i, state)
+    else
+        let half = count / 2
+        let middle = query_validate(source, start, half, previous)
+        query_validate(source, start + half, count - half, middle)
+
+fn query_valid(data: [byte])
+    let n = len(data)
+    if span8(data, 0, n, 1, 127) == n && find8(data, 0, n, 37) == n
+        1
+    else
+        let state = query_validate(data, 0, n, 0)
+        (state >= 0) * (state == state / 32 * 32)
+
+fn query_emit(source: [byte], i, state, mode)
+    let index = state / 4
+    if state != 4 * index
+        state - 1
+    else
+        let end = web_byte(index, query_octet(source, i), mode)
+        4 * end + 2 * (at(source, i) == 37)
+
+fn query_write(source: [byte], start, count, previous, mode)
+    if count <= 256
+        for i in 0..count with state = previous
+            query_emit(source, start + i, state, mode)
+    else
+        let half = count / 2
+        let middle = query_write(source, start, half, previous, mode)
+        query_write(source, start + half, count - half, middle, mode)
+
+fn write_query_json(index, data: [byte])
+    if query_valid(data)
+        let start = write_byte(index, 34)
+        let end = query_write(data, 0, len(data), start * 4, 1)
+        write_byte(end / 4, 34)
+    else
+        fail "Invalid encoded text."
+
+fn write_query_html(index, data: [byte])
+    if query_valid(data)
+        query_write(data, 0, len(data), index * 4, 0) / 4
+    else
+        fail "Invalid encoded text."

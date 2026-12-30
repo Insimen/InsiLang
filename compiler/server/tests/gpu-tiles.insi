@@ -1,0 +1,88 @@
+// Build with compiler/gpu/tiles.insi and the server compiler. This
+// independent CPU transport checks layout and counts only. It never
+// loads a driver or executes SPIR-V.
+fn gpu_check_pair(index, dst, weights, src, rows, width, pitch)
+    let t = index / rows
+    let r = index - t * rows
+    st(dst + t * pitch + r, fdot(weights + r * width, src + t * width, width))
+
+fn gpu_check_stride(high, rows, tokens)
+    if high
+        if (high < 0x40000000 + rows) + (high > 0x50000000) + (tokens < 2)
+            fail "Invalid output pitch."
+        else
+            high - 0x40000000
+    else
+        rows
+
+fn gpu_submit(dst, weights, src, rows, width, shape)
+    let high = shape / 4294967296
+    let tokens = shape - high * 4294967296
+    let pitch = gpu_check_stride(high, rows, tokens)
+    let limit = get(40)
+    let oversized = (tokens * width > limit) + (rows * width > limit) + (rows * tokens > limit)
+    if oversized + (tokens < 1) + (rows < 1) + (width < 1)
+        fail "Invalid device allocation."
+    else
+        let submitted = put(41, get(41) + 1)
+        let transfers = put(42, get(42) + rows * width)
+        if get(43)
+            0
+        else
+            for i in 0..rows * tokens with done = 0
+                gpu_check_pair(i, dst, weights, src, rows, width, pitch)
+
+fn gpu_compare(i, dst, src, rows, width)
+    let t = i / rows
+    let r = i - t * rows
+    let expected = st(dst - 2, fdot(3 + r * width, src + t * width, width))
+    if raw(dst - 2) != raw(dst + i)
+        fail "Unexpected strided output."
+    else
+        1
+
+fn gpu_reset(limit, count_only)
+    let budget = put(40, limit)
+    let calls = put(41, 0)
+    let transferred = put(42, 0)
+    put(43, count_only)
+
+fn gpu_check_layout(rows, width, batch, limit, expected)
+    let mode = gpu_reset(limit, 0)
+    let src = 8 + rows * width
+    let dst = src + batch * width + 4
+    let end = dst + rows * batch
+    let random = randf(0, end + 1, 19, real(1))
+    let left = raw(dst - 1)
+    let right = raw(end)
+    let calls = gpu_tiles(dst, 3, src, rows, width, batch, limit)
+    let matches = for i in 0..rows * batch with passed = 0
+        passed + gpu_compare(i, dst, src, rows, width)
+    if (calls != expected) + (get(41) != expected) + (matches != rows * batch) + (raw(dst - 1) != left) + (raw(end) != right)
+        fail "Unexpected dispatch count or overwritten sentinel."
+    else
+        1
+
+// Actual projection shape of the 1.1B parameter test with 128 tokens.
+// Count scheduled transfers without allocating or multiplying the data.
+fn gpu_check_plan(rows, width)
+    let mode = gpu_reset(4194304, 1)
+    let src = rows * width
+    let dst = src + 128 * width
+    let end = llm_batch(dst, 0, src, rows, width, 128, 1, 0)
+    if (end != dst + 128 * rows) + (get(41) != 4) + (get(42) != 16777216)
+        fail "Repeated weight transfer."
+    else
+        1
+
+fn main(n)
+    let memory = arena(4300000)
+    let whole = gpu_check_layout(3, 2, 2, 8, 1)
+    let tails = gpu_check_layout(8, 5, 7, 19, 9)
+    let thin = gpu_check_layout(1, 2, 10, 8, 3)
+    let output = gpu_check_layout(9, 1, 11, 10, 11)
+    let single = gpu_check_layout(19, 3, 1, 15, 4)
+    let large = gpu_check_layout(2049, 2048, 5, 4194304, 2)
+    let up = gpu_check_plan(8192, 2048)
+    let down = gpu_check_plan(2048, 8192)
+    write_lf(write_bytes(0, "GPU tile checks passed"))

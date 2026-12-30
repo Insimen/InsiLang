@@ -1,0 +1,3 @@
+fn count(item)
+    let doubled = item + item
+    doble + 1

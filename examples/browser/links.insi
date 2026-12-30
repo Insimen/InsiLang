@@ -1,0 +1,38 @@
+// Read one absolute document URL, LF, then UTF-8 HTML. Emit a bounded
+// navigation manifest. No link is fetched. Slots 0..2 are private.
+fn browser_candidate(pos,node)
+    let first = html_attr_start(node,"href")
+    let raw = html_attr(node,"href")
+    let length = len(raw)
+    // This path handles literal URLs. Reject ambiguous character
+    // references instead of treating an encoded scheme as a local path.
+    if (first < 0) + (length > 2048) + (view_search(raw,0,length,38) != length)
+        pos
+    else
+        let end = url_resolve(pos + 2,0,get(0),first,length)
+        if end
+            let kind = send(pos,69 + 14 * url_same_origin(0))
+            let separator = send(pos + 1,9)
+            write_lf(end)
+        else
+            pos
+
+fn browser_next(pos,node)
+    if node
+        let saved = put(1,browser_candidate(pos,node))
+        html_link(node)
+    else
+        0
+
+fn main(n)
+    let split = put(0,view_find(bytes(0,n),0,n,10))
+    if (split == n) + (url_https(0,split) == 0)
+        fail "Expected an HTTPS document URL and LF."
+    else
+        let root = html_parse(split + 1,n - split - 1)
+        let done = for i in 0..192 with node = html_link(0)
+            browser_next(get(1),node)
+        if done
+            fail "Too many links for one navigation manifest."
+        else
+            get(1)

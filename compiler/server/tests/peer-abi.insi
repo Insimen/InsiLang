@@ -1,0 +1,49 @@
+// An isolated ELF test fixture with deterministic return values.
+// It only checks the native calling convention and contains no tensor
+// implementation. Never place it on a production library search path.
+fn probe_pair(pos,a,b)
+    write_i64_le(write_i64_le(pos,a),b)
+
+fn probe_symbol(i, pos, arm)
+    let symbol = write_i64_le(768 + 24 * i,0x1001200000000 + pos - 1920)
+    let address = write_i64_le(776 + 24 * i,2560 + 16 * i)
+    let chain = write_u32_le(652 + i * 4,(i + 1) * (i != 21))
+    let code = probe_return(2560 + 16 * i,i,arm)
+    cuda_name(pos,i)
+
+fn probe_return(pos,i,arm)
+    // Return the function index plus the last of eleven arguments.
+    if arm
+        let load = write_u32_le(pos,0xB94013E0)
+        let add = write_u32_le(load,0x11000000 + i * 1024)
+        write_u32_le(add,0xD65F03C0)
+    else
+        let load = write_u32_le(pos,0x2824448B)
+        let add = write_u32_le(load,0xC300C083 + i * 65536)
+        add
+
+fn probe_headers(arm)
+    let magic = probe_pair(0,0x10102464C457F,0)
+    let machine = probe_pair(16,0x1003E0003 + arm * 0x790000,0)
+    let offsets = probe_pair(32,64,0)
+    let counts = probe_pair(48,0x38004000000000,2)
+    let text = probe_pair(64,0x500000001,0)
+    let size = probe_pair(96,3072,3072)
+    let align = write_i64_le(112,16384)
+    let dynamic = probe_pair(120,0x400000002,456)
+    let base = probe_pair(dynamic,456,456)
+    let length = probe_pair(base,96,96)
+    write_i64_le(length,8)
+
+fn main(n)
+    let arm = n == 1
+    let headers = probe_headers(arm)
+    let hash = probe_pair(640,0x1600000001,1)
+    let end = for i in 1..22 with pos = 1921
+        probe_symbol(i,pos,arm)
+    let lookup = probe_pair(456,4,640)
+    let names = probe_pair(lookup,5,1920)
+    let symbols = probe_pair(names,6,768)
+    let length = probe_pair(symbols,10,end - 1920)
+    let stride = probe_pair(length,11,24)
+    3072

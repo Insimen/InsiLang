@@ -1,0 +1,5 @@
+fn normalize_tag(source: [byte]) -> [int]
+    let first = ascii_trim_start(source)
+    let width = ascii_trim_end(source, first) - first
+    for index in 0..width
+        ascii_lower(at(source, first + index))

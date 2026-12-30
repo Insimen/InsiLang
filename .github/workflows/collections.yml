@@ -1,0 +1,93 @@
+name: Fixed-capacity collections
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/collections.yml'
+      - 'compiler/seeds/**'
+      - 'compiler/tests/collections-*'
+      - 'examples/collections/**'
+      - 'stdlib/collections/**'
+      - 'stdlib/native/io.insi'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  collections:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    timeout-minutes: 4
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Exercise collisions, deletion, wrapping, ordering and scratch boundaries
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          tr a-f A-F < "compiler/seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+          grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 "$seed"
+          cat stdlib/collections/{map,queue,heap}.insi > collections.insi
+          cat stdlib/native/io.insi collections.insi compiler/tests/collections-suite.insi | "./$seed" > suite
+          cat collections.insi compiler/tests/collections-errors.insi | "./$seed" > errors
+          cat stdlib/native/io.insi collections.insi examples/collections/activity.insi | "./$seed" > activity
+          chmod 700 suite errors activity
+          wc -c suite errors activity
+          ./suite < /dev/null | grep -Fx 'Collections checks passed'
+          for case in {A..V}; do
+            result=0
+            printf '%s' "$case" | ./errors > unexpected 2> diagnostic || result=$?
+            test "$result" = 2
+            test ! -s unexpected
+          done
+      - name: Check rolling activity and top three users
+        run: |
+          set -euo pipefail
+          ./activity < /dev/null | grep -Fx 'peak=0'
+          printf '\001\000\002\000\003\000\004\000\004\000\003\000\005\000\003\000' | ./activity > small
+          printf 'peak=5\n3=3\n4=2\n5=1\n' | cmp - small
+          { head -c 2048 /dev/zero; printf '\001\000\377\377\001\000\002\000'; } | ./activity > wrapped
+          printf 'peak=4\n0=1020\n1=2\n65535=1\n' | cmp - wrapped
+          { printf '\001\000'; head -c 65534 /dev/zero; } | ./activity > full
+          printf 'peak=2\n0=1024\n' | cmp - full
+          result=0
+          printf x | ./activity > unexpected 2> diagnostic || result=$?
+          test "$result" = 2
+          test ! -s unexpected
+      - name: Compare the monotonic deque with a direct scan on identical binary streams
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          cat stdlib/collections/queue.insi examples/collections/window-max.insi | "./$seed" > window
+          "./$seed" < compiler/tests/collections-reference.insi > reference
+          "./$seed" < compiler/tests/collections-fixture.insi > fixture
+          chmod 700 window reference fixture
+          for width in 1 2 3 17 127 255 256; do
+            printf "\\$(printf '%03o' "$((width - 1))")" | ./fixture > input
+            ./reference < input > expected
+            ./window < input | cmp - expected
+            test "$(wc -c < expected)" = "$((65536 - width))"
+          done
+          printf '\002\005\003' | ./window | cmp - /dev/null
+          printf '\002\005\003\001\004\004\006' | ./window > result
+          printf '\005\004\004\006' | cmp - result
+          { printf '\377'; for i in {255..0} 255; do printf "\\$(printf '%03o' "$i")"; done; } | ./window > result
+          printf '\377\377' | cmp - result

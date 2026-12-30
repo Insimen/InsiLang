@@ -1,0 +1,43 @@
+// Every worker writes complete rows for all tokens. Reuse a weight row
+// while it is hot and fork only once per batch of projections.
+fn llm_row(dst, w, src, rows, width, batch, packed)
+    if packed
+        for t in 0..batch with value = 0
+            st(dst + t * rows,bdot(w,src + t * width,width))
+    else
+        if batch == 1
+            st(dst,fdot(w,src,width))
+        else
+            for t in 0..batch with value = 0
+                st(dst + t * rows,fdot(w,src + t * width,width))
+
+fn llm_rows(dst, weights, src, rows, width, batch, count, packed)
+    let stride = width / (1 + packed)
+    for row in 0..count with end = 0
+        llm_row(dst + row,weights + row * stride,src,rows,width,batch,packed)
+
+fn llm_batch(dst, weights, src, rows, width, batch, workers, packed)
+    if (workers < 1) + (workers > 16) + (rows < 1) + (width < 1) + (batch < 1) + (packed < 0) + (packed > 1)
+        fail "Invalid matrix dimensions or worker count."
+    else
+        let work = rows * width
+        let end = dst + rows * batch
+        let overlap_a = (dst < weights + work / (1 + packed)) * (weights < end)
+        let overlap_b = (dst < src + width * batch) * (src < end)
+        if overlap_a + overlap_b
+            fail "Output overlaps a matrix input."
+        else
+            if (workers == 1) + (work < 262144) + (rows < workers)
+                let stored = llm_rows(dst,weights,src,rows,width,batch,rows,packed)
+                end
+            else
+                let id = launch(workers)
+                let start = rows * id / workers
+                let stop = rows * (id + 1) / workers
+                let w = weights + start * width / (1 + packed)
+                let stored = llm_rows(dst + start,w,src,rows,width,batch,stop - start,packed)
+                let waited = join(id)
+                end
+
+fn matvec(dst, weights, src, rows, width, workers)
+    llm_batch(dst,weights,src,rows,width,1,workers,0)

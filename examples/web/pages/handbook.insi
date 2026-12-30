@@ -1,0 +1,66 @@
+// Site data and route selection are application-owned. The page helpers
+// only render escaped element text and canonical internal links.
+fn handbook_home(status)
+    let page = page_open(http_begin(status, 2), "Field guide")
+    let intro = page_paragraph(page, "Choose a topic.")
+    let first = page_link(copy8(intro, "<ul><li>"), "/guides/requests", "Requests & responses")
+    let next = page_link(copy8(first, "</li><li>"), "/guides/storage", "Storage")
+    http_finish(page_close(copy8(next, "</li></ul>")))
+
+fn handbook_detail(status, title: [byte], description: [byte])
+    let page = page_open(http_begin(status, 2), title)
+    let body = page_paragraph(page, description)
+    http_finish(page_close(page_link(body, "/", "All topics")))
+
+fn handbook_show(id)
+    if id == 1
+        handbook_home(200)
+    else
+        if id == 2
+            handbook_detail(200, "Requests & responses", "Write a handler, then return a response.")
+        else
+            if id == 3
+                handbook_detail(200, "Storage", "Keep durable data separate from request state.")
+            else
+                handbook_detail(404, "Topic not found", "Return to the guide to choose a topic.")
+
+fn handbook_slug_id(slug: [byte])
+    if text_is(slug, "requests")
+        2
+    else
+        if text_is(slug, "storage")
+            3
+        else
+            0
+
+fn handbook_dispatch(id, method)
+    if id == 0
+        handbook_show(0)
+    else
+        let allowed = rest_methods(67)
+        if method == 7
+            rest_empty(204, 0)
+        else
+            if method > 2
+                rest_problem(405)
+            else
+                handbook_show(id)
+
+fn handbook_route(method)
+    if http_path_is("/")
+        handbook_dispatch(1, method)
+    else
+        if rest_route("/guides/:topic")
+            handbook_dispatch(handbook_slug_id(rest_part(1)), method)
+        else
+            handbook_show(0)
+
+fn main(n)
+    let status = rest_parse(n)
+    if status == 0
+        0
+    else
+        if status != 200
+            rest_problem(status)
+        else
+            handbook_route(get(65520))

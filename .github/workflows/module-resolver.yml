@@ -1,0 +1,62 @@
+name: Bounded module resolution
+on:
+  pull_request:
+    paths: ['compiler/modules/**', 'examples/modules/**', 'compiler/seeds/**', 'compiler/core.insi', 'compiler/targets/wasm.insi', 'stdlib/native/io.insi', '.github/workflows/module-resolver.yml']
+  push:
+    branches: [main]
+    paths: ['compiler/modules/**', 'examples/modules/**', 'compiler/seeds/**', 'compiler/core.insi', 'compiler/targets/wasm.insi', 'stdlib/native/io.insi', '.github/workflows/module-resolver.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  modules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify, lower, compile and exercise a namespaced application
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          tr a-f A-F < compiler/seeds/insic-linux-x64.hex | basenc --base16 --decode > "$d/insic-linux-x64"
+          grep -F '  insic-linux-x64' compiler/seeds/SHA256SUMS | (cd "$d" && sha256sum -c)
+          chmod 700 "$d/insic-linux-x64"
+          cat stdlib/native/io.insi compiler/modules/modules.insi | "$d/insic-linux-x64" > "$d/resolve"
+          chmod 700 "$d/resolve"
+          cat compiler/modules/result.insi examples/modules/{grade,app}.insi > "$d/bundle"
+          "$d/resolve" < "$d/bundle" > "$d/flat"
+          sed 's/$/\r/' "$d/bundle" | "$d/resolve" | cmp "$d/flat" -
+          "$d/insic-linux-x64" < "$d/flat" > "$d/grade"
+          chmod 700 "$d/grade"
+          printf '\052' | "$d/grade" | cmp - <(printf '\000\055')
+          printf '\176' | "$d/grade" | cmp - <(printf '\007\010')
+          reject() {
+            local code=$1 src=$2 rc=0
+            printf '%b' "$src" | "$d/resolve" > "$d/out" 2> "$d/err" || rc=$?
+            test "$rc" = 2; test ! -s "$d/out"
+            grep -Ex "MOD $code [0-9]+" "$d/err"
+          }
+          app='module app\nfn main(n)\n    n\n'
+          lib='module lib\nexport fn visible(n)\n    n\nfn hidden(n)\n    n\n'
+          reject 10 "module 9wrong\n$app"
+          reject 11 "module bad extra\n$app"
+          reject 20 "module a\nmodule a\n$app"
+          reject 21 "module a\nuse later\n$app"
+          reject 22 "module app\nfn main(n)\n    n\nfn main(n)\n    0\n"
+          reject 23 'module withoutapp\n'
+          reject 30 "${lib}module app\nfn main(n)\n    lib.visible(n)\n"
+          reject 31 "${lib}module app\nuse lib\nfn main(n)\n    lib.hidden(n)\n"
+          reject 32 'module app\nfn main(n)\n    missing(n)\n'
+          # Input fits; the per-function namespace prefix would exceed output budget.
+          { printf 'module app\nfn x(n)\n    n\nfn main(n)\n    x(n)'; for ((i=0; i<7500; i++)); do printf ' + x(n)'; done; printf '\n'; } > "$d/long"
+          rc=0
+          "$d/resolve" < "$d/long" > "$d/out" 2> "$d/err" || rc=$?
+          test "$rc" = 2; test ! -s "$d/out"
+          grep -Ex 'MOD 40 [0-9]+' "$d/err"
+      - name: Build from files with one command and verify diagnostics and publication guards
+        run: bash compiler/modules/test-build
+      - name: Build local packages with deterministic source and toolchain locks
+        run: bash compiler/modules/test-package

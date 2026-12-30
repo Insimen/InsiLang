@@ -1,0 +1,266 @@
+// Link an ARM64 model core to a caller-supplied OpenCL driver table.
+// Slot 0 is the emission cursor, 1 the error table and 2 the IL offset.
+// x28 is the caller workspace throughout. See arm.md for the ABI.
+fn ac_op(value)
+    put(0,write_u32_le(get(0),value))
+
+fn ac_code(words: [int])
+    for i in 0..len(words) with end = get(0)
+        ac_op(at(words,i))
+
+fn ac_delta(at_byte, dest, modulus)
+    let words = (dest - at_byte) / 4
+    words + modulus * (words < 0)
+
+fn ac_branch(site, dest)
+    write_u32_le(site,0x14000000 + ac_delta(site,dest,0x4000000))
+
+fn ac_jump(dest)
+    put(0,ac_branch(get(0),dest))
+
+fn ac_adr(reg, dest)
+    ac_op(0x10000000 + ac_delta(get(0),dest,0x80000) * 32 + reg)
+
+fn ac_imm(reg, value)
+    ac_op(0xD2800000 + value * 32 + reg)
+
+fn ac_load(reg, offset)
+    ac_op(0xF9400380 + offset * 128 + reg)
+
+fn ac_save(reg, offset)
+    ac_op(0xF9000380 + offset * 128 + reg)
+
+fn ac_address(reg, offset)
+    ac_op(0x91000380 + offset * 1024 + reg)
+
+fn ac_driver(reg, index)
+    let table = ac_load(reg,96)
+    ac_op(0xF9400000 + index * 1024 + reg * 33)
+
+fn ac_call(index)
+    let address = ac_driver(16,index)
+    ac_op(0xD63F0200)
+
+// Return through the common trap and epilogue on every failure. This
+// also releases objects created before a failed partial initialization.
+fn ac_error(id)
+    let status = ac_imm(9,id)
+    let save = ac_save(9,104)
+    ac_jump(128)
+
+fn ac_fail_if(op, status)
+    let dest = get(1) + 12 * (status - 4)
+    ac_op(op + ac_delta(get(0),dest,0x80000) * 32)
+
+fn ac_handle(index, offset, status)
+    let call = ac_call(index)
+    let failed = ac_fail_if(0xB4000000,status)
+    ac_save(0,offset)
+
+fn ac_check(index, status)
+    let call = ac_call(index)
+    ac_fail_if(0x35000000,status)
+
+// Clear only the bridge state. Preserve the supplied API pointer.
+// The first instruction in the run entry remains the frame save.
+fn ac_entry(n)
+    let enter = ac_branch(4,get(0))
+    let save = ac_op(0xA9BF53F3)
+    let clear = for i in 13..35 with end = 0
+        ac_op(0xF900001F + i * 1024)
+    ac_jump(8)
+
+// Verify the packed K register against the checked argument on
+// the caller stack (64-byte bridge frame, then offset 16). Older
+// cores used x5 for the batch and must never submit that as K.
+fn ac_validate_width(n)
+    let original = ac_code([0xF9402BE8,0xEB05011F])
+    ac_fail_if(0x54000001,4)
+
+// The runtime checked the input, weights and strided output ranges
+// before branching here. Convert lane offsets and lengths to bytes.
+fn ac_shape(n)
+    let arena = ac_load(9,0)
+    let addresses = ac_code([0x8B000920,0x8B010921,0x8B020922])
+    let input = ac_save(2,232)
+    let weights = ac_save(1,240)
+    let output = ac_save(0,248)
+    let columns = ac_save(3,152)
+    let tokens = ac_save(6,160)
+    let width = ac_save(5,168)
+    let scale = ac_code([0xD37EF4E7,0xD37EF463,0xD37EF54A,0xD37EF56B,0x9B037CCC])
+    let bytes_a = ac_save(10,256)
+    let bytes_b = ac_save(11,264)
+    let bytes_c = ac_save(12,272)
+    let pitch = ac_save(7,176)
+    let region = ac_save(3,184)
+    let height = ac_save(6,192)
+    ac_depth(0)
+
+fn ac_depth(n)
+    let one = ac_imm(0,1)
+    ac_save(0,200)
+
+fn ac_table_field(i)
+    let field = ac_op(0xF9400209 + i * 1024)
+    ac_fail_if(0xB4000009,4)
+
+fn ac_create(length)
+    let table = ac_load(16,96)
+    let present = ac_fail_if(0xB4000010,4)
+    let valid = for i in 0..13 with end = 0
+        ac_table_field(i)
+    let context = ac_driver(0,1)
+    let module = ac_adr(1,get(2))
+    let size = ac_imm(2,length)
+    let unused = ac_imm(3,0)
+    ac_handle(3,112,6)
+
+fn ac_compile(length)
+    let create = ac_create(length)
+    let program = ac_load(0,112)
+    let count = ac_imm(1,1)
+    let device = ac_load(2,96)
+    let empty = ac_code([0xD2800003,0xD2800004,0xD2800005])
+    let build = ac_check(4,6)
+    let handle = ac_load(0,112)
+    let name = ac_adr(1,get(2) + 4080)
+    let unused = ac_imm(2,0)
+    ac_handle(5,120,6)
+
+fn ac_cached(length)
+    let loaded = ac_load(0,120)
+    let skip = ac_op(0) - 4
+    let built = ac_compile(length)
+    write_u32_le(skip,0xB5000000 + ac_delta(skip,built,0x80000) * 32)
+
+fn ac_pointer(index)
+    if index == 2
+        ac_imm(3,0)
+    else
+        ac_load(3,232 + index * 8)
+
+fn ac_buffer(index)
+    let context = ac_driver(0,1)
+    let flags = ac_imm(1,2 + 34 * (index != 2))
+    let bytes = ac_load(2,256 + index * 8)
+    let host = ac_pointer(index)
+    let unused = ac_imm(4,0)
+    ac_handle(6,128 + index * 8,7)
+
+fn ac_argument(index, offset)
+    let kernel = ac_load(0,120)
+    let id = ac_imm(1,index)
+    let size = ac_imm(2,8)
+    let pointer = ac_address(3,offset)
+    ac_check(7,8)
+
+fn ac_bind(n)
+    let buffers = for i in 0..3 with end = 0
+        ac_buffer(i)
+    let matrices = for i in 0..3 with end = 0
+        ac_argument(i,128 + i * 8)
+    let width = ac_argument(3,168)
+    ac_argument(4,152)
+
+fn ac_dispatch(n)
+    // Keep the bound width and readback pitch. A single work item
+    // produces every probability in its row for operation 10.
+    let width = ac_load(5,168)
+    let softmax = ac_code([0xD360FCA5,0xF10028BF,0x54000061,0xD2800025])
+    let one = ac_save(5,152)
+    let queue = ac_driver(0,2)
+    let kernel = ac_load(1,120)
+    let dim = ac_imm(2,2)
+    let origin = ac_imm(3,0)
+    let axes = ac_address(4,152)
+    let empty = ac_code([0xD2800005,0xD2800006,0xD2800007,0xF90003FF])
+    ac_check(8,9)
+
+// clEnqueueReadBufferRect uses eight register and six stack arguments.
+// Keep the source packed and transfer directly to the final host stride.
+fn ac_receive(n)
+    let queue = ac_driver(0,2)
+    let output = ac_load(1,144)
+    let blocking = ac_imm(2,1)
+    let origin_a = ac_address(3,208)
+    let origin_b = ac_address(4,208)
+    let region = ac_address(5,184)
+    let zero = ac_code([0xD2800006,0xD2800007])
+    let pitch = ac_load(8,176)
+    let host = ac_load(9,248)
+    let stack = ac_code([0xA9007FE8,0xA9017FE9,0xA9027FFF])
+    ac_check(9,9)
+
+// Clear each handle after releasing it. A failed release records status
+// 10 without interrupting the remaining cleanup or masking an earlier error.
+fn ac_release(offset, id)
+    let object = ac_load(0,offset)
+    let skip = ac_op(0) - 4
+    let call = ac_call(id)
+    let clear = ac_save(31,offset)
+    let previous = ac_load(9,104)
+    let success = ac_code([0x34000080,0xB5000069])
+    let failed = ac_imm(9,10)
+    let end = ac_save(9,104)
+    write_u32_le(skip,0xB4000000 + ac_delta(skip,end,0x80000) * 32)
+
+fn ac_buffers(n)
+    for i in 0..3 with end = 0
+        ac_release(128 + 8 * i,10)
+
+fn ac_bridge(length)
+    let enter = ac_branch(208,get(0))
+    let frame = ac_code([0xA9BF7BFD,0x910003FD,0xD100C3FF])
+    let abi = ac_validate_width(0)
+    let shape = ac_shape(0)
+    let cached = ac_cached(length)
+    let ready = ac_bind(0)
+    let submitted = ac_dispatch(0)
+    let readback = ac_receive(0)
+    let released = ac_buffers(0)
+    let status = ac_load(0,104)
+    let valid = ac_op(0xB4000040)
+    let failed = ac_jump(128)
+    ac_code([0x910003BF,0xA8C17BFD,0xD65F03C0])
+
+fn ac_cleanup(n)
+    let enter = ac_branch(132,get(0))
+    let restore = ac_op(0x9100031F)
+    let result = ac_save(0,280)
+    let buffers = ac_buffers(0)
+    let kernel = ac_release(120,11)
+    let program = ac_release(112,12)
+    let value = ac_load(0,280)
+    let status = ac_load(9,104)
+    let failed = ac_code([0xB4000049,0x92800000])
+    ac_jump(136)
+
+fn ac_link(source: [byte])
+    let end = write_bytes(0,source)
+    let il = put(2,(end + 15) / 16 * 16)
+    let length = product_kernel(il) - il
+    if length > 4080
+        fail "ARM GPU kernel exceeds the reserved space."
+    else
+        let name = write_bytes(il + 4080,"product")
+        let start = put(0,il + 4096)
+        let init = ac_entry(0)
+        let errors = put(1,get(0))
+        let table = for code in 4..11 with cursor = 0
+            ac_error(code)
+        let bridge = ac_bridge(length)
+        ac_cleanup(0)
+
+fn main(n)
+    if (n < 256) + (n > 1040384) + (n / 4 * 4 != n)
+        fail "Invalid ARM64 model size."
+    else
+        let core = bytes(0,n)
+        let frame = (read_u32_le(core,0) != 0xA9BF7BFD) + (read_u32_le(core,4) != 0xA9BF53F3)
+        let exit = (read_u32_le(core,128) != 0x92800000) + (read_u32_le(core,132) != 0x9100031F)
+        let slot = (read_u32_le(core,208) != 0xF9402F90) + (read_u32_le(core,220) != 0xD61F0200)
+        if frame + exit + slot
+            fail "Expected an unlinked ARM64 server body with the GPU hook."
+        else
+            ac_link(core)

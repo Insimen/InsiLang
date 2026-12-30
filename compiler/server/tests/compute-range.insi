@@ -1,0 +1,35 @@
+// A second, independent range application. Exercise signed 64-bit
+// transfers, uneven partitions and worker IDs including worker zero.
+fn compute_range(data: [byte], first, end, id, job)
+    let start = compute_store(3 * id,first)
+    let stop = compute_store(3 * id + 1,end)
+    let checked = compute_store(3 * id + 2,job)
+    end - first
+
+fn compute_merge(acc, id, job)
+    let first = compute_load(3 * id)
+    let end = compute_load(3 * id + 1)
+    if (acc != first) + (first >= end) + (job != compute_load(3 * id + 2))
+        fail "Non-contiguous range or mismatched payload."
+    else
+        end
+
+fn compute_test(count, workers, job)
+    let total = compute_run("",count,workers,job)
+    let team = compute_team(count,workers,1)
+    if (total != count) + (compute_load(0) != 0) + (compute_load(1) != count / team) + (compute_load(2) != job)
+        fail "Range coverage or worker count mismatch."
+    else
+        1
+
+fn main(n)
+    let scratch = compute_reserve(48)
+    let empty = compute_test(0,16,-9223372036854775808)
+    let tiny = compute_test(3,16,9223372036854775807)
+    let medium = compute_test(100003,16,-8589934593)
+    let huge = compute_test(2147483647,7,9223372036854775807)
+    let small = compute_team(16383,16,8192)
+    if (empty + tiny + medium + huge != 4) + (small != 1) + (compute_team(16384,16,8192) != 2)
+        fail "Worker size selection failed."
+    else
+        write_lf(write_bytes(0,"Compute ranges passed"))

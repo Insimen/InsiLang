@@ -1,0 +1,40 @@
+fn json_power(base, exponent)
+    for place in 0..exponent with power = 1
+        power * base
+
+fn json_literal(word, offset, width)
+    if offset * (offset - width + 1) > 0
+        0
+    else
+        word / json_power(256, offset) - 256 * (word / json_power(256, offset + 1))
+
+fn json_ascii_escape(reading: [byte], offset)
+    let byte = at(reading, offset / 6)
+    let low = byte - 16 * (byte / 16)
+    let encoded = 808482140 + 4294967296 * (48 + byte / 16) + 1099511627776 * (48 + low + 39 * (low / 10))
+    if byte > 127
+        fail "JSON tags must contain only ASCII bytes."
+    else
+        json_literal(encoded, offset - 6 * (offset / 6), 6)
+
+fn json_tag_window(tag: [byte], offset)
+    if offset * (offset - 11) > 0
+        0
+    else
+        json_ascii_escape(tag, offset)
+
+fn json_decimal(value, offset)
+    let scale = json_power(10, 5 - offset)
+    let positive = (value + 32768) / 32768
+    let magnitude = value * (2 * positive - 1)
+    if magnitude / scale > 0
+        48 + magnitude / scale - 10 * (magnitude / scale / 10)
+    else
+        32 + 13 * (1 - positive) * ((magnitude / ((scale + 9) / 10) + 9) / 10) + 16 * (1 / scale)
+
+fn json_number_window(value, offset)
+    if offset * (offset - 5) > 0
+        0
+    else
+        json_decimal(value, offset)
+

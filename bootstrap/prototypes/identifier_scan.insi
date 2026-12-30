@@ -1,0 +1,42 @@
+fn is_name_start(byte)
+    if byte == 95
+        true
+    else
+        if byte < 65
+            false
+        else
+            if byte <= 90
+                true
+            else
+                if byte < 97
+                    false
+                else
+                    byte <= 122
+
+fn is_name_continue(byte)
+    if is_name_start(byte)
+        true
+    else
+        if byte < 48
+            false
+        else
+            byte <= 57
+
+fn identifier_end(bytes, start)
+    if start < 0
+        fail "Start is outside the byte input."
+    else
+        if start >= len(bytes)
+            fail "Start is outside the byte input."
+        else
+            if is_name_start(at(bytes, start))
+                for index in (start + 1)..len(bytes) with end_position = start + 1
+                    if index == end_position
+                        if is_name_continue(at(bytes, index))
+                            index + 1
+                        else
+                            end_position
+                    else
+                        end_position
+            else
+                fail "Expected an identifier start."

@@ -1,0 +1,20 @@
+{
+  "named_icons": 4304,
+  "regular_distinct_geometry": 3961,
+  "distinct_geometry_all_styles": 26404,
+  "variant_files": 34432,
+  "style_count": 8,
+  "glyph_shapes_bounds_checked": 32032,
+  "outlier_normalizations": 871,
+  "upstream_commit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+  "styles": [
+    "light-outline",
+    "light-filled",
+    "regular-outline",
+    "regular-filled",
+    "medium-outline",
+    "medium-filled",
+    "semibold-outline",
+    "semibold-filled"
+  ]
+}

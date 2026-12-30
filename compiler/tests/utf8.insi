@@ -1,0 +1,15 @@
+// The input contains A, an emoji, a two-byte letter and the euro sign.
+fn expect(value, expected)
+    if value == expected
+        1
+    else
+        fail "Unexpected UTF-8 validation result."
+
+fn main(n)
+    let source = bytes(0, n)
+    let count = expect(utf8_count(source), 4)
+    let prefix = expect(utf8_count(bytes(0, 5)), 2)
+    let partial = expect(utf8_valid(bytes(1, 3)), 0)
+    let stray = expect(utf8_size(bytes(2, 1)), -1)
+    let truncated = expect(utf8_valid(bytes(0, n - 1)), 0)
+    write_lf(write_int(0, count + prefix + partial + stray + truncated))

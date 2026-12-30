@@ -1,0 +1,79 @@
+// Scoped integer scratch regions; see README.md for reserved slots and trust boundary.
+fn region_header(slot)
+    65272 + slot * 66
+
+fn region_slot_ok(slot)
+    slot >= 0 && slot < 4
+
+fn region_live(h)
+    h >= 4 && get(region_header(h % 4)) == h / 4 && get(region_header(h % 4) + 1) != 0
+
+fn region_writable(h)
+    region_live(h) && get(region_header(h % 4) + 1) > 0
+
+fn region_size(h)
+    if region_live(h)
+        let mode = get(region_header(h % 4) + 1)
+        if mode > 0
+            mode - 1
+        else
+            -1 - mode
+    else
+        -1
+
+fn region_open(slot, count)
+    if region_slot_ok(slot) && count >= 0 && count <= 64
+        let base = region_header(slot)
+        let generation = get(base)
+        if get(base + 1) == 0 && generation < 2305843009213693951
+            let cleared = for i in 0..count with last = 0
+                put(base + 2 + i, 0)
+            let next = put(base, generation + 1)
+            let mode = put(base + 1, count + 1)
+            next * 4 + slot
+        else
+            0
+    else
+        0
+
+fn region_freeze(h)
+    if region_writable(h) && h / 4 < 2305843009213693951
+        let base = region_header(h % 4)
+        let next = put(base, h / 4 + 1)
+        let mode = put(base + 1, 0 - get(base + 1))
+        next * 4 + h % 4
+    else
+        0
+
+fn region_close(h)
+    if region_live(h)
+        let closed = put(region_header(h % 4) + 1, 0)
+        1
+    else
+        0
+
+fn region_window(h, start, count)
+    let length = region_size(h)
+    start >= 0 && count >= 0 && start <= length && count <= length - start
+
+fn region_get(h, index)
+    if region_window(h, index, 1)
+        get(region_header(h % 4) + 2 + index)
+    else
+        fail "invalid region read"
+
+fn region_set(h, index, value)
+    if region_writable(h) && region_window(h, index, 1)
+        let saved = put(region_header(h % 4) + 2 + index, value)
+        1
+    else
+        0
+
+fn region_write(h, start, values: [int])
+    if region_writable(h) && region_window(h, start, len(values))
+        let dest = region_header(h % 4) + 2 + start
+        let saved = for i in 0..len(values) with last = 0
+            put(dest + i, at(values, i))
+        1
+    else
+        0

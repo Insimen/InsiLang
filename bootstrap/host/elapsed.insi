@@ -1,0 +1,11 @@
+fn elapsed_ordered(before, after)
+    if after < before
+        fail "The later monotonic reading is smaller than the earlier one."
+    else
+        after - before
+
+fn elapsed_ms(before, after)
+    if before < 0
+        fail "Monotonic readings must be nonnegative."
+    else
+        elapsed_ordered(before, after)

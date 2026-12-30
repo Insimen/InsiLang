@@ -1,0 +1,179 @@
+// Fixed-capacity integer map. Four words precede interleaved key/value
+// pairs. Zero means vacant in the key lane. The header holds key zero's
+// presence bit and value so no signed key or value is reserved.
+fn map_words(capacity)
+    if (capacity < 1) + (capacity > 32766)
+        fail "Invalid map capacity."
+    else
+        4 + 2 * capacity
+
+fn map_capacity(base)
+    let capacity = get(base) - 65536
+    if base > 65536 - map_words(capacity)
+        fail "Invalid map region."
+    else
+        capacity
+
+fn map_size(base)
+    let capacity = map_capacity(base)
+    get(base + 1)
+
+// Leave stale value lanes alone. A lookup always checks occupancy first.
+fn map_empty(first, count)
+    if count <= 256
+        for i in 0..count with done = 0
+            put(first + i * 2,0)
+    else
+        let half = count / 2
+        let left = map_empty(first,half)
+        map_empty(first + half * 2,count - half)
+
+fn map_clear(base)
+    let capacity = map_capacity(base)
+    let empty = map_empty(base + 4,capacity)
+    let zero = put(base + 2,0)
+    put(base + 1,0)
+
+fn map_init(base, capacity)
+    if (base < 0) + (base > 65536 - map_words(capacity))
+        fail "Invalid map region."
+    else
+        let tag = put(base,65536 + capacity)
+        let empty = map_clear(base)
+        base
+
+// Split before multiplying. Even for INT64_MIN, the two products together
+// have magnitude below 5.73e18. Truncating division may leave a negative
+// remainder. Normalize before scaling it to an arbitrary bucket count.
+fn map_home(key, capacity)
+    let high = key / 2147483647
+    let mixed = (key - high * 2147483647) * 1327217885 + high * 668265263
+    let residue = mixed - mixed / 2147483647 * 2147483647
+    (residue + (residue < 0) * 2147483647) * capacity / 2147483647
+
+// Probe a nonempty contiguous run in address order, splitting the tail
+// to bound stack depth even on a fully occupied collision chain.
+// A return of zero means the entire run contained other keys.
+fn map_probe(first, count, key)
+    let found = get(first)
+    if (found == key) + (found == 0)
+        first
+    else
+        if count == 1
+            0
+        else
+            let half = count / 2
+            let slot = map_probe(first + 2,half,key)
+            if slot + (count == half + 1)
+                slot
+            else
+                map_probe(first + 2 + half * 2,count - half - 1,key)
+
+fn map_slot(base, capacity, key)
+    if key == 0
+        base + 2
+    else
+        let home = map_home(key,capacity)
+        let slot = map_probe(base + 4 + 2 * home,capacity - home,key)
+        if slot + (home == 0)
+            slot
+        else
+            map_probe(base + 4,home,key)
+
+fn map_has(base, key)
+    let slot = map_slot(base,map_capacity(base),key)
+    if slot
+        get(slot) != 0
+    else
+        0
+
+fn map_get(base, key, fallback)
+    let slot = map_slot(base,map_capacity(base),key)
+    if slot
+        if get(slot)
+            get(slot + 1)
+        else
+            fallback
+    else
+        fallback
+
+// Return 1 for insertion, 0 for update and -1 when a new key cannot fit.
+fn map_store(base, key, value, add)
+    let capacity = map_capacity(base)
+    let slot = map_slot(base,capacity,key)
+    if slot == 0
+        -1
+    else
+        if get(slot)
+            let stored = put(slot + 1,add * get(slot + 1) + value)
+            0
+        else
+            let size = get(base + 1)
+            if size == capacity
+                -1
+            else
+                let taken = put(slot,key + (key == 0))
+                let stored = put(slot + 1,value)
+                let grew = put(base + 1,size + 1)
+                1
+
+fn map_set(base, key, value)
+    map_store(base,key,value,0)
+
+fn map_add(base, key, delta)
+    map_store(base,key,delta,1)
+
+// Shift a key only when its circular probe path crosses the gap.
+fn map_shift(gap, slot, home, width)
+    if gap + (gap < home) * width < slot + (slot < home) * width
+        let moved = put(gap,get(slot))
+        let value = put(gap + 1,get(slot + 1))
+        let empty = put(slot,0)
+        slot
+    else
+        gap
+
+// Stop at the first vacancy. Never visit more than capacity - 1 slots,
+// including when the table was completely full before removal.
+fn map_close(first, capacity, gap, slot, count)
+    if count == 0
+        gap
+    else
+        let key = get(slot)
+        if key == 0
+            0
+        else
+            let home = first + 2 * map_home(key,capacity)
+            let next = map_shift(gap,slot,home,2 * capacity)
+            if count == 1
+                next
+            else
+                let half = count / 2
+                let mid = map_close(first,capacity,next,slot + 2,half)
+                if mid == 0
+                    0
+                else
+                    map_close(first,capacity,mid,slot + 2 + 2 * half,count - 1 - half)
+
+fn map_remove(base, key)
+    let capacity = map_capacity(base)
+    let slot = map_slot(base,capacity,key)
+    if slot == 0
+        0
+    else
+        if get(slot) == 0
+            0
+        else
+            let empty = put(slot,0)
+            let size = put(base + 1,get(base + 1) - 1)
+            if (key == 0) + (size == 0)
+                1
+            else
+                let first = base + 4
+                let before = (slot - first) / 2
+                let gap = map_close(first,capacity,slot,slot + 2,capacity - before - 1)
+                if gap
+                    let wrap = map_close(first,capacity,gap,first,before)
+                    1
+                else
+                    1

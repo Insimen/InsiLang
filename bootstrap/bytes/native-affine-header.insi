@@ -1,0 +1,23 @@
+fn identification(width, endian, version) -> i64le
+    1179403647 + width * 4294967296 + endian * 1099511627776 + version * 281474976710656
+
+fn target(machine) -> i64le
+    2 + machine * 65536 + 4294967296
+
+fn entry(base) -> i64le
+    base + 64 + 2 * 56
+
+fn sizes(file_header, program_header) -> i64le
+    file_header * 4294967296 + program_header * 281474976710656
+
+fn segment(kind, flags) -> i64le
+    kind + flags * 4294967296
+
+fn length(code_words) -> i64le
+    if (code_words - 1) * (code_words - 32) > 0
+        fail "The native text must contain one to 32 words."
+    else
+        64 + 2 * 56 + 8 * code_words
+
+fn word(value) -> i64le
+    value

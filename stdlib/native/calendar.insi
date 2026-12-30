@@ -1,0 +1,65 @@
+// Proleptic Gregorian calendar, years 1 through 9999.
+fn is_leap_year(year)
+    if (year < 1) + (year > 9999)
+        0
+    else
+        let fourth = year == year / 4 * 4
+        let century = year == year / 100 * 100
+        let cycle = year == year / 400 * 400
+        fourth - century + cycle
+
+fn calendar_month_length(year, month)
+    if month == 2
+        28 + is_leap_year(year)
+    else
+        // The pattern of alternating month lengths restarts in August.
+        let position = month + month / 8
+        30 + position - position / 2 * 2
+
+fn date_valid(year, month, day)
+    if (year < 1) + (year > 9999) + (month < 1) + (month > 12)
+        0
+    else
+        (day >= 1) * (day <= calendar_month_length(year, month))
+
+// Count from March of year zero to place leap days at the end of a year.
+// Each five-month block has 153 days. The Unix epoch has offset 719468.
+fn days_from_civil(year, month, day)
+    if date_valid(year, month, day)
+        let winter = month <= 2
+        let years = year - winter
+        let months = month - 3 + 12 * winter
+        let leaps = years / 4 - years / 100 + years / 400
+        365 * years + leaps + (153 * months + 2) / 5 + day - 1 - 719468
+    else
+        fail "Invalid Gregorian date."
+
+fn civil_from_days(days) -> [int]
+    if (days < -719162) + (days > 2932896)
+        fail "Day outside years 1 through 9999."
+    else
+        let absolute = days + 719468
+        let cycle = absolute / 146097
+        let offset = absolute - cycle * 146097
+        // Exclude the final leap day of a cycle from the following year.
+        let years = (offset - offset / 1460 + offset / 36524 - offset / 146096) / 365
+        let ordinal = offset - (365 * years + years / 4 - years / 100)
+        let months = (5 * ordinal + 2) / 153
+        let winter = months >= 10
+        let day = ordinal - (153 * months + 2) / 5 + 1
+        [cycle * 400 + years + winter, months + 3 - 12 * winter, day]
+
+fn calendar_pair(index, value)
+    let tens = value / 10
+    let next = write_byte(index, 48 + tens)
+    write_byte(next, 48 + value - 10 * tens)
+
+fn write_date(index, year, month, day)
+    if date_valid(year, month, day)
+        let century = year / 100
+        let first = calendar_pair(index, century)
+        let second = calendar_pair(first, year - 100 * century)
+        let third = calendar_pair(write_byte(second, 45), month)
+        calendar_pair(write_byte(third, 45), day)
+    else
+        fail "Invalid Gregorian date."

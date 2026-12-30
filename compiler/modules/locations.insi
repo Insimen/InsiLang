@@ -1,0 +1,42 @@
+// For a bundle already accepted by the resolver, emit one little-endian source
+// byte offset for every emitted line (uint32). This build-time index is only
+// needed for a failed type-check; it is never linked into an application.
+fn prefix(line: [byte], word: [byte])
+    len(word) <= len(line) && same8(slice(line, 0, len(word)), word, 0)
+
+fn listed(line: [byte])
+    let first = span8(line, 0, len(line), 32, 32)
+    if first == len(line)
+        0
+    else
+        let content = slice(line, first, len(line) - first)
+        if prefix(content, "//")
+            0
+        else
+            first > 0 || (prefix(line, "module ") == 0 && prefix(line, "use ") == 0)
+
+fn index_row(source: [byte], start)
+    let end = find8(source, start, len(source), 10)
+    let limit = end - (end > start && at(source, end - 1) == 13)
+    if listed(slice(source, start, limit - start))
+        let output = get(0)
+        let b0 = send(output, start % 256)
+        let b1 = send(output + 1, start / 256 % 256)
+        let b2 = send(output + 2, start / 65536)
+        let b3 = send(output + 3, 0)
+        let saved = put(0, output + 4)
+        end + 1
+    else
+        end + 1
+
+fn index_step(source: [byte], i, next)
+    if i == next
+        index_row(source, i)
+    else
+        next
+
+fn main(n)
+    let source = bytes(0, n)
+    let checked = for i in 0..n with next = 0
+        index_step(source, i, next)
+    get(0)

@@ -1,0 +1,6 @@
+fn main(n)
+    let data = bytes(0, n)
+    let html = write_html(0, data)
+    let json = write_json_string(write_lf(html), data)
+    let url = write_url_component(write_lf(json), data)
+    write_lf(url)

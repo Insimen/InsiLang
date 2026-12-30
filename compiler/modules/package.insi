@@ -1,0 +1,150 @@
+// Parse deterministic offline package manifests. This tool only emits a
+// normalized plan; paths are never opened by this InsiLang program.
+// State: 0 source length, 1 output cursor, 2 directive stage, 3 source count,
+// 4 one-based line. Declared path keys use 16..79.
+fn reject(code)
+    let label = copy8(0, "PKG ")
+    let end = write_int(write_byte(write_int(label, code), 32), get(4))
+    error(write_lf(end))
+
+fn prefix(row: [byte], word: [byte])
+    len(row) >= len(word) && same8(slice(row, 0, len(word)), word, 0)
+
+fn digit(c)
+    c >= 48 && c <= 57
+
+fn alphabet(c)
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+
+fn path_head(c)
+    c == 95 || digit(c) || alphabet(c)
+
+fn path_rest(c)
+    path_head(c) || c == 45 || c == 46
+
+// Only a conservative portable path grammar. Every component has to start
+// with a letter, digit or underscore. There is no shell expansion.
+fn path_step(path: [byte], i, component_start)
+    let c = at(path, i)
+    if component_start
+        if path_head(c)
+            0
+        else
+            reject(13)
+    else
+        if c == 47
+            1
+        else
+            if path_rest(c)
+                0
+            else
+                reject(13)
+
+fn has_extension(path: [byte])
+    len(path) >= 6 && same8(slice(path, len(path) - 5, 5), ".insi", 0)
+
+fn valid_path(path: [byte])
+    if len(path) > 192 || has_extension(path) == 0
+        reject(13)
+    else
+        let ended = for i in 0..len(path) with component_start = 1
+            path_step(path, i, component_start)
+        if ended
+            reject(13)
+        else
+            0
+
+fn reused(i, path: [byte], found)
+    let key = get(16 + i)
+    found || (len(path) == key % 256 && same8(path, bytes(key / 256, key % 256), 0))
+
+fn remember(p, path: [byte])
+    let count = get(3)
+    if count == 64
+        reject(14)
+    else
+        let dup = for i in 0..count with found = 0
+            reused(i, path, found)
+        if dup
+            reject(15)
+        else
+            let saved = put(16 + count, p * 256 + len(path))
+            put(3, count + 1)
+
+fn append(line: [byte])
+    put(1, write_lf(copy8(get(1), line)))
+
+fn path_row(p, row: [byte], entry)
+    if get(2) != 2
+        reject(12)
+    else
+        let head = 7 - entry
+        let path = slice(row, head, len(row) - head)
+        let checked = valid_path(path)
+        let saved = remember(p + head, path)
+        let stage = put(2, 2 + entry)
+        append(row)
+
+fn format_row(row: [byte])
+    if get(2) != 0 || len(row) != 8 || same8(row, "format 1", 0) == 0
+        reject(12)
+    else
+        put(2, 1)
+
+fn target_row(row: [byte])
+    if get(2) != 1
+        reject(12)
+    else
+        if (len(row) != 16 || same8(row, "target linux-x64", 0) == 0) && (len(row) != 11 || same8(row, "target wasi", 0) == 0)
+            reject(16)
+        else
+            let stage = put(2, 2)
+            append(row)
+
+fn directive(p, row: [byte])
+    if prefix(row, "format ")
+        format_row(row)
+    else
+        if prefix(row, "target ")
+            target_row(row)
+        else
+            if prefix(row, "source ")
+                path_row(p, row, 0)
+            else
+                if prefix(row, "entry ")
+                    path_row(p, row, 1)
+                else
+                    reject(11)
+
+fn parse(p, row: [byte])
+    let count = span8(row, 0, len(row), 32, 126)
+    if count != len(row)
+        reject(11)
+    else
+        if len(row) == 0 || prefix(row, "#")
+            0
+        else
+            directive(p, row)
+
+fn row_step(i, next)
+    if i != next
+        next
+    else
+        let e = find8(bytes(0, get(0)), i, get(0), 10)
+        let end = e - (e < get(0) && e > i && read(e - 1) == 13)
+        let checked = parse(i, bytes(i, end - i))
+        let line = put(4, get(4) + 1)
+        e + 1
+
+fn main(n)
+    let size = put(0, n)
+    let line = put(4, 1)
+    if n > 16384
+        reject(10)
+    else
+        let end = for i in 0..n with next = 0
+            row_step(i, next)
+        if get(2) != 3
+            reject(17)
+        else
+            get(1)

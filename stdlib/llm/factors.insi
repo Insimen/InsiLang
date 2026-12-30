@@ -1,0 +1,195 @@
+// Each projection contributes its input X and upstream derivative dY.
+// The dense gradient dY^T X stays implicit until the reducer needs a
+// single tile. Each worker streams directly from the recomputation tape.
+// A packet uses the original base step, one token ID per position,
+// one pair per matrix, the embedding gradients and a trailing word sum.
+fn factor_length(t)
+    let d = get(0)
+    let block = 10 * d + 2 * get(2)
+    let lanes = 22 + t * (1 + 2 * d + get(5) + block * get(3))
+    if lanes > 268435455
+        fail "Factor packet exceeds 1 GiB. Use the tiled checkpoint protocol."
+    else
+        lanes
+
+fn factor_identity(dst)
+    let n = get(15) - 1024
+    let norm = dist_bits(dst,fdot(1024,1024,n))
+    dist_bits(dst + 2,fdot(1024,1025,n - 1))
+
+fn factor_header(run, world, rank, rate, t, length)
+    let dst = get(41)
+    let tag = poke(dst,0x31464C49)
+    let fields = for i in 1..10 with done = 0
+        poke(dst + i,raw(i))
+    let a = poke(dst + 10,run)
+    let b = poke(dst + 11,world)
+    let c = poke(dst + 12,rate)
+    let d = poke(dst + 13,t)
+    let identity = factor_identity(dst + 14)
+    let e = poke(dst + 18,rank)
+    let f = poke(dst + 19,length)
+    let ids = for i in 0..t with done = 0
+        poke(dst + 20 + i,get(128 + i))
+    device_send(dst,20 + t)
+
+fn factor_export(run, step, rank, world, rate, t)
+    let valid = dist_fields(run,world,rank,rate,t)
+    let length = factor_length(t)
+    let tape = put(24,1)
+    let recompute = put(26,1)
+    let mode = put(50,1)
+    let base = lm_map(t,1,0)
+    let busy = for i in 10..20 with marked = 0
+        marked + (raw(i) != 0)
+    if (base != step) + (base >= 2147483647) + busy
+        fail "Unexpected base checkpoint for factor export."
+    else
+        let loss = lm_loss(get(0),get(5))
+        let header = factor_header(run,world,rank,rate,t,length)
+        let gradients = lm_backward(get(0),get(5),get(19),get(10))
+        if get(52) + 2 != length
+            fail "Incomplete factor stream."
+        else
+            let check = dist_bits(get(41),get(51))
+            let trailer = dump(4,get(41),2)
+            loss
+
+// Verify the entire packet before granting write access. Signed words
+// let us sum every bit pattern within an int64 even at the input limit.
+fn factor_entry(i, t)
+    let word = dist_word(i)
+    if i < 20
+        word
+    else
+        if i < 20 + t
+            if (word < 0) + (word >= get(5))
+                fail "Invalid gradient token."
+            else
+                put(108 + i,word)
+        else
+            if (word >= 0x7F800000) + (word < 0) * (word >= -8388608)
+                fail "Non-finite gradient factor."
+            else
+                word
+
+fn factor_check(length, t)
+    let total = for i in 0..length - 2 with sum = 0
+        sum + factor_entry(i,t)
+    let high = dist_high(total)
+    let low = dist_word(length - 2)
+    if (high != dist_word(length - 1)) + (low + 4294967296 * (low < 0) != total - high * 4294967296)
+        fail "Gradient factor checksum mismatch."
+    else
+        length
+
+fn factor_base(size, rank)
+    let fields = for i in 1..10 with diff = 0
+        diff + (dist_word(i) != raw(i))
+    if (raw(8) != 0) + (raw(9) < 0) + (raw(9) >= 2147483647) + fields
+        fail "Gradient factors do not match this base."
+    else
+        if rank == 0
+            let reserved = for i in 10..20 with used = 0
+                used + (raw(i) != 0)
+            let id = factor_identity(size)
+            let changed = for i in 0..4 with bad = 0
+                bad + (raw(size + i) != dist_word(14 + i))
+            if (raw(0) != 0x314D4C49) + reserved + changed
+                fail "Expected an identical, clean FP32 model."
+            else
+                0
+        else
+            let mismatch = for i in 10..20 with diff = 0
+                diff + (raw(i) != dist_word(i))
+            if (raw(0) != 0x31474C49) + mismatch
+                fail "Unexpected factor rank or round."
+            else
+                rank
+
+// Consume a matrix pair in precisely the order emitted by lm_backward.
+// Reuse one pair-sized buffer after the two gradient slabs.
+fn factor_pair(pos, w, rows, width)
+    let src = get(53)
+    let count = (rows + width) * get(6)
+    let load = for i in 0..count with done = 0
+        poke(src + i,dist_word(pos + i))
+    let update = lm_back(w,src,src + get(6) * width,0,rows,width)
+    pos + count
+
+fn factor_block(pos, w, d, ff)
+    let down = factor_pair(pos,w + 4 * d * d + d * ff,d,ff)
+    let up = factor_pair(down,w + 4 * d * d,ff,d)
+    let out = factor_pair(up,w + 3 * d * d,d,d)
+    for i in 0..3 with next = out
+        factor_pair(next,w + i * d * d,d,d)
+
+fn factor_token(pos, id, d)
+    let src = get(53)
+    let load = for i in 0..d with done = 0
+        poke(src + i,dist_word(pos + i))
+    let add = lm_update_embedding(id,src,d)
+    pos + d
+
+fn factor_apply(d, t, rate, world)
+    let mode = put(50,-1)
+    let scale = put(8,fdiv(real(0 - rate),real(1000000 * t * world)))
+    let classifier = factor_pair(20 + t,get(14),get(5),d)
+    let layers = for i in 0..get(3) with pos = classifier
+        factor_block(pos,get(14) - (i + 1) * get(13),d,get(2))
+    for i in 0..t with pos = layers
+        factor_token(pos,i,d)
+
+fn factor_finish(rank, world)
+    if rank + 1 == world
+        let clean = fzero(10,10)
+        let step = poke(9,raw(9) + 1)
+        let magic = poke(0,0x314D4C49)
+        1
+    else
+        let partial = poke(0,0x31474C49)
+        let state = for i in 10..20 with done = 0
+            poke(i,dist_word(i))
+        let next = poke(18,rank + 1)
+        0
+
+fn factor_map(size, t)
+    let tokens = put(6,t)
+    // The reducer has no forward pass or activation tape.
+    let dim = device_max(get(0),device_max(get(2),get(5)))
+    let scalar = put(40,size)
+    let base_address = put(41,size + 1)
+    let slab = put(42,device_slab(t,get(0),dim))
+    let pair = put(53,base_address + 2 * slab)
+    let width = get(0) + dim
+    mapf(pair - size + t * width,1)
+
+fn factor_merge(size, length, t, rank, world)
+    let mapped = factor_map(size,t)
+    let base = factor_base(size,rank)
+    if mapped != size
+        fail "Changed model size."
+    else
+        let dirty = poke(8,1)
+        let end = factor_apply(get(0),t,dist_word(12),world)
+        if end + 2 != length
+            fail "Gradient stream length mismatch."
+        else
+            let finite = fdot(1024,1024,size - 1024)
+            let result = factor_finish(rank,world)
+            let clean = poke(8,0)
+            result
+
+fn factor_reduce(n)
+    let fields = for i in 0..6 with done = 0
+        put(i,dist_word(2 + i))
+    let size = lm_config(0)
+    let world = dist_word(11)
+    let rank = dist_word(18)
+    let t = dist_fields(dist_word(10),world,rank,dist_word(12),dist_word(13))
+    let length = factor_length(t)
+    if (n != 2 + length * 4) + (dist_word(0) != 0x31464C49) + (dist_word(1) != 1) + (dist_word(19) != length) + (fsize(3) != 4 * size)
+        fail "Invalid gradient factors or checkpoint length."
+    else
+        let valid = factor_check(length,t)
+        factor_merge(size,length,t,rank,world)

@@ -1,0 +1,39 @@
+fn signed_little_endian_i16(word)
+    if word >= 32768
+        word - 65536
+    else
+        word
+
+fn checked_packed_weight(word)
+    let weight = signed_little_endian_i16(word)
+    if weight * weight <= 4096 * 4096
+        weight
+    else
+        fail "Packed weights must be between -4096 and 4096."
+
+fn packed_feature_upper_bound(count)
+    if count > 32
+        fail "Use 1 to 32 features."
+    else
+        count
+
+fn packed_feature_count(count)
+    if count < 1
+        fail "Use 1 to 32 features."
+    else
+        packed_feature_upper_bound(count)
+
+fn packed_weight_count(byte_count, feature_count)
+    let lanes = packed_feature_count(feature_count)
+    if byte_count == 2 * lanes
+        lanes
+    else
+        fail "Packed weight byte count must be twice the feature count."
+
+fn packed_weighted_sum(weights: [byte], features: [int])
+    let lanes = packed_weight_count(len(weights), len(features))
+    for lane in 0..lanes with total = 0
+        total + checked_packed_weight(at(weights, lane * 2) + 256 * at(weights, lane * 2 + 1)) * at(features, lane)
+
+fn score_packed_i16(weights: [byte], features: [int])
+    packed_weighted_sum(weights, features) / 100

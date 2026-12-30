@@ -1,0 +1,3 @@
+fn total(data: [byte])
+    for i in 0..len(data) with amount = 0
+        amount + at(data, i)

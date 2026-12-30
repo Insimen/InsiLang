@@ -1,0 +1,2 @@
+compile_affine("x*5+30")
+compile_affine("x*-3-7")

@@ -1,0 +1,180 @@
+// Pre-norm decoder. Slots 0..5 hold D, heads, FF width, layers, context,
+// vocabulary. 6..8 hold T, workers and negative learning rate / T.
+// 10..22 hold strides and arena offsets. Slot 23 selects BF16 matrices.
+// Slot 24 keeps the training tape. Slot 25 requests last-position
+// logits only. Slot 26 selects activation recomputation. 128.. hold IDs.
+fn lm_shape(d, heads, ff, layers, context, vocab)
+    if (d < 1) + (d > 65536) + (heads < 1) + (heads > d) + (ff < 1) + (ff > 262144)
+        fail "Invalid model widths."
+    else
+        if (layers < 1) + (layers > 512) + (context < 1) + (context > 32768) + (vocab < 2) + (vocab > 262144)
+            fail "Invalid depth, context or vocabulary."
+        else
+            if (d / heads * heads != d) + (context * ff > 2147483647) + (context * d > 2147483647)
+                fail "Invalid head width or activation size."
+            else
+                let start = put(12,1024 + (vocab + context) * d)
+                let stride = put(13,4 * d * d + 2 * ff * d)
+                let output = put(14,start + layers * stride)
+                let scale = put(22,fdiv(real(1),fsqrt(real(d / heads))))
+                put(15,(output + vocab * d + 1023) / 1024 * 1024)
+
+fn lm_config(n)
+    lm_shape(get(0),get(1),get(2),get(3),get(4),get(5))
+
+fn lm_blocks(n)
+    if get(24)
+        get(3)
+    else
+        1
+
+fn lm_logit_rows(tokens)
+    if get(25)
+        1
+    else
+        tokens
+
+fn lm_shared_tape(inner)
+    if get(26) == 0
+        0
+    else
+        if (get(26) != 1) + (get(24) != 1)
+            fail "Recomputation requires training mode."
+        else
+            inner
+
+fn lm_layout(tokens, workers)
+    if (tokens < 1) + (tokens > get(4)) + (workers < 1) + (workers > 16)
+        fail "Invalid token or worker count."
+    else
+        let t = put(6,tokens)
+        let pool = put(7,workers)
+        let td = put(10,t * get(0))
+        let tf = put(11,t * get(2))
+        // With recomputation, keep a single block's intermediates before
+        // all layer inputs. Otherwise store them after their own input.
+        let inner = 7 * td + tf
+        let shared = lm_shared_tape(inner)
+        let x = put(16,get(15) + shared)
+        let stride = put(17,td + inner - shared)
+        let norm = put(18,x + lm_blocks(0) * stride + td)
+        let grad = put(19,norm + td)
+        let logits = put(20,grad + get(24) * (6 * td + tf))
+        let row = put(21,logits + get(5) * lm_logit_rows(t))
+        lm_workspace(row + t) - get(15)
+
+// Logical weight offsets always count elements. ILB1 stores pairs of
+// matrix coefficients in a lane after the FP32 embeddings.
+fn lm_project(dst, weights, src, rows, width, batch)
+    let first = get(12)
+    let physical = first + (weights - first) / (1 + get(23))
+    llm_batch(dst,physical,src,rows,width,batch,get(7),get(23))
+
+fn lm_linear(dst, weights, src, rows, width)
+    lm_project(dst,weights,src,rows,width,get(6))
+
+fn lm_max_index(best, i)
+    if fgt(ld(i),ld(best))
+        i
+    else
+        best
+
+fn lm_winner(start, count)
+    for i in 1..count with best = start
+        lm_max_index(best,start + i)
+
+fn lm_intermediates(x, td)
+    if get(26)
+        get(15)
+    else
+        x + td
+
+// The backward pass needs norm(X), Q, K, V, A, Y, norm(Y) and ReLU.
+// Stop before the final projection so replay leaves every input intact.
+fn lm_block_tape(x, w, d, ff, td, heads)
+    let n = lm_intermediates(x,td)
+    let q = n + td
+    let y = n + 5 * td
+    let f = n + 7 * td
+    let norm = lm_normalize(n,x,d)
+    let projected = for i in 0..3 with done = 0
+        lm_linear(q + i * td,w + i * d * d,n,d,d)
+    let attention = lm_attention(q,d,td,heads)
+    let output = lm_linear(y,w + 3 * d * d,q + 3 * td,d,d)
+    let residual = lm_add(y,x,td)
+    let post = lm_normalize(y + td,y,d)
+    let hidden = lm_linear(f,w + 4 * d * d,y + td,ff,d)
+    let active = lm_activate(f,get(11))
+    n
+
+fn lm_block(x, w, d, ff, td, heads)
+    let n = lm_block_tape(x,w,d,ff,td,heads)
+    let out = x + get(17)
+    let result = lm_linear(out,w + 4 * d * d + ff * d,n + 7 * td,d,ff)
+    lm_add(out,n + 5 * td,td)
+
+// During inference only the residual stream crosses a layer boundary.
+// Reuse one block and leave its last output in place for normalization.
+fn lm_layer(x, layer, d)
+    let start = x + get(24) * layer * get(17)
+    let block = lm_block(start,get(12) + layer * get(13),d,get(2),get(10),get(1))
+    if get(24) + (layer + 1 == get(3))
+        0
+    else
+        lm_copy(x,x + get(17),get(10))
+
+fn lm_forward(d)
+    let x = get(16)
+    let tokens = for i in 0..get(6) with done = 0
+        lm_embed(i,d,x + i * d)
+    let layers = for i in 0..get(3) with done = 0
+        lm_layer(x,i,d)
+    lm_normalize(get(18),get(18) - get(10),d)
+
+fn lm_loss(d, v)
+    let forward = lm_forward(d)
+    let logits = lm_linear(get(20),get(14),get(18),v,d)
+    lm_cross_entropy(v)
+
+fn lm_predict(d, v)
+    let forward = lm_forward(d)
+    let out = get(20)
+    let logits = lm_project(out,get(14),get(18) + (get(6) - 1) * d,v,d,1)
+    lm_winner(out,v) - out
+
+fn lm_reverse_ff(y, w, g, d, ff, td, tf)
+    let dn = g + td
+    let df = g + 6 * td
+    let first = w + 4 * d * d
+    let down = lm_back(first + d * ff,y + 2 * td,g,df,d,ff)
+    let gate = lm_mask(y + 2 * td,df,tf)
+    let up = lm_back(first,y + td,df,dn,ff,d)
+    lm_residual(y,y + td,dn,g,d)
+
+// The final block's tape is still live. Replay each earlier block once
+// before changing any of its rows. Only later blocks have been updated.
+fn lm_restore_tape(x, w, d, ff, td, heads)
+    if get(26) * (w + get(13) != get(14))
+        lm_block_tape(x,w,d,ff,td,heads)
+    else
+        lm_intermediates(x,td)
+
+fn lm_reverse(x, w, g, d, ff, td, heads)
+    let n = lm_restore_tape(x,w,d,ff,td,heads)
+    let clean = lm_clear(g + td,5 * td + get(11))
+    let mlp = lm_reverse_ff(n + 5 * td,w,g,d,ff,td,get(11))
+    let reset = lm_clear(g + td,td)
+    let output = lm_back(w + 3 * d * d,n + 4 * td,g,g + 5 * td,d,d)
+    let partials = lm_attention_grad(n + td,g + 2 * td,d,td,heads)
+    let inputs = for i in 0..3 with done = 0
+        lm_back(w + i * d * d,n,g + (2 + i) * td,g + td,d,d)
+    lm_residual(x,n,g + td,g,d)
+
+fn lm_backward(d, v, g, td)
+    let clear = lm_clear(g,2 * td)
+    let head = lm_back(get(14),get(18),get(20),g + td,v,d)
+    let norm = lm_residual(get(18) - td,get(18),g + td,g,d)
+    let layers = for l in 0..get(3) with done = 0
+        lm_reverse(get(16) + (get(3) - l - 1) * get(17),get(14) - (l + 1) * get(13),g,d,get(2),td,get(1))
+    for t in 0..get(6) with done = 0
+        lm_update_embedding(t,g + t * d,d)

@@ -1,0 +1,206 @@
+fn register(label: [byte], arity)
+    let n = get(8)
+    let room = require((n < 64) * (len(label) <= 6), 7)
+    let keycode = for i in 0..len(label) with result = 0
+        256 * result + at(label, len(label) - i - 1)
+    let name_slot = put(1920 + n * 2, keycode)
+    let place = put(1921 + n * 2, arity * 1048576 + get(2))
+    put(8, n + 1)
+
+// Relocatable AArch64 compute core. x28 points at a caller-owned 2 MiB
+// workspace. Only the command-line host installs a dump callback.
+fn runtime_offset(n)
+    0
+
+// insi_run(workspace, request length, request address).
+fn model_entry(entry)
+    let start = put(2,0)
+    let save = arm_words([0xA9BF7BFD,0xA9BF53F3,0xA9BF5BF5,0xA9BF63F7,0xA9BF6BF9,0xA9BF73FB])
+    let setup = arm_words([0x910003F8,0xAA0203F3,0xAA0103F4,0x91440015,0x91408016,0x91428017,0xAA0003FC,0xD14103FA])
+    // ADR addresses byte zero. Subtract the server literal boundary.
+    let literal = arm_four(0x10FFFE5B,0xD2A80009,0xCB09037B,0xEB09003F)
+    let limit = trap_if(8)
+    let validate = arm(0x94000000 + delta(get(2),256,0x4000000))
+    let input = arm(0xF81F0FE1)
+    let call = arm(0x94000000 + delta(get(2),entry,0x4000000))
+    let check = arm(0xF144001F)
+    let fits = trap_if(8)
+    let done = jump(132)
+    let tail = arm_epilogue(0)
+    let loader = put(2,208)
+    let hook = arm_pair(0xF9402F90,0xF100021F)
+    let linked = trap_if(0)
+    arm(0xD61F0200)
+
+// Header reads can precede mapf. Check the entire declared file against
+// the actual host capacity before exposing a single byte to the program.
+fn model_validate_host(n)
+    let size = arm_pair(0xA941AF8A,0xEB0B015F)
+    let fits = trap_if(8)
+    let pointer = arm_three(0xB400008A,0xF9400B8C,0xF100019F)
+    let nonnull = trap_if(0)
+    let input = arm_pair(0xB4000061,0xF100005F)
+    let request = trap_if(0)
+    arm(0xD65F03C0)
+
+fn model_fd(offset, number)
+    let arg = arm(0xF94003E0 + 1024 * offset)
+    let fd = arm(0xF100001F + number * 1024)
+    trap_if(1)
+
+// Copy x2 bytes from x1 to x0, including a non-aligned tail.
+fn model_copy(n)
+    let groups = arm_pair(0xF100205F,0x540000A3)
+    let words = arm_four(0xF8408423,0xF8008403,0xD1002042,0x17FFFFFB)
+    let tail = arm_words([0xB40000A2,0x38401423,0x38001403,0xF1000442,0x54FFFFA1])
+    arm_pair(0xD2800000,0xD65F03C0)
+
+// pread(3, byte offset, scratch slot, byte length).
+fn model_read(n)
+    let size = register("fsize",1)
+    let fd = model_fd(0,3)
+    let result = arm_pair(0xF9400F80,0xD65F03C0)
+    let read_at = register("pread",4)
+    let file = model_fd(6,3)
+    let pos = arm_four(0xF94013E1,0xF94003E2,0xF9400F83,0xEB010063)
+    let offset = trap_if(3)
+    let count = arm(0xEB02007F)
+    let valid = trap_if(3)
+    let scratch = arm_three(0xF9400BE0,0xF140401F,0xF9400B84)
+    let slot = trap_if(8)
+    let end = arm_three(0xD2A00103,0xCB000C63,0xEB02007F)
+    let fits = trap_if(3)
+    let pointers = arm_pair(0x8B000EC0,0x8B010081)
+    model_copy(0)
+
+// A file and zeroed scratch share a contiguous reservation.
+fn model_region(n)
+    let alloc = register("arena",1)
+    let no_file = arm_pair(0xF9400F83,0xF100007F)
+    let empty = trap_if(1)
+    let args = arm_pair(0xF94003E1,0xD2800000)
+    let skip = get(2)
+    let next = arm(0)
+    let map = register("mapf",2)
+    let mode = arm_three(0xF94003E2,0xF100045F,0xF9402784)
+    let allowed = trap_if(8)
+    let access = arm(0xEB04005F)
+    let permission = trap_if(8)
+    let file = arm_three(0xF9400F83,0xF9400BE1,0xF240047F)
+    let aligned = trap_if(1)
+    let lanes = arm(0xD342FC60)
+    model_capacity(skip)
+
+fn model_capacity(skip)
+    let patched = write_le(skip,0x14000000 + delta(skip,get(2),0x4000000),4)
+    let first = arm_pair(0xF9400785,0xF10000BF)
+    let fresh = trap_if(1)
+    let high = arm_three(0xAA000022,0xD36AFC42,0xF100005F)
+    let bounded = trap_if(1)
+    let total = arm_four(0x8B000021,0xD37EF422,0xF9002382,0xF100005F)
+    let positive = trap_if(0)
+    let capacity = arm_pair(0xF9401383,0xEB03005F)
+    let fits = trap_if(8)
+    let base = arm_pair(0xF9400B83,0xF100007F)
+    let present = trap_if(0)
+    arm_pair(0xA9000783,0xD65F03C0)
+
+// dump(4, start lane, count). CLI streams directly to FD 4. Embedded
+// hosts supply an output buffer with a byte cursor in workspace+56.
+fn model_dump(n)
+    let name = register("dump",3)
+    let file = model_fd(4,4)
+    let range = arm_four(0xF9400BE1,0xF94003E2,0xF9400783,0xEB010063)
+    let start = trap_if(3)
+    let count = arm(0xEB02007F)
+    let fits = trap_if(3)
+    let pointers = arm_four(0xF9400383,0x8B010861,0xD37EF442,0xF9402B83)
+    let callback = arm(0xB40000E3)
+    let invoke = arm_four(0xA9BF7BFD,0xD63F0060,0xA8C17BFD,0xF100001F)
+    let status = trap_if(1)
+    let done = arm(0xD65F03C0)
+    model_buffer(0)
+
+fn model_buffer(n)
+    let space = arm_three(0xF9401B83,0xF9401F84,0xEB040063)
+    let cursor = trap_if(3)
+    let check = arm(0xEB02007F)
+    let fits = trap_if(3)
+    let base = arm_pair(0xF9401780,0xF100001F)
+    let valid = trap_if(0)
+    let advance = arm_three(0x8B040000,0x8B020084,0xF9001F84)
+    model_copy(0)
+
+fn origin(n)
+    let start = put(2,256)
+    let validate = model_validate_host(0)
+    let core = arm_numeric(n)
+    let input = model_read(n)
+    let alloc = model_region(n)
+    let stream = model_dump(n)
+    model_gpu(0)
+
+fn finish(size, entry)
+    let boot = model_entry(entry)
+    size
+
+// gpumat validates the full rectangle before entering a platform bridge.
+// x0..x4 hold output, weights, input, rows, width. x6..x7 hold batch
+// and output pitch. x10..x12 hold element counts before forming pointers.
+fn model_dim(reg)
+    let positive = arm_pair(0xD1000408 + reg * 32,0xEB09011F)
+    trap_if(2)
+
+fn model_span(base, count)
+    let space = arm(0xEB00012D + base * 65536)
+    let start = trap_if(3)
+    let range = arm(0xEB0001BF + count * 65536)
+    trap_if(3)
+
+fn model_gpu(n)
+    let name = register("gpumat",6)
+    let args = arm_words([0xF9402BE0,0xF94023E1,0xF9401BE2,0xF94013E3,0xF9400BE4,0xF94003E5])
+    let limits = arm_three(0xD2A20009,0x2A0503E6,0xD360FCA7)
+    // x15 retains the pitch tag. x5 keeps the operation and width for
+    // the driver, x4 and x14 are the validated low and high halves.
+    let fields = arm_four(0xAA0703EF,0xAA0403E5,0x2A0403E4,0xD360FCAE)
+    let plain = arm_words([0xB5000067,0xAA0303E7,0x14000003,0xD2A80008,0xCB0800E7])
+    let pitch = arm(0xEB0300FF)
+    let enough = trap_if(3)
+    let checked = for i in 3..8 with touched = 0
+        model_gpu_dim(i)
+    let sizes = arm_three(0x9B067C8A,0x9B047C6B,0x9B067C6C)
+    let operand = model_operand(0)
+    let valid = for i in 10..13 with touched = 0
+        model_dim(i)
+    let extent = arm_three(0xD10004C8,0x9B070D0C,0xF9400789)
+    let output = model_span(0,12)
+    let weights = model_span(1,11)
+    let input = model_span(2,10)
+    jump(208)
+
+// The right operand can be a scalar, a row scale or a full matrix.
+// Products keep their original dimensions. All other operations retain
+// the input shape except for the sum reduction, with one result per row.
+fn model_operand(n)
+    let ordinary = get(2)
+    let zero = arm(0)
+    let pitch = arm(0xF10001FF)
+    let plain = trap_if(1)
+    let known = arm(0xF10039DF)
+    let valid = trap_if(8)
+    let direct = get(2)
+    let product = arm(0)
+    let summed = arm_four(0xD280002B,0xF1002DDF,0x9A840168,0xEB08007F)
+    let output = trap_if(1)
+    let vectors = arm_pair(0xF10031DF,0x9A8B20CB)
+    let arrays = for i in 0..4 with pos = 0
+        arm_pair(0xF10001DF + 1024 * (1 + i + 2 * (i > 1)),0x9A8B014B)
+    let skip = write_le(ordinary,0xB400000E + 32 * delta(ordinary,get(2),0x80000),4)
+    write_le(direct,0x54000000 + 32 * delta(direct,get(2),0x80000),4)
+
+fn model_gpu_dim(reg)
+    if reg == 5
+        0
+    else
+        model_dim(reg)

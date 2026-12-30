@@ -1,0 +1,46 @@
+fn relu(value)
+    if value < 0
+        0
+    else
+        value
+
+fn positive_hidden(width)
+    if width < 1
+        fail "Hidden width must be positive."
+    else
+        width
+
+fn nonempty_output(rows)
+    if rows < 1
+        fail "Model needs a complete output row after the hidden weights."
+    else
+        rows
+
+fn output_rows(remaining, hidden)
+    let rows = nonempty_output(remaining / hidden)
+    if rows * hidden != remaining
+        fail "Output weights must form complete rows of hidden width."
+    else
+        rows
+
+fn hidden_total(model: [int], input: [int], unit)
+    let columns = len(input)
+    let start = 1 + unit * columns
+    for column in 0..columns with total = 0
+        total + at(model, start + column) * at(input, column)
+
+fn output_total(model: [int], activations: [int], start)
+    for unit in 0..len(activations) with total = 0
+        total + at(model, start + unit) * at(activations, unit)
+
+fn output_score(model: [int], activations: [int], start)
+    output_total(model, activations, start) / 100
+
+fn two_layer(model: [int], input: [int]) -> [int]
+    let hidden = positive_hidden(at(model, 0))
+    let remaining = len(model) - 1 - hidden * len(input)
+    let rows = output_rows(remaining, hidden)
+    let activations = for unit in 0..hidden
+        relu(hidden_total(model, input, unit) / 100)
+    for row in 0..rows
+        output_score(model, activations, 1 + hidden * len(input) + row * hidden)

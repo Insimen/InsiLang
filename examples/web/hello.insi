@@ -1,0 +1,5 @@
+fn route(method, body: [byte])
+    if http_path_is("/") * (method != 3)
+        http_text(200, "Hello, InsiLang!")
+    else
+        http_problem(404)

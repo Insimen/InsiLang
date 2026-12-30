@@ -1,0 +1,6 @@
+// Build preflight: nonzero exit when the catalogue is invalid.
+fn main(n)
+    if directory_check(0)
+        copy8(0, "ok")
+    else
+        fail "Invalid, duplicate or oversized public service data."

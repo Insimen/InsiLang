@@ -1,0 +1,24 @@
+// FD 3 holds a trusted legacy FP32 Llama checkpoint. stdin contains one
+// worker count byte, a uint32 LE prediction count, then uint32 LE tokens.
+fn llama_generate(cursor, position)
+    let token = put(1035, llama_next(get(1035), position))
+    write_lf(write_int(cursor, token))
+
+fn llama_prompt(request: [byte], count, steps)
+    let workspace = llama_open(count + steps - 1, at(request, 0))
+    let prefix = for i in 0..count - 1 with last = 0
+        llama_step(read_u32_le(request, 5 + 4 * i), i)
+    let first = put(1035, read_u32_le(request, 5 + 4 * (count - 1)))
+    for i in 0..steps with cursor = 0
+        llama_generate(cursor, count - 1 + i)
+
+fn main(n)
+    if (n < 9) + ((n - 5) / 4 * 4 != n - 5)
+        fail "Expected a Llama request and at least one uint32 token."
+    else
+        let request = bytes(0, n)
+        let steps = read_u32_le(request, 1)
+        if (steps < 1) + (steps > 65536)
+            fail "Expected 1 through 65536 new tokens."
+        else
+            llama_prompt(request, (n - 5) / 4, steps)

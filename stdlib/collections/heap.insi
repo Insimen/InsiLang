@@ -1,0 +1,114 @@
+// Binary min-heap of (priority, value) pairs, ordered by priority and
+// then value. A one-based entry index i addresses slots base + 2*i and
+// base + 2*i + 1. Slots base and base + 1 hold tagged capacity and size.
+fn heap_words(capacity)
+    if (capacity < 1) + (capacity > 32767)
+        fail "Invalid heap capacity."
+    else
+        2 + 2 * capacity
+
+fn heap_capacity(base)
+    let capacity = get(base) - 196608
+    if base > 65536 - heap_words(capacity)
+        fail "Invalid heap region."
+    else
+        capacity
+
+fn heap_size(base)
+    let capacity = heap_capacity(base)
+    get(base + 1)
+
+fn heap_clear(base)
+    let capacity = heap_capacity(base)
+    put(base + 1,0)
+
+fn heap_init(base, capacity)
+    if (base < 0) + (base > 65536 - heap_words(capacity))
+        fail "Invalid heap region."
+    else
+        let tag = put(base,196608 + capacity)
+        let empty = heap_clear(base)
+        base
+
+fn heap_before(priority, value, slot)
+    let other = get(slot)
+    (priority < other) + (priority == other) * (value < get(slot + 1))
+
+fn heap_store(slot, priority, value)
+    let p = put(slot,priority)
+    let v = put(slot + 1,value)
+    1
+
+fn heap_rise(base, i, priority, value)
+    let slot = base + 2 * i
+    if i == 1
+        heap_store(slot,priority,value)
+    else
+        let parent = base + 2 * (i / 2)
+        if heap_before(priority,value,parent)
+            let moved = heap_store(slot,get(parent),get(parent + 1))
+            heap_rise(base,i / 2,priority,value)
+        else
+            heap_store(slot,priority,value)
+
+fn heap_push(base, priority, value)
+    let capacity = heap_capacity(base)
+    let size = get(base + 1)
+    if size == capacity
+        0
+    else
+        let count = put(base + 1,size + 1)
+        heap_rise(base,count,priority,value)
+
+fn heap_child(base, left, size)
+    if left == size
+        left
+    else
+        let slot = base + 2 * left
+        left + heap_before(get(slot + 2),get(slot + 3),slot)
+
+fn heap_sink(base, i, size, priority, value)
+    let slot = base + 2 * i
+    if 2 * i > size
+        heap_store(slot,priority,value)
+    else
+        let child = heap_child(base,2 * i,size)
+        let next = base + 2 * child
+        if heap_before(priority,value,next)
+            heap_store(slot,priority,value)
+        else
+            let moved = heap_store(slot,get(next),get(next + 1))
+            heap_sink(base,child,size,priority,value)
+
+fn heap_count(base)
+    let size = heap_size(base)
+    if size == 0
+        fail "Empty heap."
+    else
+        size
+
+fn heap_priority(base)
+    let size = heap_count(base)
+    get(base + 2)
+
+fn heap_peek(base)
+    let size = heap_count(base)
+    get(base + 3)
+
+fn heap_pop(base)
+    let size = heap_count(base)
+    let root = get(base + 3)
+    let left = put(base + 1,size - 1)
+    if left
+        let last = base + 2 * size
+        let moved = heap_sink(base,1,left,get(last),get(last + 1))
+        root
+    else
+        root
+
+// One sift for fixed-size top-k selection.
+fn heap_replace(base, priority, value)
+    let size = heap_count(base)
+    let root = get(base + 3)
+    let moved = heap_sink(base,1,size,priority,value)
+    root

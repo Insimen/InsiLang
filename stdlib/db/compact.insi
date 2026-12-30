@@ -1,0 +1,83 @@
+// Visit reachable records in shard order. Rebuild into a fresh FD 4
+// with one reusable 256 KiB buffer, preserving all per-key revisions.
+// Empty shards retain their revision clocks across compaction.
+fn catalog_copy_word(lane, word)
+    let low = poke(lane,word)
+    let high = word / 4294967296
+    poke(lane + 1,high - (word < high * 4294967296))
+
+fn catalog_emit(slot, count)
+    let copied = for i in 0..count with done = 0
+        catalog_copy_word(2 * i,get(slot + i))
+    let written = dump(4,0,count * 2)
+    let start = get(982)
+    let end = put(982,start + count * 8)
+    start
+
+fn catalog_visit_data(shard, slot, limit)
+    let pointer = get(slot)
+    if pointer == 0
+        0
+    else
+        let epoch = catalog_load(shard,pointer,limit)
+        let count = put(983,get(983) + db_count(0))
+        if get(984)
+            put(slot,catalog_emit(1024,get(1000) / 8))
+        else
+            pointer
+
+fn catalog_visit_child(level, branch, slot, limit)
+    if level == 2
+        catalog_visit_data(branch,slot,limit)
+    else
+        if get(slot)
+            put(slot,catalog_visit(level + 1,branch,get(slot),limit))
+        else
+            0
+
+fn catalog_visit(level, branch, offset, limit)
+    let slot = 784 + 66 * level
+    let id = 1 + (level >= 1) + 64 * (level == 2) + branch
+    let page = catalog_directory(slot,id,offset,limit)
+    let children = for i in 0..64 with next = 0
+        catalog_visit_child(level,64 * branch + i,slot + 1 + i,offset)
+    if get(984)
+        let checksum = put(slot + 65,catalog_checksum(slot,65))
+        catalog_emit(slot,66)
+    else
+        offset
+
+fn catalog_prepare_copy(enabled)
+    if enabled
+        let memory = arena(65536)
+        let length = catalog_header(64,0,0,-1,0,0)
+        catalog_emit(769,8)
+    else
+        0
+
+fn catalog_finish_copy(epoch)
+    if get(984) * (epoch != 0)
+        let length = catalog_header(get(982) + 64,epoch,0,-1,get(983),0)
+        let end = catalog_emit(769,8)
+        get(982)
+    else
+        get(982)
+
+fn catalog_walk(size)
+    if get(777)
+        catalog_visit(0,0,get(777),size - 64)
+    else
+        0
+
+fn catalog_scan(size, rebuild)
+    let epoch = catalog_open_at(size)
+    let expected = catalog_count(0)
+    let clear = put(982,0)
+    let count = put(983,0)
+    let active = put(984,rebuild)
+    let prefix = catalog_prepare_copy(rebuild)
+    let root = catalog_walk(size)
+    if get(983) != expected
+        fail "Catalog row count mismatch."
+    else
+        catalog_finish_copy(epoch)

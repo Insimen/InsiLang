@@ -1,0 +1,8 @@
+elf_ident(2,1,1)
+word(0)
+elf_object(183)
+word(0)
+word(0)
+span(64,128)
+pair(0,64)
+section_table(5,3)

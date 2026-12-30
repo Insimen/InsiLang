@@ -1,0 +1,28 @@
+// Header: token count minus one, query width minus one, value width
+// minus one, positive score divisor. Then Q, K and V in row-major order.
+fn causal_field(cursor, lane, width, start)
+    let value = write_int(cursor, get(start + lane))
+    if lane + 1 == width
+        write_lf(value)
+    else
+        write_byte(value, 44)
+
+fn causal_row(cursor, query, keys, values, count, width, out_width, divisor)
+    let end = attention_i8(bytes(query, width), keys, values, count, out_width, divisor, 0)
+    for lane in 0..out_width with next = cursor
+        causal_field(next, lane, out_width, end - out_width)
+
+fn causal_run(n, tokens, width, out_width, divisor)
+    let keys = 4 + tokens * width
+    let values = keys + tokens * width
+    if n != values + tokens * out_width
+        fail "Incomplete or trailing attention data."
+    else
+        for i in 0..tokens with cursor = 0
+            causal_row(cursor, 4 + i * width, keys, values, i + 1, width, out_width, divisor)
+
+fn main(n)
+    if n < 4
+        fail "Missing attention header."
+    else
+        causal_run(n, read(0) + 1, read(1) + 1, read(2) + 1, read(3))

@@ -1,0 +1,12 @@
+fn route(method, body: [byte])
+    if http_path_is("/metrics")
+        if method != 3
+            http_problem(405)
+        else
+            let matched = metrics_request(get(65525),len(body))
+            if matched < 0
+                http_problem(400)
+            else
+                http_finish(metrics_json(http_begin(200,1),len(body) / 8 - 1,matched))
+    else
+        http_problem(404)

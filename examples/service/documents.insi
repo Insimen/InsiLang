@@ -1,0 +1,230 @@
+// Conditional writes and atomic batches over a private document store.
+// This application owns slots 1000..65535. The host keeps 0..999,
+// including the out-of-band token in 512..576.
+fn docs_failure(n)
+    if db_error(0) == 4
+        rest_problem(413)
+    else
+        if db_error(0) == 1
+            rest_problem(422)
+        else
+            rest_problem(409)
+
+fn docs_commit(ok,status)
+    if ok == 0
+        docs_failure(0)
+    else
+        let revision = docs_publish(0)
+        if revision == 0
+            rest_problem(500)
+        else
+            if status == 204
+                rest_empty(204,revision)
+            else
+                http_finish(write_int(rest_begin(status,1,revision),revision))
+
+fn docs_type(n)
+    let media = rest_header("Content-Type")
+    ascii_equal(media,"text/plain") + ascii_equal(media,"text/plain; charset=utf-8")
+
+fn docs_write(key: [byte], body: [byte], revision)
+    if docs_type(0) == 0
+        rest_problem(415)
+    else
+        if utf8_valid(body) == 0
+            rest_problem(422)
+        else
+            docs_commit(db_set(key,body,revision),200 + (revision == 0))
+
+fn docs_record(method,key: [byte],body: [byte])
+    let row = db_find(key)
+    let version = db_version(row)
+    let status = rest_check(method,version)
+    let methods = rest_methods(107)
+    if (method == 3) + (method == 5)
+        rest_problem(405)
+    else
+        if status == 304
+            rest_empty(304,version)
+        else
+            if status != 200
+                rest_problem(status)
+            else
+                if method == 4
+                    if (rest_match(0) <= 0) * (rest_match(1) != -2)
+                        rest_problem(428)
+                    else
+                        docs_write(key,body,version)
+                else
+                    if row == 0
+                        rest_problem(404)
+                    else
+                        if method == 6
+                            if rest_match(0) != version
+                                rest_problem(428)
+                            else
+                                docs_commit(db_delete(key,version),204)
+                        else
+                            http_finish(db_write_value(rest_begin(200,0,version),row))
+
+// One record per line. Input is restricted to slug keys. Validate
+// existing keys too, so foreign snapshots cannot inject delimiters.
+fn docs_line(pos,row)
+    let size = db_key_size(row)
+    let bad = for i in 0..size with total = 0
+        total + (rest_slug(db_key_byte(row,i)) == 0)
+    if bad
+        fail "Invalid document key."
+    else
+        let name = db_write_key(pos,row)
+        let version = write_int(write_byte(name,9),db_version(row))
+        write_lf(write_int(write_byte(version,9),db_value_size(row)))
+
+fn docs_page(after: [byte],revision)
+    let first = db_lower(after)
+    let start = first + (db_find(after) != 0)
+    let total = db_count(0) - start + 1
+    let header = rest_begin(200,0,revision)
+    let end = for i in 0..http_limit(total,100) with cursor = header
+        docs_line(cursor,start + i)
+    http_finish(end)
+
+fn docs_list(method,revision)
+    let status = rest_check(method,revision)
+    let cursor = rest_header("After-Key")
+    if status == 304
+        rest_empty(304,revision)
+    else
+        if status != 200
+            rest_problem(status)
+        else
+            if (rest_field("After-Key") != 0) * (rest_valid(cursor,96) == 0)
+                rest_problem(400)
+            else
+                docs_page(cursor,revision)
+
+// PUT key TEXT or DELETE key, each terminated by LF. A failed operation
+// leaves the entire batch unpublished. Apply at most 128 operations.
+fn batch_item(start,end)
+    let data = bytes(0,end)
+    let split = view_search(data,start,end,32)
+    let remove = text_is(bytes(start,split - start),"DELETE")
+    let update = text_is(bytes(start,split - start),"PUT")
+    if (split == end) + (remove + update != 1)
+        0
+    else
+        let boundary = view_search(data,split + 1,end,32)
+        let key = bytes(split + 1,boundary - split - 1)
+        if (rest_valid(key,96) == 0) + (remove != (boundary == end))
+            0
+        else
+            if remove
+                db_delete(key,-1)
+            else
+                db_set(key,bytes(boundary + 1,end - boundary - 1),-1)
+
+fn batch_next(pos,n)
+    if (pos < 0) + (pos == n)
+        pos
+    else
+        let end = view_search(bytes(0,n),pos,n,10)
+        if end == n
+            -1
+        else
+            if batch_item(pos,end)
+                end + 1
+            else
+                -1
+
+fn docs_batch(body: [byte],epoch)
+    let start = get(65525)
+    let n = start + len(body)
+    if docs_type(0) == 0
+        rest_problem(415)
+    else
+        if (rest_match(0) <= 0) + (rest_match(1) != 0)
+            rest_problem(428)
+        else
+            if rest_match(0) != epoch
+                rest_problem(412)
+            else
+                if (start == n) + (utf8_valid(body) == 0)
+                    rest_problem(422)
+                else
+                    let end = for i in 0..128 with pos = start
+                        batch_next(pos,n)
+                    if (end != n) * (db_error(0) == 0)
+                        rest_problem(422)
+                    else
+                        docs_commit(end == n,200)
+
+fn docs_route(method,body: [byte])
+    let version = db_open(0)
+    if rest_route("/v1/docs/:key")
+        let allowed = rest_methods(107)
+        let tag = put(905,2)
+        if method == 7
+            rest_empty(204,0)
+        else
+            let key = rest_key(2,96)
+            if len(key) == 0
+                rest_problem(400)
+            else
+                docs_record(method,key,body)
+    else
+        if http_path_is("/v1/docs")
+            let methods = rest_methods(71)
+            let tag = put(905,3 + (method == 3))
+            if method == 7
+                rest_empty(204,0)
+            else
+                if method <= 2
+                    docs_list(method,version)
+                else
+                    if method == 3
+                        docs_batch(body,version)
+                    else
+                        rest_problem(405)
+        else
+            rest_problem(404)
+
+fn service_request(n)
+    let status = rest_parse(n)
+    if status == 0
+        0
+    else
+        if status != 200
+            rest_problem(status)
+        else
+            let method = get(65520)
+            if http_path_is("/health") * (method <= 2)
+                let tag = put(905,1)
+                http_finish(write_bytes(rest_begin(200,0,0),"ok"))
+            else
+                if rest_bearer_slots(513,get(512))
+                    docs_authorized(method,n)
+                else
+                    rest_problem(401)
+
+// Phase one completes authentication and framing before reading any
+// snapshot. A numeric collection never supplies a filesystem path.
+fn docs_authorized(method,n)
+    let loc = rest_field("Collection-ID")
+    if loc == 0
+        docs_select(method,n,0)
+    else
+        let id = rest_positive(rest_view(loc),65535)
+        if id < 1
+            rest_problem(400)
+        else
+            if get(902) != 1
+                rest_problem(400)
+            else
+                docs_select(method,n,id)
+
+fn docs_select(method,n,id)
+    if get(902) == 1
+        let requested = put(903,id + 1)
+        0
+    else
+        docs_route(method,http_body(n))

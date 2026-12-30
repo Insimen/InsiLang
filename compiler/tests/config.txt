@@ -1,0 +1,9 @@
+A=x
+C=y
+  # whitespace before a comment
+service.name = api #2=a
+blank =
+tls = true
+debug=false
+min-1 = -9223372036854775808
+_max = 9223372036854775807

@@ -1,0 +1,8 @@
+// Same signed products using the original scalar view operations. Keep
+// the expression inside the fold to avoid a function call per lane.
+fn bench_dot(left: [byte], right: [byte])
+    if len(left) != len(right)
+        fail "Expected equal widths."
+    else
+        for i in 0..len(left) with sum = 0
+            sum + (at(left, i) - 256 * (at(left, i) >= 128)) * (at(right, i) - 256 * (at(right, i) >= 128))

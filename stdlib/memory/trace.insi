@@ -1,0 +1,52 @@
+// Test driver only. Eight saved handles in scratch 0..7, one byte per result.
+// Record = [opcode, register, a, b, c]. Registers reduce modulo eight.
+// 0 open(slot=a,n=b) into r; 1 freeze r into register a; 2 close r.
+// 3 set r[a]=b; 4 read r[a] or 255; 5 write [b,c,173] at a in r.
+// 6 size+1; 7 window(r,a,b); 8 copy handle r into register a.
+// Valid data in this test driver is one byte. Other setters return status.
+fn region_trace(p)
+    let op = read(p)
+    let r = read(p + 1) % 8
+    let a = read(p + 2)
+    let b = read(p + 3)
+    let c = read(p + 4)
+    let h = get(r)
+    if op == 0
+        put(r, region_open(a, b)) != 0
+    else
+        if op == 1
+            put(a % 8, region_freeze(h)) != 0
+        else
+            if op == 2
+                region_close(h)
+            else
+                if op == 3
+                    region_set(h, a, b)
+                else
+                    if op == 4
+                        if region_window(h, a, 1)
+                            region_get(h, a)
+                        else
+                            255
+                    else
+                        if op == 5
+                            region_write(h, a, [b,c,173])
+                        else
+                            if op == 6
+                                region_size(h) + 1
+                            else
+                                if op == 7
+                                    region_window(h, a, b)
+                                else
+                                    if op == 8
+                                        put(a % 8, h) != 0
+                                    else
+                                        fail "unknown test opcode"
+
+fn main(n)
+    if n % 5 != 0
+        fail "incomplete test record"
+    else
+        let done = for i in 0..n / 5 with total = 0
+            send(i, region_trace(i * 5))
+        n / 5

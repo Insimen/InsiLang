@@ -1,0 +1,47 @@
+fn metrics_field(start, name: [byte], value)
+    let field = write_bytes(write_byte(start,34),name)
+    write_int(write_byte(write_byte(field,34),58),value)
+
+fn metrics_next(start, name: [byte], value)
+    metrics_field(write_byte(start,44),name,value)
+
+fn metrics_route(start, route, count)
+    let index = metrics_field(write_byte(start,123),"route",route)
+    let rows = metrics_next(index,"count",count)
+    let status = write_bytes(write_byte(write_byte(rows,44),34),"status")
+    let open = write_byte(write_byte(write_byte(status,34),58),91)
+    let first = write_int(open,events_value(route,1))
+    let classes = for i in 2..6 with next = first
+        write_int(write_byte(next,44),events_value(route,i))
+    let sent = metrics_next(write_byte(classes,93),"bytes",events_value(route,7))
+    let slow = metrics_next(sent,"slow",events_value(route,10))
+    metrics_latency(slow,route,count,events_value(route,6))
+
+fn metrics_latency(start, route, count, total)
+    let sum = metrics_next(start,"sumMs",total)
+    let mean = metrics_next(sum,"meanUs",(total * 1000 + count / 2) / count)
+    let minimum = metrics_next(mean,"minMs",events_value(route,8))
+    let p50 = metrics_next(minimum,"p50Ms",events_value(route,11))
+    let p95 = metrics_next(p50,"p95Ms",events_value(route,12))
+    let p99 = metrics_next(p95,"p99Ms",events_value(route,13))
+    let maximum = metrics_next(p99,"maxMs",events_value(route,9))
+    write_byte(maximum,125)
+
+fn metrics_entry(pos, first, route)
+    let count = events_value(route,0)
+    if count == 0
+        pos
+    else
+        if pos == first
+            metrics_route(pos,route,count)
+        else
+            metrics_route(write_byte(pos,44),route,count)
+
+fn metrics_json(start, rows, matched)
+    let total = metrics_field(write_byte(start,123),"rows",rows)
+    let select = metrics_next(total,"matched",matched)
+    let name = write_bytes(write_byte(write_byte(select,44),34),"groups")
+    let first = write_byte(write_byte(write_byte(name,34),58),91)
+    let groups = for i in 0..get(51200) with pos = first
+        metrics_entry(pos,first,i)
+    write_lf(write_byte(write_byte(groups,93),125))

@@ -1,0 +1,92 @@
+// Bounded standalone regression suite. With scoped.insi, no input => "OK\n".
+fn region_check_handoff(n)
+    let a = region_open(0, 4)
+    let init = region_write(a, 0, [10,20,30,40])
+    let rejected = region_write(a, 2, [1,2,3])
+    let good = region_get(a, 0) == 10 && region_get(a, 2) == 30 && region_get(a, 3) == 40
+    let frozen = region_freeze(a)
+    let unknown = region_close(a)
+    let r = region_open(0, 4)
+    let wrong = region_set(frozen, 0, 99)
+    let old = region_set(a, 1, 99)
+    init == 1 && rejected == 0 && good && frozen > 0 && unknown == 0 && r == 0 && wrong == 0 && old == 0 && region_get(frozen, 0) == 10 && region_close(frozen) == 1 && region_size(frozen) == -1
+
+fn region_check_reuse(n)
+    let block = region_open(0, 64)
+    let write = region_set(block, 63, -9223372036854775808)
+    let bad = region_write(block, 63, [44,55])
+    let bound = region_window(block, 64, 0) && region_window(block, 0, 64) && region_window(block, 0, 65) == 0
+    let extremes = region_set(block, 9223372036854775807, 1) == 0 && region_window(block, -9223372036854775808, 2) == 0
+    let value = region_get(block, 63)
+    let closed = region_close(block)
+    let fresh = region_open(0, 64)
+    let clean = for i in 0..64 with count = 0
+        count + (region_get(fresh, i) == 0)
+    block != fresh && write == 1 && bad == 0 && bound && extremes && value == -9223372036854775808 && closed == 1 && clean == 64 && region_live(block) == 0 && region_close(fresh) == 1
+
+fn region_check_empty(n)
+    let empty = region_open(3, 0)
+    let no = region_write(empty, 0, [2])
+    let frozen = region_freeze(empty)
+    let twice = region_freeze(frozen)
+    region_size(frozen) == 0 && region_window(frozen, 0, 0) == 1 && region_window(frozen, -1, 0) == 0 && no == 0 && twice == 0 && region_close(frozen) == 1 && region_close(frozen) == 0
+
+fn region_check_slots(n)
+    let a = region_open(0, 1)
+    let b = region_open(1, 1)
+    let c = region_open(2, 1)
+    let d = region_open(3, 1)
+    let writes = region_set(a, 0, 91) && region_set(b, 0, 92) && region_set(c, 0, 93) && region_set(d, 0, 94)
+    let reads = region_get(a, 0) == 91 && region_get(b, 0) == 92 && region_get(c, 0) == 93 && region_get(d, 0) == 94
+    let releases = region_close(a) && region_close(b) && region_close(c) && region_close(d)
+    writes && reads && releases && region_open(-1, 1) == 0 && region_open(4, 1) == 0 && region_open(0, -1) == 0 && region_open(0, 65) == 0
+
+fn region_check_length(length)
+    let h = region_open(length % 4, length)
+    let up = for i in 0..length with all = 1
+        region_set(h, i, i - length) && all
+    let ro = region_freeze(h)
+    let spans = for start in 0..length + 2 with matches = 0
+        matches + region_check_span(ro, length, start)
+    let values = for i in 0..length with all = 1
+        region_get(ro, i) == i - length && all
+    let closed = region_close(ro)
+    up && values && closed && spans == length + 2
+
+fn region_check_span(h, length, start)
+    let full = for width in 0..67 with count = 0
+        count + (region_window(h, start, width) == (start + width <= length))
+    full == 67
+
+fn region_check_shapes(n)
+    let result = for length in 0..65 with all = 1
+        region_check_length(length) && all
+    result
+
+fn region_check_epoch(n)
+    // Controlled internal fixture for the exhausted generation boundary.
+    let base = region_header(2)
+    let prep = put(base, 2305843009213693950)
+    let last = region_open(2, 1)
+    let ok = region_set(last, 0, 17)
+    let blocked = region_freeze(last)
+    last == 9223372036854775806 && ok == 1 && blocked == 0 && region_get(last, 0) == 17 && region_close(last) == 1 && region_open(2, 1) == 0
+
+fn main(n)
+    if n == 0
+        if region_check_handoff(0) && region_check_reuse(0) && region_check_empty(0) && region_check_slots(0) && region_check_shapes(0) && region_check_epoch(0)
+            let a = send(0, 79)
+            let b = send(1, 75)
+            let c = send(2, 10)
+            3
+        else
+            fail "region check failed"
+    else
+        // Intentionally stage a valid byte. A failed read must not drain stdout.
+        let staged = send(0, 88)
+        let h = region_open(0, 2)
+        let old = region_freeze(h)
+        if read(0) == 0
+            region_get(h, 0)
+        else
+            region_get(old, 2)

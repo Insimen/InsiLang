@@ -1,0 +1,46 @@
+fn check_lower(value)
+    if value < -4096
+        fail "Module weight and bias must be between -4096 and 4096."
+    else
+        value
+
+fn check_parameter(value)
+    let checked = check_lower(value)
+    if checked > 4096
+        fail "Module weight and bias must be between -4096 and 4096."
+    else
+        checked
+
+fn floor_128(value)
+    if value < 0
+        (value - 127) / 128
+    else
+        value / 128
+
+fn sleb_two(value)
+    let checked = check_parameter(value)
+    let high = floor_128(checked)
+    let low = checked - 128 * high
+    low + 128 + 256 * (high - 128 * floor_128(high))
+
+fn preamble(part) -> i64le
+    if part == 0
+        1836278016 + 4294967296
+    else
+        9079677967638005249
+
+fn link_words(part) -> i64le
+    if part == 0
+        360579370835837443
+    else
+        720576376090878835
+
+fn frame_words(part) -> i64le
+    let divisor = 100
+    if part == 0
+        120471427472294164
+    else
+        281524352057410 + 256 * sleb_two(divisor)
+
+fn affine_body(weight, bias) -> i64le
+    8935141946284834882 + 256 * sleb_two(weight) + 1099511627776 * sleb_two(bias)

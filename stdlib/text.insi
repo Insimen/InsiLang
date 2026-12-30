@@ -1,0 +1,40 @@
+fn text_byte(byte)
+    if byte * (byte - 255) > 0
+        fail "Expected a byte from 0 through 255."
+    else
+        byte
+
+fn ascii_lower(byte)
+    let value = text_byte(byte)
+    if (value - 65) * (value - 90) <= 0
+        value + 32
+    else
+        value
+
+fn ascii_upper(byte)
+    let value = text_byte(byte)
+    if (value - 97) * (value - 122) <= 0
+        value - 32
+    else
+        value
+
+fn ascii_space(byte)
+    let value = text_byte(byte)
+    if (value - 9) * (value - 13) * (value - 32) * (value - 32) <= 0
+        1
+    else
+        0
+
+fn ascii_trim_start(source: [byte])
+    for index in 0..len(source) with start = 0
+        start + ascii_space(at(source, index)) / (index + 1 - start)
+
+fn ascii_trim_end(source: [byte], start)
+    for index in start..len(source) with stop = start
+        index + 1 - ascii_space(at(source, index)) * (index + 1 - stop)
+
+fn ascii_trim(source: [byte]) -> [int]
+    let first = ascii_trim_start(source)
+    let last = ascii_trim_end(source, first)
+    for side in 0..2
+        first + side * (last - first)

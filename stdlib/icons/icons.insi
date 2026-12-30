@@ -1,0 +1,54 @@
+// InsiLang Icons · native, bounded static SVG references.
+// Serve the selected asset files under /icons/<variant>/<name>.svg.
+// Name format matches the official index. Existence is checked by asset packaging,
+// not by a hidden lookup table or a filesystem operation at runtime.
+fn insi_icon_variant(weight, filled) -> text
+    if filled == 0 && weight == 300
+        "light-outline"
+    else
+        if filled == 0 && weight == 400
+            "regular-outline"
+        else
+            if filled == 0 && weight == 500
+                "medium-outline"
+            else
+                if filled == 0 && weight == 600
+                    "semibold-outline"
+                else
+                    if filled == 1 && weight == 300
+                        "light-filled"
+                    else
+                        if filled == 1 && weight == 400
+                            "regular-filled"
+                        else
+                            if filled == 1 && weight == 500
+                                "medium-filled"
+                            else
+                                if filled == 1 && weight == 600
+                                    "semibold-filled"
+                                else
+                                    ""
+
+fn insi_icon_name_byte(b)
+    (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+
+fn insi_icon_name_valid(name: [byte])
+    if len(name) == 0 || len(name) > 80
+        0
+    else
+        for i in 0..len(name) with valid = 1
+            valid * insi_icon_name_byte(at(name, i))
+
+// Return the unchanged cursor on rejection. Checked output is built by copy8.
+// A decorative image is hidden from assistive technology. For an icon-only
+// button or link, label the control in the caller; don't label a child twice.
+fn insi_icon_img(cursor, name: [byte], weight, filled, size)
+    let variant = insi_icon_variant(weight, filled)
+    if len(variant) == 0 || insi_icon_name_valid(name) == 0 || size < 12 || size > 96
+        cursor
+    else
+        let head = "<img class='insi-icon' alt='' aria-hidden='true' width='"
+        let p = write_int(copy8(cursor, head), size)
+        let q = write_int(copy8(p, "' height='"), size)
+        let r = copy8(copy8(copy8(copy8(q, "' src='/icons/"), variant), "/"), name)
+        copy8(r, ".svg'>")

@@ -1,0 +1,33 @@
+fn sum_int(values: [int])
+    for index in 0..len(values) with total = 0
+        total + at(values, index)
+
+fn smaller_lane(left, right)
+    if left < right
+        left
+    else
+        right
+
+fn min_array(values: [int])
+    for index in 1..len(values) with lowest = at(values, 0)
+        smaller_lane(lowest, at(values, index))
+
+fn larger_lane(left, right)
+    if left > right
+        left
+    else
+        right
+
+fn max_array(values: [int])
+    for index in 1..len(values) with highest = at(values, 0)
+        larger_lane(highest, at(values, index))
+
+fn dot_lanes(left: [int], right: [int])
+    for index in 0..len(left) with total = 0
+        total + at(left, index) * at(right, index)
+
+fn dot_int(left: [int], right: [int])
+    if len(left) != len(right)
+        fail "Dot product requires equal lengths."
+    else
+        dot_lanes(left, right)

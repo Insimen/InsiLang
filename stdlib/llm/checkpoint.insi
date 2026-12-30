@@ -1,0 +1,130 @@
+// The first 4096 bytes store the ILM1 signature, version, six unsigned
+// dimensions, an incomplete-update flag and the completed step count.
+// Checkpoints and tensors are little endian. Keep a single writer per file.
+// The generator carries its state across 1 MiB chunks. The initializer
+// does not need to hold the model or map an output file.
+fn lm_initialize(seed)
+    let count = lm_config(0)
+    let memory = arena(263168)
+    let magic = poke(0,0x314D4C49)
+    let version = poke(1,1)
+    let fields = for i in 0..6 with done = 0
+        poke(i + 2,get(i))
+    let scale = fsqrt(fdiv(real(3),real(get(0))))
+    let parameters = get(14) + get(5) * get(0) - 1024
+    let valid = randf(1024,0,seed,scale)
+    let header = dump(4,0,1024)
+    let blocks = parameters / 262144
+    let state = for block in 0..blocks with previous = valid
+        lm_chunk(262144,previous,scale)
+    let tail = lm_chunk(parameters - blocks * 262144,state,scale)
+    let clear = fzero(1024,1024)
+    dump(4,1024,count - parameters - 1024)
+
+fn lm_chunk(length, state, scale)
+    let next = randf(1024,length,state,scale)
+    let written = dump(4,1024,length)
+    next
+
+fn lm_header_word(i)
+    let clear = put(32,0)
+    let loaded = pread(3,4 * i,32,4)
+    get(32)
+
+fn lm_packed_end(n)
+    let d = get(0)
+    let ff = get(2)
+    if (d / 4 * 4 != d) + (ff / 4 * 4 != ff)
+        fail "BF16 requires widths divisible by four."
+    else
+        get(12) + (get(14) + get(5) * d - get(12)) / 2
+
+fn lm_file_size(packed)
+    let size = lm_config(0)
+    if packed
+        put(15,(lm_packed_end(0) + 1023) / 1024 * 1024)
+    else
+        size
+
+fn lm_header(n)
+    let magic = lm_header_word(0)
+    let packed = put(23,magic == 0x31424C49)
+    if (magic != 0x314D4C49) * (1 - packed) + (lm_header_word(1) != 1) + (lm_header_word(8) != 0)
+        fail "Invalid or interrupted checkpoint."
+    else
+        let fields = for i in 0..6 with done = 0
+            put(i,lm_header_word(i + 2))
+        let count = lm_file_size(packed)
+        if fsize(3) != 4 * count
+            fail "Unexpected checkpoint length."
+        else
+            count
+
+fn lm_open(tokens, workers, writable)
+    let tape = put(24,writable)
+    lm_map(tokens,workers,writable)
+
+fn lm_map(tokens, workers, writable)
+    let extra = lm_layout(tokens,workers)
+    let shape = mapf(extra,writable)
+    let changed = for i in 0..6 with diff = 0
+        diff + (raw(i + 2) != get(i))
+    let magic = 0x314D4C49 - get(23) * 0xB0000
+    if changed + (shape != get(15)) + (raw(8) != 0) + (raw(9) < 0) + (raw(0) != magic) + (raw(1) != 1) + writable * get(23)
+        fail "Checkpoint changed while opening."
+    else
+        raw(9)
+
+fn lm_pack_tile(src, count)
+    if count
+        let packed = bpack(get(15),src,count)
+        dump(4,get(15),count / 2)
+    else
+        0
+
+// Export FP32 weights to a separate inference file. Write the new magic
+// through the conversion buffer so even an embedded read-only input works.
+fn lm_export_prefix(temp)
+    let tag = poke(temp,0x31424C49)
+    let magic = dump(4,temp,1)
+    dump(4,1,get(12) - 1)
+
+fn lm_export(n)
+    let size = lm_header(0)
+    if (n != 2) + get(23)
+        fail "Expected an FP32 checkpoint and no payload."
+    else
+        let end = lm_packed_end(0)
+        let padded = (end + 1023) / 1024 * 1024
+        let file = mapf(262144,0)
+        if (file != size) + (raw(9) < 0) + (raw(8) != 0)
+            fail "Invalid export source."
+        else
+            let prefix = lm_export_prefix(file)
+            let values = (end - get(12)) * 2
+            let full = values / 524288
+            let tiles = for i in 0..full with done = 0
+                lm_pack_tile(get(12) + i * 524288,524288)
+            let last = lm_pack_tile(get(12) + full * 524288,values - full * 524288)
+            let zero = fzero(file,1024)
+            let padding = dump(4,file,padded - end)
+            write_lf(write_int(0,padded * 4))
+
+// The loss is evaluated before changing any parameter. Slot 8 of the
+// checkpoint stays set if an ordinary runtime failure interrupts SGD.
+fn lm_step(d, vocab)
+    if (get(24) != 1) + get(23) + get(25)
+        fail "Training requires an FP32 tape."
+    else
+        lm_sgd(d,vocab)
+
+fn lm_sgd(d, vocab)
+    let loss = lm_loss(d,vocab)
+    if raw(9) >= 2147483647
+        fail "Checkpoint step counter exhausted."
+    else
+        let start = poke(8,1)
+        let update = lm_backward(d,vocab,get(19),get(10))
+        let step = poke(9,raw(9) + 1)
+        let done = poke(8,0)
+        loss

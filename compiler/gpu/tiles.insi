@@ -1,0 +1,48 @@
+// Each slot holds one FP32 lane. Both axes can split independently.
+// Pitch is expressed in lanes. A zero high word keeps the contiguous
+// gpumat convention. A tagged high word carries the host row stride.
+fn gpu_min(a, b)
+    if a < b
+        a
+    else
+        b
+
+fn gpu_shape(pitch, rows, tokens)
+    if (pitch == rows) + (tokens == 1)
+        tokens
+    else
+        (0x40000000 + pitch) * 4294967296 + tokens
+
+// The same weight tile serves every token in an input strip. Bound all
+// three device allocations, including output for short and wide inputs.
+fn gpu_strip(dst, weights, src, pitch, width, rows, batch, budget)
+    let limit = gpu_min(budget / width, budget / rows)
+    let calls = (batch + limit - 1) / limit
+    let submitted = for i in 0..calls with status = 0
+        gpu_submit(dst + i * limit * pitch, weights, src + i * limit * width, rows, width, gpu_shape(pitch, rows, gpu_min(batch - i * limit, limit)))
+    calls
+
+fn gpu_tiles(dst, weights, src, rows, width, batch, budget)
+    if (rows < 1) + (width < 1) + (batch < 1) + (rows > 268435456) + (batch > 268435456) + (width > budget) + (budget > 4194304)
+        fail "Invalid GPU shape or tile budget."
+    else
+        let end = dst + batch * rows
+        let overlap_a = (dst < weights + rows * width) * (weights < end)
+        let overlap_b = (dst < src + batch * width) * (src < end)
+        if overlap_a + overlap_b + (dst < 0) + (weights < 0) + (src < 0)
+            fail "Invalid GPU offsets or output overlaps an input."
+        else
+            let span = budget / width
+            let tiles = (rows + span - 1) / span
+            for i in 0..tiles with calls = 0
+                calls + gpu_strip(dst + i * span, weights + i * span * width, src, rows, width, gpu_min(rows - i * span, span), batch, budget)
+
+fn llm_batch(dst, weights, src, rows, width, batch, workers, packed)
+    if (packed != 0) + (workers != 1)
+        fail "GPU batches require FP32 and one host worker."
+    else
+        let calls = gpu_tiles(dst, weights, src, rows, width, batch, 4194304)
+        dst + rows * batch
+
+fn matvec(dst, weights, src, rows, width, workers)
+    llm_batch(dst, weights, src, rows, width, 1, workers, 0)

@@ -1,0 +1,16 @@
+// Render the same dynamic document per iteration in a reused output buffer.
+// stdin is the paragraph contents: at most 1024 bytes of non-NUL UTF-8.
+fn render_page(value: [byte])
+    let h = page_open(0, "Field guide & updates")
+    let p = page_paragraph(h, value)
+    let a = page_link(p, "/guides/storage", "Storage")
+    page_close(a)
+
+fn render_batch(value: [byte])
+    for round in 0..64 with end = 0
+        render_page(value)
+
+fn main(n)
+    let value = bytes(0, n)
+    for round in 0..64 with end = 0
+        render_batch(value)

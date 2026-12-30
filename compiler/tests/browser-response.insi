@@ -1,0 +1,20 @@
+// Simulate a host with private scratch below slot 6000. Repeat the
+// decoder to check that old framing, coding and body offsets are reset.
+fn main(n)
+    let fill = for i in 0..256 with end = 0
+        put(i,12345 + i)
+    let saved = put(999,123456789)
+    let path = put(1000,8675309)
+    let last = put(5097,987654321)
+    let first = browser_decode(n)
+    let dirty = put(6000,123456)
+    let flag = put(6001,1)
+    let mode = put(6002,2)
+    let cursor = put(6003,65535)
+    let second = browser_decode(n)
+    let changed = for i in 0..256 with bad = 0
+        bad + (get(i) != 12345 + i)
+    if changed + (get(999) != 123456789) + (get(1000) != 8675309) + (get(5097) != 987654321) + (first != second)
+        fail "Decoder reused state or overwrote host scratch."
+    else
+        second

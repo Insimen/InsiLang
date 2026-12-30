@@ -1,0 +1,9 @@
+// Live TLS worker. Only the host installs the pending database image.
+fn docs_publish(n)
+    db_commit(0)
+
+fn main(n)
+    if get(902) == 2
+        docs_route(get(65520),http_body(n))
+    else
+        service_request(n)

@@ -1,0 +1,619 @@
+// Position-independent AArch64 code. No internal absolute addresses.
+// x19 input, x20 length, x21 output, x22 slots, x23 array cursor.
+// x24 saved SP, x25 call budget, x26 stack floor, x27 literal base.
+// x18 is platform-reserved. Each temporary or argument takes 16 bytes.
+
+fn arm(opcode)
+    emit(opcode, 4)
+
+// Emit frequent sequences without allocating a vector per expression.
+fn arm_pair(first, second)
+    let one = arm(first)
+    arm(second)
+
+fn arm_three(first, second, third)
+    let first_two = arm_pair(first, second)
+    arm(third)
+
+fn arm_four(first, second, third, fourth)
+    let first_two = arm_pair(first, second)
+    arm_pair(third, fourth)
+
+fn arm_words(words: [int])
+    for i in 0..len(words) with last = get(2)
+        arm(at(words, i))
+
+fn delta(site, dest, range)
+    let index = (dest - site) / 4
+    if index < 0
+        range + index
+    else
+        index
+
+fn jump(dest)
+    arm(0x14000000 + delta(get(2), dest, 0x4000000))
+
+fn patch_call_at(site, address)
+    write_le(site, 0x94000000 + delta(site, address, 0x4000000), 4)
+
+fn arm_if(condition, dest)
+    arm(0x54000000 + 32 * delta(get(2), dest, 0x80000) + condition)
+
+fn trap_if(condition)
+    arm_if(condition, runtime_offset(0) + 128)
+
+fn arm_align(pos)
+    put(2, (pos + 3) / 4 * 4)
+
+// Native public entry. Save all callee-saved registers, including LR.
+// A negative result signals failure with -1-count and a buffered message.
+fn arm_runtime(pos, entry)
+    let size = get(2)
+    let start = put(2, pos)
+    let save = arm_words([0xA9BF7BFD,0xA9BF53F3,0xA9BF5BF5,0xA9BF63F7,0xA9BF6BF9,0xA9BF73FB])
+    let bases = arm_words([0x910003F8,0xAA0003F3,0xAA0103F4,0x91440015,0x91408016,0x91428017])
+    let guards = arm_pair(0xD2A08019,0xD14403FA)
+    let literals = arm_pair(0x10FFFE5B,0xD144037B)
+    let check = arm(0xF140403F)
+    let valid = trap_if(8)
+    let param = arm(0xF81F0FE1)
+    let call = arm(0x94000000 + delta(get(2), entry, 0x4000000))
+    let result = arm(0xF144001F)
+    let checked = trap_if(8)
+    let done = jump(pos + 132)
+    let tail = arm_epilogue(pos)
+    put(2, size)
+
+fn arm_epilogue(pos)
+    let error_path = put(2, pos + 128)
+    let failure = arm(0x92800000)
+    let restore = arm_words([0x9100031F,0xA8C173FB,0xA8C16BF9,0xA8C163F7,0xA8C15BF5,0xA8C153F3,0xA8C17BFD,0xD65F03C0])
+    let message = put(2, pos + 176)
+    let copy = arm_words([0xD2800002,0x38626823,0x38226AA3,0x91000442,0xEB00005F,0x54FFFF83])
+    let negative = arm(0xAA2003E0)
+    jump(pos + 132)
+
+fn function_start(slot, signature)
+    let address = get(2)
+    // TLS and CUDA linkers may replace the first declaration (slot 128)
+    // with a native adapter. Its callers must still pop their arguments.
+    let drop = put(80,(slot > 128) * (signature / 65536))
+    let stack = arm_pair(0x910003E9,0xEB1A013F)
+    let floor = trap_if(3)
+    let fuel = arm_call_limit(get(8))
+    let save = arm_pair(0xA9BF7BFD,0x910003FD)
+    address
+
+fn arm_call_limit(extended)
+    if extended
+        get(2)
+    else
+        let decrement = arm(0xF1000739)
+        trap_if(0)
+
+fn function_end(slot)
+    get(2)
+
+// A post-indexed LDP restores FP/LR and drops the parameters together.
+// Every argument and the saved FP/LR pair occupy one 16-byte slot each.
+fn return_value(kind)
+    arm_three(0x910003BF,0xA8C17BFD + get(80) * 65536,0xD65F03C0)
+
+fn push_value(kind)
+    arm(0xF81F0FE0)
+
+fn bind_value(index)
+    push_value(0)
+
+fn load_value(index)
+    let offset = get(6) - index
+    if offset < 0
+        arm(0xF84003A0 + (32 + offset) * 65536)
+    else
+        arm(0xF84003A0 + (1 + offset) * 65536)
+
+fn constant(value)
+    if value < 0
+        if value >= -65536
+            arm(0x92800000 + (-1 - value) * 32)
+        else
+            arm_literal(value)
+    else
+        if value < 65536
+            arm(0xD2800000 + value * 32)
+        else
+            if value < 4294967296
+                let high = value / 65536
+                let lower = value - high * 65536
+                arm_pair(0xD2800000 + lower * 32, 0xF2A00000 + high * 32)
+            else
+                arm_literal(value)
+
+fn arm_literal(value)
+    let load_and_skip = arm_pair(0x58000040,0x14000003)
+    emit(value, 8)
+
+// Byte views encode a 32-bit offset and a 32-bit length. Literal offsets
+// start at 1 MiB on portable targets and 1 GiB on the server profile.
+fn text_value(start, length)
+    let address = get(2) + 20 - runtime_offset(0) + 0x100000 + (get(8) > 0) * 0x3FF00000
+    let value = arm_literal(address * 4294967296 + length)
+    let past = arm(0x14000001 + (length + 3) / 4)
+    arm_align(copy_message(start, start + length))
+
+fn reject_value(start, count)
+    let size = constant(count + 1)
+    let pointer = arm(0x10000041)
+    let copy = jump(runtime_offset(0) + 176)
+    let message = copy_message(start, start + count)
+    arm_align(byte(10))
+
+fn user_call(slot, signature)
+    let site = get(2)
+    let empty = arm(0)
+    if slot > 128
+        site
+    else
+        // Server extensions and native adapters use caller cleanup.
+        let cleanup = arm(0x910003FF + 16384 * (signature / 65536))
+        site
+
+fn branch_start(width)
+    let site = get(2)
+    let empty = arm(0)
+    site
+
+fn branch_else(site)
+    write_le(site, 0xB4000000 + 32 * delta(site, get(2), 0x80000), 4)
+
+fn branch_end(site)
+    get(2)
+
+// CSET encodes the inverse comparison condition in bits 12..15.
+fn arm_condition(op)
+    if op == 61
+        1
+    else
+        if op == 33
+            0
+        else
+            if op == 60
+                10
+            else
+                if op == 62
+                    13
+                else
+                    if op == 1
+                        12
+                    else
+                        11
+
+fn binary(op)
+    let pop = arm(0xF84107E1)
+    if op == 43
+        let sum = arm(0xAB000020)
+        trap_if(6)
+    else
+        if op == 45
+            let difference = arm(0xEB000020)
+            trap_if(6)
+        else
+            if op == 42
+                let product = arm_three(0x9B407C22,0x9B007C20,0xEB80FC5F)
+                trap_if(1)
+            else
+                if (op == 47) + (op == 37)
+                    arm_division(op)
+                else
+                    let compare = arm(0xEB00003F)
+                    arm(0x9A9F07E0 + 4096 * arm_condition(op))
+
+fn arm_division(op)
+    let test = arm(0xF100001F)
+    let zero = trap_if(0)
+    let quotient = arm(0x9AC00C22)
+    if op == 37
+        // MSUB computes the exact signed remainder, even for MIN % -1.
+        arm(0x9B008440)
+    else
+        let minus = arm_three(0xB100041F,0x54000061,0xEB0103FF)
+        let overflow = trap_if(6)
+        arm(0xAA0203E0)
+
+fn logic_start(op)
+    let flag = arm_pair(0xF100001F,0x9A9F07E0)
+    branch_start(op)
+
+fn logic_end(site, op)
+    let flag = arm_pair(0xF100001F,0x9A9F07E0)
+    write_le(site,0xB4000000 + (op == 124) * 0x1000000 + 32 * delta(site,get(2),0x80000),4)
+
+fn fixed_slot(index, store)
+    if index < 4096
+        arm(0xF94002C0 + index * 1024 - store * 0x400000)
+    else
+        let offset = arm(0xD2800001 + index * 32)
+        arm(0xF8617AC0 - store * 0x400000)
+
+fn builtin_call(id)
+    let last = arm(0xF84107E0)
+    if id == 400
+        let input = arm(0xEB14001F)
+        let checked = trap_if(2)
+        arm(0x38606A60)
+    else
+        if id == 418
+            let index = arm(0xF140401F)
+            let valid = trap_if(2)
+            arm(0xF8607AC0)
+        else
+            if id == 528
+                let size = arm(0xF144001F)
+                let fits = trap_if(8)
+                let status = arm(0xAA2003E0)
+                jump(runtime_offset(0) + 132)
+            else
+                arm_store(id)
+
+fn arm_store(id)
+    let index = arm(0xF84107E1)
+    if id == 448
+        let range = arm(0xF140403F)
+        let checked = trap_if(2)
+        arm(0xF8217AC0)
+    else
+        let space = arm(0xF144003F)
+        let valid = trap_if(2)
+        let byte_value = arm(0xF103FC1F)
+        let fits = trap_if(8)
+        arm(0x38216AA0)
+
+fn view_call(op, kind)
+    let last = arm(0xF84107E0)
+    if op == 2
+        if kind == 1
+            arm(0x2A0003E0)
+        else
+            arm(0xF9400000)
+    else
+        let first = arm(0xF84107E1)
+        if op == 1
+            arm_bytes(kind)
+        else
+            if kind == 1
+                arm_byte_at(kind)
+            else
+                let length = arm_pair(0xF9400022,0xEB02001F)
+                let bounds = trap_if(2)
+                arm_pair(0x91002021,0xF8607820)
+
+fn arm_bytes(kind)
+    let start = arm(0xEB14003F)
+    let bounds = trap_if(8)
+    let remaining = arm_pair(0xCB010282,0xEB02001F)
+    let valid = trap_if(8)
+    arm(0xAA018000)
+
+fn slice_call(op)
+    let args = arm_three(0xF84107E0,0xF84107E1,0xF84107E2)
+    let start = arm_pair(0x2A0203E3,0xEB03003F)
+    let valid = trap_if(8)
+    let count = arm_pair(0xCB010063,0xEB03001F)
+    let fits = trap_if(8)
+    arm_three(0xD360FC42,0x8B020021,0xAA018000)
+
+fn arm_byte_at(kind)
+    let length = arm_pair(0x2A0103E2,0xEB02001F)
+    let checked = trap_if(2)
+    let source = arm_view_base(1)
+    arm_pair(0x8B020021,0x38606820)
+
+fn arm_view_base(reg)
+    let offset = arm(0xD360FC00 + 33 * reg)
+    let split = arm_view_limit(reg)
+    arm(0x9A932362)
+
+fn arm_view_limit(reg)
+    if get(8)
+        arm_pair(0xD2A80004,0xEB04001F + reg * 32)
+    else
+        arm(0xF144001F + reg * 32)
+
+// Reserve the length word and all lanes. x23 must never cross the
+// beginning of the output region. The first word is initially zero.
+fn arm_allocate(kind)
+    let next = arm_three(0x8B000EE1,0x91002021,0xEB15003F)
+    let fits = trap_if(8)
+    arm_pair(0xAA1703E0,0xAA0103F7)
+
+fn array_value(count)
+    let size = constant(count)
+    let allocated = arm_allocate(0)
+    let length = arm(0xD2800001 + count * 32)
+    let set = arm(0xF9000001)
+    arm_fill(count)
+
+fn arm_fill(count)
+    if count == 0
+        get(2)
+    else
+        let pop = arm(0xF84107E1)
+        let stored = arm(0xF9000001 + count * 1024)
+        arm_fill(count - 1)
+
+fn loop_lower(base)
+    push_value(0)
+
+fn loop_upper(base, fold)
+    let limit = arm_loop_limit(get(8), fold)
+    let fits = trap_if(8)
+    let start = arm_pair(0xF94003E1,0xEB00003F)
+    let valid = trap_if(8)
+    push_value(0)
+
+fn arm_loop_limit(extended, fold)
+    if extended
+        arm_pair(0xD35FFC02,0xF100005F)
+    else
+        if fold
+            arm(0xF140401F)
+        else
+            arm(0xF104001F)
+
+fn arm_initial(fold)
+    if fold
+        get(2)
+    else
+        let size = arm(0xEB010000)
+        let nonempty = trap_if(0)
+        let fits = arm_vector_limit(get(8))
+        arm_allocate(0)
+
+fn arm_vector_limit(extended)
+    if extended
+        let limit = arm(0xF104001F)
+        trap_if(8)
+    else
+        get(2)
+
+fn loop_start(base, fold)
+    let initial = arm_initial(fold)
+    let saved = push_value(0)
+    let top = get(2)
+    let compare = arm_four(0xF94013E0,0xF9400BE1,0xEB01001F,0)
+    top
+
+fn arm_update(fold)
+    if fold
+        arm(0xF90003E0)
+    else
+        let length = arm_pair(0xF94003E1,0xF9400022)
+        arm_three(0x91000442,0xF9000022,0xF8227820)
+
+fn loop_end(base, fold, top)
+    let advance_value = arm_update(fold)
+    let advance_index = arm_three(0xF94013E1,0x91000421,0xF90013E1)
+    let again = jump(top)
+    let branch = write_le(top + 12, 0x54000002 + 32 * delta(top + 12, get(2), 0x80000), 4)
+    arm_pair(0xF94003E0,0x9100C3FF)
+
+// X0 cursor, X1 view, X3 limit, X5 needle. Cache the routine in slot 11.
+fn find8_call(op)
+    let kernel = arm_find(get(11))
+    arm(0x94000000 + delta(get(2),kernel,0x4000000))
+
+fn arm_find(previous)
+    if previous
+        previous
+    else
+        let skip = get(2)
+        let start = put(11,arm(0))
+        let args = arm_four(0xF84107E5,0xF84107E3,0xF84107E0,0xF84107E1)
+        let base = arm_scan_bounds(0)
+        let valid = arm_pair(0xF103FCBF,0x54000069)
+        let absent = arm_pair(0xAA0303E0,0xD65F03C0)
+        let splat = arm(0x4E010CA0)
+        let groups = arm_scan_groups(get(2))
+        let end = arm_scan(get(2))
+        let branch = write_le(skip,0x14000000 + delta(skip,end,0x4000000),4)
+        start
+
+// Four parallel CMEQ masks share a single horizontal reduction.
+// A hit leaves the cursor at the start of the group for arm_scan.
+fn arm_scan_groups(top)
+    let room = arm_four(0xCB000062,0xF101005F,0x54000203,0x8B000022)
+    let load = arm_pair(0xAD400841,0xAD411043)
+    let match = arm_four(0x6E208C21,0x6E208C42,0x6E208C63,0x6E208C84)
+    let group = arm_four(0x4EA21C21,0x4EA41C63,0x4EA31C21,0x6E30A821)
+    let found = arm_three(0x0E013C22,0x35000062,0x91010000)
+    jump(top)
+
+// Only load whole vectors inside the range. Resolve a matching block
+// in ascending order with the same byte loop as the final partial block.
+fn arm_scan(top)
+    let room = arm_three(0xCB000062,0xF100405F,0x54000123)
+    let load = arm_pair(0x8B000022,0x3DC00041)
+    let match = arm_three(0x6E208C21,0x6E30A821,0x0E013C22)
+    let found = arm_pair(0x35000062,0x91004000)
+    let again = jump(top)
+    let tail = get(2)
+    let limit = arm_pair(0xEB03001F,0x540000C2)
+    let check = arm_three(0x38606822,0x6B05005F,0x54000060)
+    let next = arm(0x91000400)
+    let repeat = jump(tail)
+    arm(0xD65F03C0)
+
+// Cache the Advanced SIMD kernel in slot 10. X0/X1 hold packed views.
+// W2 counts bytes. X3 and X4 select input or literal data independently.
+fn dot8_call(op)
+    let kernel = arm_dot8(get(10))
+    arm(0x94000000 + delta(get(2), kernel, 0x4000000))
+
+fn arm_dot8(previous)
+    if previous
+        previous
+    else
+        let skip = get(2)
+        let start = put(10, arm(0))
+        let args = arm_pair(0xF84107E0,0xF84107E1)
+        let equal = arm(0x6B01001F)
+        let valid = trap_if(1)
+        let views = arm_three(0x2A0003E2,0xD360FC00,0xD360FC21)
+        let bases = arm_dot_bases(0)
+        let zero = arm_dot_zero(get(8))
+        let short = get(2)
+        let next = arm(0)
+        let loop = arm_dot_blocks(get(2))
+        let tail = write_le(short, 0x54000003 + 32 * delta(short, get(2), 0x80000), 4)
+        let end = arm_dot_tail(get(2))
+        let branch = write_le(skip, 0x14000000 + delta(skip, end, 0x4000000), 4)
+        start
+
+fn arm_dot_bases(n)
+    let right = arm_view_limit(0)
+    let first = arm_pair(0x9A932363,0x8B000063)
+    let left = arm_view_limit(1)
+    arm_pair(0x9A932364,0x8B010084)
+
+fn arm_dot_zero(extended)
+    if extended
+        arm_three(0x2A1F03E0,0x6E251CA5,0x7100405F)
+    else
+        arm_three(0x2A1F03E0,0x6E241C84,0x7100405F)
+
+fn arm_dot_blocks(top)
+    // SMULL and SMULL2 widen signed bytes. SADALP widens the pair
+    // sums before accumulation, including the -128 times -128 case.
+    let load = arm_pair(0x3CC10460,0x3CC10481)
+    let mul = arm_pair(0x0E21C002,0x4E21C003)
+    let add = arm_dot_add(get(8))
+    let count = arm_pair(0x51004042,0x7100405F)
+    let repeat = arm_if(2, top)
+    if get(8)
+        arm_pair(0x5EF1B8A5,0x9E6600A0)
+    else
+        arm_pair(0x4EB1B884,0x1E260080)
+
+fn arm_dot_add(extended)
+    if extended
+        arm_three(0x4E602844,0x4E606864,0x4EA06885)
+    else
+        arm_pair(0x4E606844,0x4E606864)
+
+fn arm_dot_tail(pos)
+    let empty = arm(0x340000C2)
+    let load = arm_pair(0x38C01465,0x38C01486)
+    let step = arm_pair(0x1B0600A0 + (get(8) > 0) * 0x80200000,0x71000442)
+    let repeat = arm_if(1, pos + 4)
+    if get(8)
+        arm_pair(0xD503201F,0xD65F03C0)
+    else
+        arm_pair(0x93407C00,0xD65F03C0)
+
+fn arm_scan_bounds(n)
+    let range = arm(0xEB03001F)
+    let ordered = trap_if(8)
+    let limit = arm_pair(0x2A0103E2,0xEB02007F)
+    let fits = trap_if(8)
+    let source = arm_view_base(1)
+    arm(0x8B020021)
+
+// Slots 12..15 hold the four byte kernels. Only the first BL emits a
+// routine. Its return address skips the body. Pop the arguments inside.
+fn byte_kernel(op)
+    let slot = op + 5
+    if get(slot)
+        arm(0x94000000 + delta(get(2),get(slot),0x4000000))
+    else
+        let skip = arm(0x94000002)
+        let entry = put(slot,arm(0))
+        let end = arm_byte_body(op)
+        write_le(skip,0x14000000 + delta(skip,end,0x4000000),4)
+
+fn arm_byte_body(op)
+    if op == 7
+        arm_span(op)
+    else
+        if op == 8
+            arm_same(op)
+        else
+            if op == 9
+                arm_copy(op)
+            else
+                arm_sum(op)
+
+// span8. Subtract the lower bound in each unsigned lane. An underflow
+// or a byte above the upper bound exceeds the resulting interval width.
+fn arm_span(op)
+    let high = arm(0xF84107E6)
+    let args = arm_four(0xF84107E5,0xF84107E3,0xF84107E0,0xF84107E1)
+    let interval = arm(0xEB0600BF)
+    let order = trap_if(8)
+    let maximum = arm(0xF103FCDF)
+    let valid = trap_if(8)
+    let bounds = arm_scan_bounds(op)
+    let splat = arm_pair(0x4B0500C6,0x4E010CA0)
+    let top = get(2)
+    let room = arm_three(0xCB000062,0xF100405F,0x54000143)
+    let load = arm_three(0x8B000022,0x3DC00042,0x6E208442)
+    let peak = arm_three(0x6E30A842,0x0E013C42,0x6B06005F)
+    let match = arm_pair(0x54000068,0x91004000)
+    let next = jump(top)
+    arm_span_tail(get(2))
+
+fn arm_span_tail(top)
+    let limit = arm_pair(0xEB03001F,0x540000E2)
+    let load = arm_pair(0x38606822,0x4B050042)
+    let check = arm_three(0x6B06005F,0x54000068,0x91000400)
+    let repeat = jump(top)
+    arm(0xD65F03C0)
+
+// same8. X3 and X4 may address input and literals independently. In fold
+// mode only clear difference bit 5 when (first | 32) is an ASCII letter.
+fn arm_same(op)
+    let args = arm_three(0xF84107E5,0xF84107E0,0xF84107E1)
+    let lengths = arm_four(0x6B01001F,0x54000060,0x52800000,0xD65F03C0)
+    let views = arm_three(0x2A0003E2,0xD360FC00,0xD360FC21)
+    let bases = arm_dot_bases(0)
+    let room = arm_pair(0x7100405F,0x54000263)
+    let masks = arm_three(0x4F01E403,0x4F03E424,0x4F00E745)
+    let top = get(2)
+    let diff = arm_four(0x3CC10460,0x3CC10481,0x6E211C01,0xB40000C5)
+    let alpha = arm_three(0x4EA31C00,0x6E248400,0x6E2034A0)
+    let clear = arm_pair(0x4E231C00,0x4E601C21)
+    let mismatch = arm_three(0x6E30A821,0x0E013C26,0x35000246)
+    let step = arm_pair(0x51004042,0x7100405F)
+    let next = arm_if(2,top)
+    arm_same_tail(get(2))
+
+fn arm_same_tail(top)
+    let empty = arm(0x34000202)
+    let load = arm_three(0x38401466,0x38401487,0x51000442)
+    let equal = arm(0x6B0700DF)
+    let same = arm_if(0,top)
+    let fold = arm_four(0xB4000105,0x4A0700C7,0x710080FF,0x540000A1)
+    let lower = arm_three(0x321B00C6,0x510184C6,0x710064DF)
+    let letter = arm_if(9,top)
+    arm_four(0x52800000,0xD65F03C0,0x52800020,0xD65F03C0)
+
+// copy8. Check the complete output range before storing a single byte.
+fn arm_copy(op)
+    let start = arm_three(0xF84107E1,0xF84107E0,0xF144001F)
+    let valid = trap_if(8)
+    let last = arm_four(0x2A0103E3,0x8B0002A5,0x8B030000,0xF144001F)
+    let fits = trap_if(8)
+    let base = arm_view_base(1)
+    let source = arm(0x8B020021)
+    let blocks = arm_words([0x7100407F,0x540000A3,0x3CC10420,0x3C8104A0,0x51004063,0x17FFFFFB])
+    arm_words([0x340000A3,0x38401422,0x380014A2,0x71000463,0x54FFFFA1,0xD65F03C0])
+
+// sum8. Widen the unsigned pair sums to 64 bits on every iteration,
+// including server buffers where the result may exceed 32 bits.
+fn arm_sum(op)
+    let args = arm_pair(0xF84107E1,0x2A0103E3)
+    let base = arm_view_base(1)
+    let init = arm_four(0x8B020021,0x6E221C42,0x7100407F,0x54000103)
+    let pairs = arm_four(0x3CC10420,0x6E202800,0x6E602800,0x6EA06802)
+    let step = arm_three(0x51004063,0x7100407F,0x54FFFF42)
+    let reduce = arm_three(0x5EF1B842,0x9E660040,0x340000A3)
+    arm_words([0x38401422,0x8B020000,0x71000463,0x54FFFFA1,0xD65F03C0])

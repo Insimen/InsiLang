@@ -1,0 +1,9 @@
+// Two synthetic scores with one row of weights per class.
+let features = [0.75, -0.5, 0.25]
+let weights = [[0.5, -0.25, 1.0], [-0.5, 0.25, -1.0]]
+let scores = matvec(weights, features)
+
+if at(scores, 0) > at(scores, 1)
+    "class A"
+else
+    "class B"

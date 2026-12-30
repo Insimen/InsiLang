@@ -1,0 +1,46 @@
+fn find_label(layout: [byte], symbol)
+    for block in 0..len(layout) / 2 with found = 0
+        found + (64 + block) * ((at(layout, 2 * block) - symbol + 256) / 256 - (at(layout, 2 * block) - symbol + 255) / 256)
+
+fn locate(layout: [byte], symbol)
+    let found = find_label(layout, symbol)
+    let outside = (symbol + 256) / 256 - 1
+    if (found - 64) * (found - 79) + 512 * outside * outside > 0
+        fail "Each branch label must be a byte and occur exactly once."
+    else
+        found - 64
+
+fn block_length(layout: [byte], index)
+    let size = at(layout, 2 * index + 1)
+    if (size - 1) * (size - 96) > 0
+        fail "Each native block must contain one to 96 bytes."
+    else
+        size
+
+fn prefix_size(layout: [byte], count)
+    for index in 0..count with bytes = 0
+        bytes + block_length(layout, index)
+
+fn check_labels(layout: [byte])
+    for index in 0..len(layout) / 2 with seen = 0
+        seen + locate(layout, at(layout, 2 * index))
+
+fn text_size(layout: [byte])
+    let count = len(layout) / 2
+    let odd = len(layout) - 2 * count
+    if (count - 1) * (count - 16) + 512 * odd > 0
+        fail "Supply one to 16 label and length pairs."
+    else
+        prefix_size(layout, count) + 0 * check_labels(layout)
+
+fn image_size(layout: [byte]) -> i64le
+    176 + text_size(layout)
+
+fn rel32(layout: [byte], link: [int]) -> i64le
+    let shape = len(layout) / 34 + len(layout) - 2 * (len(layout) / 2)
+    let site = locate(layout, at(link, 0))
+    let end = at(link, 2)
+    if (end - 4) * (end - block_length(layout, site)) + 8192 * (1 - (block_length(layout, site) + 92) / 96) + 8192 * (len(link) - 3) * (len(link) - 3) + 8192 * shape > 0
+        fail "The field must end inside its origin block, after four bytes."
+    else
+        prefix_size(layout, locate(layout, at(link, 1))) - prefix_size(layout, site) - end

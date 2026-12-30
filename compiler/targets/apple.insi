@@ -1,0 +1,59 @@
+// One position-independent __text section. Keep internal relative branches intact
+// by leaving MH_SUBSECTIONS_VIA_SYMBOLS clear. The unwritten fields are zero.
+fn runtime_offset(n)
+    320
+
+fn apple_pair(pos, lower, upper)
+    word(pos, lower + 4294967296 * upper)
+
+fn apple_name(pos, name: [byte])
+    for i in 0..len(name) with cursor = pos
+        cursor + 1 + 0 * send(cursor, at(name, i))
+
+fn apple_header(length, platform, major)
+    let magic_cpu = apple_pair(0, 4277009103, 16777228)
+    let object = apple_pair(8, 0, 1)
+    let commands = apple_pair(16, 4, 280)
+    let segment = apple_pair(32, 25, 152)
+    let virtual = word(64, length)
+    let offset = word(72, runtime_offset(0))
+    let stored = word(80, length)
+    let protection = apple_pair(88, 5, 5)
+    let sections = word(96, 1)
+    let section_name = apple_name(104, "__text")
+    let segment_name = apple_name(120, "__TEXT")
+    let text_length = word(144, length)
+    let aligned = apple_pair(152, runtime_offset(0), 4)
+    let instructions = word(168, 1024)
+    let version = apple_pair(184, 50, 24)
+    apple_pair(192, platform, major * 65536)
+
+fn apple_tables(symbols, strings, count, length)
+    let symtab = apple_pair(208, 2, 24)
+    let records = apple_pair(216, symbols, count)
+    let names = apple_pair(224, strings, length)
+    let dynamic = apple_pair(232, 11, 80)
+    let external = apple_pair(248, 0, count)
+    word(256, count)
+
+// Each external symbol is a 16-byte nlist_64 record with N_SECT | N_EXT.
+// The string table starts with NUL, then _insi_run and optionally _start.
+fn apple_symbols(symbols, count)
+    let strings = symbols + count * 16
+    let length = 8 + count * 8
+    let tables = apple_tables(symbols, strings, count, length)
+    let run = apple_pair(symbols, 1, 271)
+    let name = apple_name(strings + 1, "_insi_run")
+    if count == 1
+        strings + length
+    else
+        let start = apple_pair(symbols + 16, name + 1 - strings, 271)
+        let address = word(start, 768)
+        let cli = apple_name(name + 1, "_start")
+        strings + length
+
+fn apple_object(size, entry, platform, major, count)
+    let code = runtime_offset(0)
+    let header = apple_header(size - code, platform, major)
+    let runtime = arm_runtime(code, entry)
+    apple_symbols((size + 7) / 8 * 8, count)

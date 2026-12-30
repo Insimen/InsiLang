@@ -1,0 +1,35 @@
+fn pair(lo, hi)
+    if hi > 2147483647
+        lo + 4294967296 * (hi - 4294967296)
+    else
+        lo + 4294967296 * hi
+
+fn chars(a, middle, d)
+    a + 256 * middle + 16777216 * d
+
+fn word(lo, hi) -> i64le
+    pair(lo, hi)
+
+fn offset(extra, upper) -> i64le
+    let file_header = 32
+    let load_commands = 280
+    pair(file_header + load_commands + extra, upper)
+
+fn text_len(slot) -> i64le
+    let instructions = 8
+    pair(instructions * 4, 0)
+
+fn section_name(part) -> i64le
+    if part == 0
+        pair(chars(95, 95 + 256 * 116, 101), chars(120, 116, 0))
+    else
+        pair(chars(95, 95 + 256 * 84, 69), chars(88, 84, 0))
+
+fn symbol_name(part) -> i64le
+    if part == 0
+        pair(chars(0, 95 + 256 * 105, 110), chars(115, 105 + 256 * 95, 115))
+    else
+        pair(chars(99, 111 + 256 * 114, 101), chars(95, 118 + 256 * 48, 0))
+
+fn version_word(major) -> i64le
+    pair(1, 65536 * major)

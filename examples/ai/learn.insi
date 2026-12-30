@@ -1,0 +1,25 @@
+// Five unsigned bytes, then labeled training rows and unlabeled queries.
+// Combine with stdlib/native/io.insi and stdlib/ai/learning.insi.
+fn fit_epoch(data: [byte], width, classes, rows)
+    for i in 0..rows with mistakes = 0
+        mistakes + perceptron_train(0, width, classes, data, 6 + i * (width + 1), at(data, 5 + i * (width + 1)))
+
+fn fit_queries(data: [byte], width, classes, epochs, rows, queries)
+    let first = 5 + rows * (width + 1)
+    if (rows == 0) + (queries == 0) + (epochs == 0) + (len(data) != first + queries * width)
+        fail "Invalid training or query count."
+    else
+        if (epochs * rows + queries) * classes * width > 2000000
+            fail "Example exceeds the scoring budget."
+        else
+            let end = perceptron_clear(0, width, classes)
+            let total = for epoch in 0..epochs with mistakes = 0
+                mistakes + fit_epoch(data, width, classes, rows)
+            for i in 0..queries with cursor = 0
+                write_lf(write_int(cursor, perceptron_predict(0, width, classes, data, first + i * width)))
+
+fn main(n)
+    if n < 5
+        fail "Missing training header."
+    else
+        fit_queries(bytes(0, n), read(0), read(1), read(2), read(3), read(4))

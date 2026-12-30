@@ -1,0 +1,50 @@
+fn find_slots(layout: [byte], symbol)
+    for slot in 0..len(layout) with matches = 0
+        matches + (128 + slot) * ((at(layout, slot) - symbol + 256) / 256 - (at(layout, slot) - symbol + 255) / 256)
+
+fn locate(layout: [byte], symbol)
+    let slot = find_slots(layout, symbol)
+    let outside = (symbol + 256) / 256 - 1
+    if (slot - 128) * (slot - 191) + 4096 * outside * outside > 0
+        fail "Each branch label must be a byte and occur exactly once."
+    else
+        slot - 128
+
+fn displacement(layout: [byte], site, target)
+    let distance = 8 * (locate(layout, target) - locate(layout, site) - 1)
+    if (distance + 128) * (distance - 127) > 0
+        fail "Relative branch is outside the signed one-byte range."
+    else
+        distance
+
+fn branch_word(layout: [byte], link: [int], template) -> i64le
+    let count = len(link) - 2
+    let outside = (template + 72057594037927936) / 72057594037927936 - 1
+    if count * count + outside * outside != 0
+        fail "Supply two labels and a 56-bit branch word prefix."
+    else
+        template + 72057594037927936 * displacement(layout, at(link, 0), at(link, 1))
+
+fn word(value) -> i64le
+    value
+
+fn checked_limit(value)
+    if (value + 999) * (value - 999) > 0
+        fail "Clamp limits must be between -999 and 999."
+    else
+        value
+
+fn checked_slot(slot)
+    if slot * (slot - 3) > 0
+        fail "Unknown clamp instruction slot."
+    else
+        slot
+
+fn bound_word(lower, upper, slot) -> i64le
+    let first = checked_limit(lower)
+    let last = checked_limit(upper)
+    let mode = checked_slot(slot)
+    if first > last
+        fail "Clamp lower limit must not exceed upper limit."
+    else
+        1028165776 + 2206119936 * (mode / 2) + 4294967296 * (first + (last - first) * (mode - 2 * (mode / 2)))

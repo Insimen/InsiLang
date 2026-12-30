@@ -1,0 +1,16 @@
+// Check the four local addresses and the out-of-range trap on Windows
+// runners that do not have the NVIDIA driver installed.
+fn main(n)
+    let scratch = accelerator(0)
+    let base = accelerator(-1)
+    let memory = arena(1)
+    let data = accelerator(-1)
+    let module = accelerator(-2)
+    let kernel = accelerator(-3)
+    if n
+        accelerator(22)
+    else
+        if (scratch != 0x620000) + base + (data < 1) + (module < 0x401000) + (module >= 0x500000) + (kernel != 0x500530)
+            fail "Incorrect CUDA address on Windows."
+        else
+            write_lf(write_bytes(0,"Windows CUDA bridge checked"))

@@ -1,0 +1,56 @@
+// A legacy FP32 checkpoint, 8 lanes per embedding, 2 layers, 2 query heads,
+// 1 KV head, 384 hidden units. Empty stdin selects an untied classifier.
+// One byte selects tied weights. All omitted FP32 cells start at zero.
+fn fixture_block(length)
+    let start = get(0)
+    let end = put(0, start + length)
+    start
+
+fn fixture_stride(start, step, count, value)
+    for i in 0..count with done = 0
+        write_u32_le(4 * (start + step * i), value)
+
+fn fixture_header(tied)
+    let fields = [8,384,2,2,1,4294967292 - 4294967288 * tied,8]
+    let header = for i in 0..7 with done = 0
+        write_u32_le(i * 4, at(fields, i))
+    put(0, 7)
+
+// The second query head reads the same keys and values as the first.
+// Only this second head is projected onto the final four residual lanes.
+fn fixture_attention(n)
+    let embeddings = fixture_stride(fixture_block(32), 9, 4, 0x3F800000)
+    let norm = fixture_stride(fixture_block(16), 1, 16, 0x3F800000)
+    let q = fixture_stride(fixture_block(128) + 32, 9, 4, 0x3F000000)
+    let k = fixture_stride(fixture_block(64), 9, 4, 0x3F000000)
+    let v = fixture_stride(fixture_block(64), 9, 4, 0x3F800000)
+    fixture_stride(fixture_block(128) + 36, 9, 4, 0x3F800000)
+
+// The gate and up matrices read the attention output in layer 0,
+// then the original input in layer 1. Both layers update the same lanes.
+fn fixture_up(n)
+    let matrix = fixture_block(6144)
+    let first = fixture_stride(matrix + 4, 9, 4, 0x3F800000)
+    fixture_stride(matrix + 3072, 9, 4, 0x3F800000)
+
+fn fixture_mlp(n)
+    let norm = fixture_stride(fixture_block(16), 1, 16, 0x3F800000)
+    let gate = fixture_up(n)
+    let down = fixture_block(6144)
+    let first = fixture_stride(down + 1536, 385, 4, 0x3F000000)
+    let second = fixture_stride(down + 3072 + 1536, 385, 4, 0x3E800000)
+    let up = fixture_up(n)
+    let final = fixture_stride(fixture_block(8), 1, 8, 0x3F800000)
+    fixture_block(32)
+
+fn main(n)
+    let header = fixture_header(n != 0)
+    let attention = fixture_attention(n)
+    let ffn = fixture_mlp(n)
+    if n == 0
+        let classifier = fixture_block(32)
+        let wrap = write_u32_le(4 * (classifier + 7), 0x3F800000)
+        let next = fixture_stride(classifier + 12, 9, 3, 0x3F800000)
+        get(0) * 4
+    else
+        get(0) * 4

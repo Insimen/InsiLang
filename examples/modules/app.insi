@@ -1,0 +1,17 @@
+module app
+use grade
+use result
+
+fn adjust(n)
+    n * 2
+
+fn reply(r: [int])
+    let first = send(0, result.code(r))
+    let second = send(1, result.value_or(r, adjust(4)))
+    2
+
+fn main(n)
+    if n == 1
+        reply(grade.score(read(0)))
+    else
+        fail "expected one input byte"

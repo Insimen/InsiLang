@@ -1,0 +1,182 @@
+// CUDA Driver API calls from an InsiLang server command. Only the
+// platform stub knows the host calling convention. Driver results and
+// kernel arguments live in a fixed area of scalar scratch.
+fn cu_slot(i)
+    get(90) + 8 * i
+
+fn cu_require(status)
+    if status
+        fail "CUDA driver call failed. Check the driver, device and free memory."
+    else
+        0
+
+fn cu_call(id, a, b, c, d)
+    let first = put(1024,a)
+    let second = put(1025,b)
+    let third = put(1026,c)
+    let last = put(1027,d)
+    cu_require(accelerator(id))
+
+fn cu_query(id, a, b, c)
+    let clear = put(1050,0)
+    let query = cu_call(id,cu_slot(1050),a,b,c)
+    get(1050)
+
+fn cu_select(rank)
+    if rank == get(91)
+        rank
+    else
+        let current = cu_call(7,get(1120 + rank),0,0,0)
+        put(91,rank)
+
+fn cu_identify(rank)
+    let dev = cu_query(3,get(65) + rank,0,0)
+    let major = cu_query(5,75,dev,0)
+    let minor = cu_query(5,76,dev,0)
+    let unified = cu_query(5,41,dev,0)
+    let arch = major * 100 + minor
+    if (major < 7) + (unified != 1) + (rank > 0) * (get(92) != arch)
+        fail "Expected matching CUDA compute capabilities 7.0 or newer and unified addressing."
+    else
+        let record = put(92,arch)
+        put(1100 + rank,dev)
+
+fn cu_pair(rank, peer)
+    if rank == peer
+        0
+    else
+        let local = get(1100 + rank)
+        let remote = get(1100 + peer)
+        let accessible = cu_query(4,local,remote,0)
+        let supported = cu_query(18,2,local,remote)
+        if (accessible != 1) + (supported != 1)
+            fail "CUDA peer access unavailable. No host transport fallback."
+        else
+            1
+
+fn cu_allocate(rank, bytes_count)
+    let context = cu_call(6,cu_slot(1120 + rank),0,get(1100 + rank),0)
+    let selected = put(91,rank)
+    let module = cu_call(9,cu_slot(1051),accelerator(-2),0,0)
+    let kernel = cu_call(10,cu_slot(1140 + rank),get(1051),accelerator(-3),0)
+    let event = cu_call(19,cu_slot(1160 + rank),2,0,0)
+    let available = cu_call(17,cu_slot(1052),cu_slot(1053),0,0)
+    if get(1052) < bytes_count
+        fail "Insufficient free device memory for a resident replica."
+    else
+        cu_call(11,cu_slot(1180 + rank),bytes_count,0,0)
+
+fn cu_enable(rank, peer)
+    if rank == peer
+        0
+    else
+        let selected = cu_select(rank)
+        cu_call(8,get(1120 + peer),0,0,0)
+
+fn cu_open(world, lanes)
+    let scratch = put(90,accelerator(0))
+    let init = cu_call(1,0,0,0,0)
+    let devices = cu_query(2,0,0,0)
+    if (get(65) + world > devices) + (lanes > 4398046511103)
+        fail "CUDA device selection or arena exceeds capacity."
+    else
+        let ids = for rank in 0..world with done = 0
+            cu_identify(rank)
+        let topology = for i in 0..world * world with edges = 0
+            edges + cu_pair(i / world,i - i / world * world)
+        let regions = for rank in 0..world with done = 0
+            cu_allocate(rank,4 * lanes)
+        let peers = for i in 0..world * world with done = 0
+            cu_enable(i / world,i - i / world * world)
+        for i in 0..8 with done = 0
+            put(1080 + i,cu_slot(1060 + i))
+
+// All records precede all waits. A wait captures the most recent record
+// at submission time. No host synchronization or payload transfer here.
+fn cu_record(rank)
+    let selected = cu_select(rank)
+    cu_call(20,get(1160 + rank),0,0,0)
+
+fn cu_wait(rank, peer)
+    if rank == peer
+        0
+    else
+        let selected = cu_select(rank)
+        cu_call(21,0,get(1160 + peer),0,0)
+
+fn engine_fence(n)
+    let world = get(64)
+    if world > 1
+        let record = for i in 0..world with done = 0
+            cu_record(i)
+        for i in 0..world * world with done = 0
+            cu_wait(i / world,i - i / world * world)
+    else
+        0
+
+fn cu_blocks(op, m, n)
+    if (op == 0) + (op == 14) + (op == 19)
+        ((m + 15) / 16) * ((n + 15) / 16)
+    else
+        if (op == 10) + (op == 11) + (op == 21)
+            m
+        else
+            (m * n + 255) / 256
+
+fn cu_submit(rank, blocks)
+    if (blocks < 1) + (blocks > 2147483647)
+        fail "CUDA launch grid outside device limits."
+    else
+        let x = put(1028,256)
+        let y = put(1029,1)
+        let z = put(1030,1)
+        let shared = put(1031,0)
+        let stream = put(1032,0)
+        let params = put(1033,cu_slot(1080))
+        let extra = put(1034,0)
+        cu_call(14,get(1140 + rank),blocks,1,1)
+
+fn cu_payload(op, m, k, n)
+    let batch = put(1063,m)
+    let width = put(1064,k)
+    let columns = put(1065,n)
+    let tag = put(1066,op)
+    put(1067,get(77))
+
+fn engine_launch(rank, op, dst, a, b, m, k, n)
+    let selected = cu_select(rank)
+    let local = get(1180 + rank)
+    let remote = get(1180 + get(76))
+    let output = put(1060,local + 4 * dst)
+    let left = put(1061,remote + 4 * a)
+    let right = put(1062,local + 4 * b)
+    let params = cu_payload(op,m,k,n)
+    cu_submit(rank,cu_blocks(op,m,n))
+
+fn engine_start(size)
+    let driver = cu_open(get(64),get(72))
+    let selected = cu_select(0)
+    let host = put(93,accelerator(-1))
+    let upload = cu_call(12,get(1180),host,4 * size,0)
+    let ready = engine_fence(0)
+    let broadcast = for rank in 1..get(64) with done = 0
+        resident_pull(rank,0,0,0,size)
+    engine_fence(0)
+
+fn cu_sync(rank)
+    let select = cu_select(rank)
+    cu_call(15,0,0,0,0)
+
+fn engine_sync(n)
+    for rank in 0..get(64) with done = 0
+        cu_sync(rank)
+
+fn engine_history(rank)
+    let selected = cu_select(rank)
+    cu_call(13,get(93) + 4 * get(15),get(1180 + rank) + 4 * get(73),4 * (get(66) + 1),0)
+
+fn engine_save(size)
+    let selected = cu_select(0)
+    let weights = cu_call(13,get(93) + 4096,get(1180) + 4096,4 * (size - 1024),0)
+    for i in 0..get(64) with done = 0
+        cu_call(16,get(1120 + i),0,0,0)

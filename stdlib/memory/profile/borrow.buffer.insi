@@ -1,0 +1,10 @@
+// The same buffer is used by a helper and then written by its owner.
+reader peak 4
+    return max 0 2
+input samples 4
+inspect peak samples
+set samples 2 90
+inspect peak samples
+freeze samples snapshot
+inspect peak snapshot
+close snapshot

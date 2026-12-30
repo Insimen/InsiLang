@@ -1,0 +1,42 @@
+fn check_limit_upper(value)
+    if value > 4096
+        fail "Module range must be between 1 and 4096."
+    else
+        value
+
+fn checked_limit(value)
+    if value < 1
+        fail "Module range must be between 1 and 4096."
+    else
+        check_limit_upper(value)
+
+fn sleb_positive_two(value)
+    let checked = checked_limit(value)
+    let high = checked / 128
+    let low = checked - 128 * high
+    low + 128 + 256 * high
+
+fn range_policy(limit) -> i64le
+    2306723718031834881 + 16777216 * sleb_positive_two(limit)
+
+fn range_guard(part) -> i64le
+    if part == 0
+        2326226868702822657
+    else
+        2306160159430483970
+
+fn order_guard(part) -> i64le
+    let allow_zero_span = 1
+    if allow_zero_span == 1
+        2308939508909998082 + 256 * 74
+    else
+        2308939508909998082 + 256 * 78
+
+fn clamp_branches(part) -> i64le
+    if part == 0
+        81135180424749056
+    else
+        309061860892609295
+
+fn clamp_result(part) -> i64le
+    792668766285733952

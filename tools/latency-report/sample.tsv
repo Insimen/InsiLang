@@ -1,0 +1,6 @@
+latency-v1
+/health	204	4
+/read	200	260
+/health	503	1000
+/read	200	60000
+/read	404	3

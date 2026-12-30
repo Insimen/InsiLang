@@ -1,0 +1,55 @@
+fn decimal_end(token, start)
+    let width = token - 2048 - 32 * start + 1
+    if (width - 1) * (width - 3) > 0
+        fail "Expected a contiguous decimal span of one to three digits."
+    else
+        start + width
+
+fn digit(byte)
+    let value = byte - 48
+    if value * (value - 9) > 0
+        fail "A decimal span contains a byte that is not a digit."
+    else
+        value
+
+fn read_decimal(source: [byte], token)
+    let cursor = token / 32
+    let start = cursor - 64
+    let width = token - 32 * cursor + 1
+    for position in start..start + width with value = 0
+        10 * value + digit(at(source, position))
+
+fn multiply_operator(source: [byte], token, position)
+    let delta = token - (3072 + 32 * position)
+    let byte = at(source, position)
+    if delta * delta + (byte - 42) * (byte - 43) != 0
+        fail "Expected a contiguous single-byte + or * token."
+    else
+        43 - byte
+
+fn apply_operator(left, right, multiply)
+    left + right + multiply * (left * right - left - right)
+
+fn reduce(source: [byte], tokens: [int], operators)
+    let a = read_decimal(source, at(tokens, 0))
+    let b = read_decimal(source, at(tokens, 2))
+    let c = read_decimal(source, at(tokens, 4))
+    if operators == 1
+        a + b * c
+    else
+        apply_operator(apply_operator(a, b, operators / 2), c, operators - 2 * (operators / 2))
+
+fn parse_five(source: [byte], tokens: [int])
+    let second = decimal_end(at(tokens, 0), 0) + 1
+    let third = decimal_end(at(tokens, 2), second) + 1
+    let end = decimal_end(at(tokens, 4), third)
+    if end != len(source)
+        fail "The token spans must cover the whole source without spaces."
+    else
+        reduce(source, tokens, 2 * multiply_operator(source, at(tokens, 1), second - 1) + multiply_operator(source, at(tokens, 3), third - 1))
+
+fn calculate(source: [byte], tokens: [int])
+    if len(tokens) != 5
+        fail "Expected exactly five token slots."
+    else
+        parse_five(source, tokens)

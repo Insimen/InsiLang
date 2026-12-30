@@ -1,0 +1,6 @@
+// Reuse one view. Every iteration contributes to the checked result.
+fn main(n)
+    let data = bytes(0, n)
+    let result = for i in 0..128 with amount = 0
+        amount + total(data)
+    write_lf(write_int(0, result))

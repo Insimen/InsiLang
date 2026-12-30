@@ -1,0 +1,7 @@
+// Use with parallel.insi on targets without a process-team runtime.
+// Keep train and inference requests single-worker on these hosts.
+fn launch(count)
+    fail "This runtime requires one worker."
+
+fn join(worker)
+    fail "No active worker team."

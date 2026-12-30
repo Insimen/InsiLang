@@ -1,0 +1,4 @@
+format 1
+target linux-x64
+source number.insi
+entry app.insi

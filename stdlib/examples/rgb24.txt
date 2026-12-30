@@ -1,0 +1,6 @@
+rgb24("000000")
+rgb24("00ff00")
+rgb24("Ff8000")
+rgb24("FFFFFF")
+hex_read("tag:1F",4)
+hex_digit(15)

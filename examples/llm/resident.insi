@@ -1,0 +1,79 @@
+// r WORLD FIRST STEPS RATE T followed by LF and one or more groups of
+// WORLD windows of T+1 token IDs. No parameter or gradient packets.
+// Launch all requested steps before downloading histories and one model.
+fn resident_input(n, world, t)
+    let begin = put(67,get(30))
+    let width = put(68,1 + 3 * (get(5) > 256))
+    let group = width * world * (t + 1)
+    let batches = put(69,(n - begin) / group)
+    if (batches < 1) + (group * batches + begin != n)
+        fail "Expected complete groups of equal training windows."
+    else
+        let invalid = for i in 0..(n - begin) / width with bad = 0
+            bad + (dist_token(begin + i * width,width) >= get(5))
+        if invalid
+            fail "Training token outside vocabulary."
+        else
+            batches
+
+fn resident_train_step(step)
+    let index = put(70,step)
+    let logits = lm_loss(get(0),get(5))
+    lm_backward(get(0),get(5),get(19),get(10))
+
+fn resident_loss(rank, pos)
+    let downloaded = engine_history(rank)
+    if raw(get(15) + get(66))
+        fail "Nonfinite device weights. Checkpoint unchanged."
+    else
+        for i in 0..get(66) with cursor = pos
+            write_lf(write_int(cursor,trunc(fmul(ld(get(15) + i),real(1000000)))))
+
+fn resident_commit(size, steps)
+    // Scratch immediately follows the loss history. Reuse its first word
+    // for device validation and return it in the same history transfer.
+    let clear = lm_clear(get(41),1)
+    let checked = resident_flat(24,get(41),1024,0,size - 1024,0)
+    let synchronized = engine_sync(0)
+    let results = for i in 0..get(64) with cursor = 0
+        resident_loss(i,cursor)
+    let dirty = poke(8,1)
+    let saved = engine_save(size)
+    let count = poke(9,get(71) + steps)
+    let complete = poke(8,0)
+    results
+
+fn resident_run(size, steps, rate, t)
+    let tape = put(24,1)
+    let replay = put(26,1)
+    let extra = lm_layout(t,1)
+    let lanes = put(72,size + extra)
+    let mapped = engine_map(0)
+    let first = put(71,raw(9))
+    let changed = for i in 0..6 with diff = 0
+        diff + (raw(i + 2) != get(i))
+    if changed + (mapped != size) + (raw(0) != 0x314D4C49) + (raw(1) != 1) + (raw(8) != 0) + (first < 0) + (first + steps > 2147483647)
+        fail "Model changed or step counter exhausted."
+    else
+        let scale = put(74,resident_scalar(fdiv(real(0 - rate),real(1000000 * t * get(64)))))
+        let online = engine_start(size)
+        let trained = for i in 0..steps with done = 0
+            resident_train_step(i)
+        resident_commit(size,steps)
+
+fn main(n)
+    let start = put(30,2)
+    let world = put(64,dist_number(0,0,32))
+    let ordinal = put(65,dist_number(0,0,32))
+    let steps = put(66,dist_number(0,0,32))
+    let rate = dist_number(0,0,32)
+    let t = dist_number(0,0,10)
+    if (read(0) != 114) + (read(1) != 32) + (world < 1) + (world > 8) + (ordinal + world > 256) + (steps < 1) + (steps * world > 32768)
+        fail "Expected r WORLD FIRST STEPS RATE T."
+    else
+        let size = lm_header(0)
+        if get(23) + (t < 1) + (t > get(4)) + (rate < 1) + (rate > 1000000)
+            fail "Expected an FP32 checkpoint, valid window and rate."
+        else
+            let input = resident_input(n,world,t)
+            resident_run(size,steps,rate,t)

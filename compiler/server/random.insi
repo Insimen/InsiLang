@@ -1,0 +1,88 @@
+// randf(base, count, seed, scale) initializes FP32 model weights.
+// Deterministic numerical sampling only. The state is a full-period
+// 32-bit LCG. Seeds 0 and 2^32 alias the same state. Return 1..2^32
+// for chaining so splitting an initialization preserves every bit.
+// Require finite FP64 scale in [2^-100, 2^127). Use signed midpoint
+// bins, discarding nine low state bits. The smallest nonzero magnitude
+// is scale / 2^23 and the largest stays within scale after FP32 rounding.
+fn rand_step(state, increment)
+    let next = state * 1664525 + increment
+    next - next / 4294967296 * 4294967296
+
+// Each register carries a pair of states four steps apart on update.
+// Build the jump multipliers using bounded integer arithmetic.
+fn rand_broadcast(reg, value)
+    let immediate = byte(186)
+    let bits = emit(value,4)
+    let move = four(102,15,110,194 + 8 * reg)
+    let shuffle = four(102,15,112,192 + 9 * reg)
+    byte(0)
+
+fn rand_setup(n)
+    let multiplier = for i in 0..4 with m = 1
+        rand_step(m,0)
+    let increment = for i in 0..4 with a = 0
+        rand_step(a,1013904223)
+    let factors = rand_broadcast(4,multiplier)
+    let offsets = rand_broadcast(5,increment)
+    let one = rand_broadcast(6,1)
+    let divisor = rand_broadcast(2,0x34000000)
+    let exponent = x64_bytes([72,139,84,36,8,72,193,234,52,129,250,155,3,0,0])
+    let minimum = jump_on(130)
+    let large = x64_bytes([129,250,126,4,0,0])
+    let maximum = jump_on(131)
+    // XMM7 = broadcast(scale / 2^23).
+    x64_bytes([242,15,90,124,36,8,243,15,89,250,15,198,255,0])
+
+fn rand_next(reg)
+    let mul = two(105,192)
+    let factor = emit(1664525,4)
+    let plus = byte(5)
+    let offset = emit(1013904223,4)
+    four(102,15,110,192 + reg * 8)
+
+fn rand_values(n)
+    // Arithmetic right shift then set bit zero for odd bin centers.
+    x64_bytes([102,15,114,226,8,102,15,235,214,15,91,210,15,89,215])
+
+fn rand_groups(n)
+    let a = rand_next(0)
+    let b = rand_next(1)
+    let c = rand_next(2)
+    let d = rand_next(3)
+    let pairs = x64_bytes([102,15,108,194,102,15,108,203])
+    let top = get(2)
+    // Interleave even and odd states, keeping the low dwords only.
+    let shuffle = x64_bytes([15,40,208,15,198,209,136,102,15,112,210,216])
+    let samples = rand_values(n)
+    let store = x64_bytes([15,17,23,72,131,199,16,72,131,233,4,72,131,249,4])
+    let done = server_branch(130)
+    let mul = x64_bytes([102,15,244,196,102,15,244,204])
+    let plus = x64_bytes([102,15,254,197,102,15,254,205])
+    let repeat = byte(233)
+    let distance = emit(top - repeat - 4,4)
+    let end = target(done,get(2))
+    x64_bytes([102,15,115,217,8,102,15,126,200])
+
+fn random_init(n)
+    let start = register("randf",4)
+    let data = num_range(24,0)
+    let setup = rand_setup(n)
+    let seed = x64_bytes([72,139,68,36,16,186,255,255,255,255,72,255,194,72,57,208])
+    let valid = jump_on(135)
+    let test = x64_bytes([137,192,72,131,249,4])
+    let short = server_branch(130)
+    let groups = rand_groups(n)
+    let tail = target(short,get(2))
+    let check = three(72,133,201)
+    let empty = server_branch(132)
+    let top = get(2)
+    let next = rand_next(2)
+    let samples = rand_values(n)
+    rand_finish(top,empty)
+
+fn rand_finish(top,empty)
+    let store = x64_bytes([243,15,17,23,72,131,199,4,72,255,201])
+    let repeat = back(133,top)
+    let end = target(empty,get(2))
+    x64_bytes([72,133,192,117,8,184,255,255,255,255,72,255,192,195])

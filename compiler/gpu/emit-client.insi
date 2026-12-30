@@ -1,0 +1,8 @@
+fn main(n)
+    let end = product_kernel(2048)
+    if end > 7096
+        fail "Embedded SPIR-V exceeds reserved space."
+    else
+        let name = write_bytes(7152, "product")
+        let errors = messages(n)
+        gpu_elf(client(end - 2048))

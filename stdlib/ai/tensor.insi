@@ -1,0 +1,94 @@
+// Each row is contiguous signed INT8. Matrix offsets are relative to stdin.
+// Validate the complete source and destination ranges before the first write.
+fn tensor_end(base, count)
+    if (base < 0) + (count < 1) + (base > 65536 - count)
+        fail "Tensor outside scratch space."
+    else
+        base + count
+
+fn tensor_shape(rows, width)
+    if (rows < 1) + (rows > 256) + (width < 1) + (width > 65536)
+        fail "Invalid matrix dimensions."
+    else
+        rows * width
+
+fn tensor_row(vector: [byte], weights, rows, base)
+    let stored = for i in 0..rows with value = 0
+        put(base + i, dot8(vector, bytes(weights + i * len(vector), len(vector))))
+    base + rows
+
+fn matvec_i8(vector: [byte], weights, rows, base)
+    let matrix = bytes(weights, tensor_shape(rows, len(vector)))
+    let end = tensor_end(base, rows)
+    tensor_row(vector, weights, rows, base)
+
+// Compute A times transpose(B). Reuse each contiguous row of B directly.
+fn matmul_i8(left, right, rows, width, columns, base)
+    let a = bytes(left, tensor_shape(rows, width))
+    let b = bytes(right, tensor_shape(columns, width))
+    let end = tensor_end(base, rows * columns)
+    for i in 0..rows with next = base
+        tensor_row(bytes(left + i * width, width), right, columns, next)
+
+fn linear_i8(vector: [byte], weights, biases: [int], base)
+    let rows = len(biases)
+    let end = matvec_i8(vector, weights, rows, base)
+    let added = for i in 0..rows with value = 0
+        put(base + i, get(base + i) + at(biases, i))
+    end
+
+fn tensor_choose(best, candidate)
+    if get(candidate) > get(best)
+        candidate
+    else
+        best
+
+fn argmax_slots(base, count)
+    let end = tensor_end(base, count)
+    if count > 256
+        fail "Too many scores."
+    else
+        let best = for i in 1..count with winner = base
+            tensor_choose(winner, base + i)
+        best - base
+
+// Quantize a nonnegative activation to 0..127. An exact half rounds up.
+fn tensor_relu(value, divisor)
+    if value <= 0
+        0
+    else
+        let whole = value / divisor
+        if whole >= 127
+            127
+        else
+            whole + (value - whole * divisor >= divisor - divisor / 2)
+
+fn relu_i8(base, count, divisor)
+    if (divisor <= 0) + (count > 256)
+        fail "Invalid ReLU scale or width."
+    else
+        let end = tensor_end(base, count)
+        let result = for i in 0..count with done = 0
+            put(base + i, tensor_relu(get(base + i), divisor))
+        end
+
+fn tensor_signed(value)
+    value - 256 * (value >= 128)
+
+fn tensor_project(source, width, weights, bias)
+    for i in 0..width with total = bias
+        total + get(source + i) * tensor_signed(read(weights + i))
+
+// Chain layers using disjoint input and output regions. The previous
+// activations can stay in i64 scratch or be requantized by relu_i8.
+fn linear_slots_i8(source, width, weights, biases: [int], base)
+    let rows = len(biases)
+    let matrix = bytes(weights, tensor_shape(rows, width))
+    let input_end = tensor_end(source, width)
+    let output_end = tensor_end(base, rows)
+    if (width > 256) + (source < output_end) * (base < input_end)
+        fail "Invalid or overlapping layer ranges."
+    else
+        let outputs = for i in 0..rows with value = 0
+            put(base + i, tensor_project(source, width, weights + i * width, at(biases, i)))
+        output_end

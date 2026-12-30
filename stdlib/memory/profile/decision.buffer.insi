@@ -1,0 +1,10 @@
+// A single build selects a result from the supplied byte at runtime.
+input choice 1
+open result 1
+if choice 0 65
+    set result 0 89
+else
+    set result 0 78
+emit result 0
+close result
+close choice

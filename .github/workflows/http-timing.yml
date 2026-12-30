@@ -1,0 +1,98 @@
+name: Compare native HTTP parser times
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/http-timing.yml'
+      - 'compiler/seeds/**'
+      - 'compiler/benchmarks/general/request.insi'
+      - 'compiler/benchmarks/baseline/http-parser/**'
+      - 'stdlib/native/io.insi'
+      - 'stdlib/web/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build both parsers and compare verified batches on this host
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) seed=insic-linux-x64 ;;
+            Linux-ARM64) seed=insic-arm64 ;;
+            Windows-X64) seed=insic.exe ;;
+            macOS-ARM64) seed=insic-macos.o ;;
+            *) exit 1 ;;
+          esac
+          link_apple() {
+            xcrun ld -arch arm64 -platform_version macos 13.0 "$(xcrun --sdk macosx --show-sdk-version)" \
+              -syslibroot "$(xcrun --sdk macosx --show-sdk-path)" -e _start "$1" -lSystem -o "$2"
+          }
+          build_parser() (
+            mkdir "build-$1"
+            cd "build-$1"
+            src="../$2"
+            seeds="$src/compiler/seeds"
+            grep "  $seed$" "$seeds/SHA256SUMS" > verify
+            case "$RUNNER_OS" in
+              macOS)
+                xxd -r -p "$seeds/$seed.hex" > "$seed"
+                shasum -a 256 -c verify
+                link_apple "$seed" cc.exe ;;
+              Windows)
+                certutil.exe -decodehex "$seeds/$seed.hex" "$seed" 12
+                sha256sum -c verify
+                cp "$seed" cc.exe ;;
+              Linux)
+                tr a-f A-F < "$seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+                sha256sum -c verify
+                cp "$seed" cc.exe ;;
+            esac
+            chmod 700 cc.exe
+            cat "$src/stdlib/native/io.insi" "$src"/stdlib/web/{views,request}.insi ../compiler/benchmarks/general/request.insi > source.insi
+            ./cc.exe < source.insi > parser.bin
+            if test "$RUNNER_OS" = macOS; then link_apple parser.bin parser.exe; else mv parser.bin parser.exe; fi
+            chmod 700 parser.exe
+          )
+          build_parser old compiler/benchmarks/baseline/http-parser
+          build_parser new .
+          printf 'GET /sum?a=13&b=29 HTTP/1.1\r\nHost: localhost\r\n\r\n' > short
+          printf 'GET /sum?pad=%01800d&a=13&b=29 HTTP/1.1\r\nHost: localhost\r\n\r\n' 0 > long
+          printf 'POST /api/v1/upload?part=2 HTTP/1.1\r\nHost: api.example.org:443\r\nAccept: application/json\r\nUser-Agent: Example/1.0\r\nX-Request-ID: 0123456789abcdef\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello' > headers
+          printf '819200\n' > expected
+          printf '### %s %s\nMedian seconds for five launches of 4,096 parses each. Includes process startup and I/O.\n\n' "$RUNNER_OS" "$RUNNER_ARCH" >> "$GITHUB_STEP_SUMMARY"
+          printf '| Input | cb632ac | Current |\n| --- | ---: | ---: |\n' >> "$GITHUB_STEP_SUMMARY"
+          TIMEFORMAT='%3R'
+          for input in short headers long; do
+            for version in old new; do
+              "./build-$version/parser.exe" < "$input" | cmp - expected
+              : > "$version.times"
+            done
+            for run in {1..9}; do
+              order='old new'
+              if ((run % 2 == 0)); then order='new old'; fi
+              for version in $order; do
+                { time for sample in {1..5}; do
+                    "./build-$version/parser.exe" < "$input" > "$sample.out" 2> diagnostic
+                  done; } 2>> "$version.times"
+                for sample in {1..5}; do cmp "$sample.out" expected; done
+              done
+            done
+            paste old.times new.times
+            printf '| %s | %s | %s |\n' "$input" "$(sort -n old.times | sed -n 5p)" "$(sort -n new.times | sed -n 5p)" >> "$GITHUB_STEP_SUMMARY"
+          done

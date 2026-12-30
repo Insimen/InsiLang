@@ -1,0 +1,92 @@
+name: HTTP response decoder
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/browser-response.yml'
+      - 'compiler/seeds/**'
+      - 'compiler/tests/browser-response*'
+      - 'examples/browser/decode.insi'
+      - 'stdlib/browser/response.insi'
+      - 'stdlib/native/io.insi'
+      - 'stdlib/web/views.insi'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  responses:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    timeout-minutes: 4
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Decode binary payloads and exercise scratch, fragmentation and size limits
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          tr a-f A-F < "compiler/seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+          grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 "$seed"
+          cat stdlib/native/io.insi stdlib/web/views.insi stdlib/browser/response.insi > core.insi
+          cat core.insi examples/browser/decode.insi | "./$seed" > decode
+          cat core.insi compiler/tests/browser-response.insi | "./$seed" > repeat
+          chmod 700 decode repeat
+          wc -c decode
+          printf 'HTTP/1.1 200 OK\r\n' > status
+          printf 'ab\000c\r\n\377xyz' > body
+          { cat status; printf 'Content-Encoding: identity\r\ncOnTeNt-LeNgTh:\t 10 \t\r\nConnection: keep-alive\r\n\r\n'; cat body; } > fixed
+          { cat status; printf 'Connection: close\r\n\r\n'; cat body; } > close
+          { cat status; printf 'Transfer-Encoding: CHUNKED\r\n\r\nA\r\n'; cat body; printf '\r\n0\r\n\r\n'; } > chunks
+          for raw in fixed close chunks; do
+            ./decode < "$raw" | cmp - body
+            ./repeat < "$raw" | cmp - body
+          done
+          printf 'HTTP/1.1 200 \r\n\r\n' | ./decode | cmp - /dev/null
+          printf 'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n' | ./decode | cmp - /dev/null
+          { cat status; printf 'Transfer-Encoding: chunked\r\n\r\n'; for i in {1..10000}; do printf '1\r\nx\r\n'; done; printf '0\r\n\r\n'; } > tiny
+          head -c 10000 /dev/zero | tr '\000' x > expected
+          ./repeat < tiny | cmp - expected
+          { cat status; printf 'Content-Length: \r\n\r\n'; } > base
+          spaces=$((8192 - $(wc -c <base) - 5))
+          { cat status; printf 'Content-Length: %*s57344\r\n\r\n' "$spaces" ''; head -c 57344 /dev/zero; } > maximum
+          test "$(wc -c <maximum)" = 65536
+          ./decode <maximum | cmp - <(head -c 57344 /dev/zero)
+          { cat status; for i in {1..64}; do printf 'X-Sample: payload\r\n'; done; printf '\r\nbody'; } | ./decode | grep -Fx body
+      - name: Reject truncated, malformed and ambiguous responses
+        run: |
+          set -euo pipefail
+          reject() {
+            status=0
+            ./decode > unexpected 2> diagnostic || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+          }
+          for invalid in 'HTTP/1.1 201 Created' 'HTTP/1.1 204 No Content' 'HTTP/1.1 301 Moved' 'HTTP/1.0 200 OK' 'HTTP/1.1 200' 'HTTP/1.1 2000 OK' 'HTTP/1.1 200 A\nB'; do
+            printf '%b\r\n\r\n' "$invalid" | reject
+          done
+          for invalid in 'Content-Length: 1' 'Content-Length: 3' 'Content-Length: +2' 'Content-Length: 2, 2' 'Content-Length: 9999999999999999999' 'Content-Length: -1' 'Content-Length: 2\r\ncontent-length: 2' 'Transfer-Encoding: chunked\r\nContent-Length: 2' 'Content-Length: 2\r\nTransfer-Encoding: chunked' 'Transfer-Encoding: gzip, chunked' 'Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked' 'Content-Encoding: br' 'Content-Encoding: identity\r\nContent-Encoding: identity' 'Connection: keep-alive' 'Connection: upgrade' 'Trailer: X-Id' 'Upgrade: websocket' 'Content-Range: bytes 2-3/4' 'X: a\000b' 'X: a\nb' 'X: a\rb' 'X: ok\r\n folded' 'Content-Length : 2' 'Bad Key: x' ': x'; do
+            { cat status; printf '%b\r\n\r\nok' "$invalid"; } | reject
+          done
+          for invalid in '' '2\r\na' '1\r\nx' '2\r\nab\r\n' '2\r\nab\r\n0\r\n' '0\r\n\r\nx' '0\r\nX: foo\r\n\r\n' '1;x=1\r\nx\r\n0\r\n\r\n' '1\r\nx\n0\r\n\r\n' 'FfFfFfFfFfFfFfFF\r\n' '00g\r\n' '1\r\nx\r\n-1\r\n'; do
+            { cat status; printf 'Transfer-Encoding: chunked\r\n\r\n%b' "$invalid"; } | reject
+          done
+          { cat status; for i in {1..65}; do printf 'X-Sample: payload\r\n'; done; printf '\r\n'; } | reject
+          { cat status; printf 'X: %08192d\r\n\r\n' 0; } | reject
+          { cat maximum; printf x; } | reject
+          printf 'HTTP/1.1 200 OK\n\n' | reject
+          reject < /dev/null

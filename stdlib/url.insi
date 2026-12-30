@@ -1,0 +1,45 @@
+fn url_hex(byte)
+    let upper = byte - 32 * (byte / 96)
+    if (upper - 48) * (upper - 57) * (upper - 65) * (upper - 70) > 0
+        fail "Expected a hexadecimal digit in a percent escape."
+    else
+        upper - 48 - 7 * (upper / 64)
+
+fn url_escape(source: [byte], index)
+    if index + 2 >= len(source)
+        fail "Truncated percent escape."
+    else
+        16 * url_hex(at(source, index + 1)) + url_hex(at(source, index + 2))
+
+fn url_skip(source: [byte], index)
+    if at(source, index) == 37
+        2 + 0 * url_escape(source, index)
+    else
+        0
+
+fn url_size(source: [byte])
+    for index in 0..len(source) with size = len(source)
+        size - url_skip(source, index)
+
+fn url_next(source: [byte], index)
+    if at(source, index) == 37
+        index + 3
+    else
+        index + 1
+
+fn url_offset(source: [byte], start, distance)
+    for count in 0..distance with offset = start
+        url_next(source, offset)
+
+fn url_read(source: [byte], index)
+    if at(source, index) == 37
+        url_escape(source, index)
+    else
+        at(source, index)
+
+fn percent_decode(source: [byte]) -> [int]
+    let size = url_size(source)
+    let offsets = for group in 0..(size + 3) / 4
+        url_offset(source, 0, group * 4)
+    for index in 0..size
+        url_read(source, url_offset(source, at(offsets, index / 4), index - 4 * (index / 4)))

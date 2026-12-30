@@ -1,0 +1,207 @@
+// Link two portable Linux commands. The application's addresses stay
+// fixed. The controller uses the string table in this read-only prefix.
+// Generator slots 0, 2 and 3 = cursor, controller offset and ARM flag.
+fn svc_elf(size)
+    let base = 0x3FC000
+    let magic = gpu_pair(0,0x10102464C457F,0)
+    let machine = gpu_pair(16,0x1003E0002 + get(3) * 0x790000,base + 12288)
+    let head = gpu_pair(32,64,0)
+    let flags = gpu_pair(48,0x38004000000000,6)
+    let phdr = gpu_segment(64,0x400000006,64,base + 64,336,336,8)
+    let length = svc_loader(get(3)) - 6208
+    let interp = gpu_segment(120,0x400000003,6208,base + 6208,length,length,1)
+    let text = gpu_segment(176,0x500000001,0,base,size,size,16384)
+    let data = gpu_segment(232,0x600000001,0,0x600000,0,0x2200000,16384)
+    let dynamic = gpu_segment(288,0x400000002,448,base + 448,192,192,8)
+    let stack = gpu_segment(344,0x66474E551,0,0,0,0,16)
+    let imports = svc_table(base,tls_import_count(0))
+    size
+
+fn svc_loader(arm)
+    if arm
+        write_bytes(6208,"/lib/ld-linux-aarch64.so.1") + 1
+    else
+        write_bytes(6208,"/lib64/ld-linux-x86-64.so.2") + 1
+
+fn svc_table(base,count)
+    let hash = gpu_pair(768,4294967296 * (count + 1) + 1,1)
+    let ssl = write_bytes(4097,"libssl.so.3")
+    let crypto = write_bytes(ssl + 1,"libcrypto.so.3")
+    let libc = write_bytes(crypto + 1,"libc.so.6")
+    let end = tls_imports0(libc + 1)
+    if (end >= 6208) + (count > 58)
+        fail "Too many service imports."
+    else
+        let lib1 = gpu_pair(448,1,1)
+        let lib2 = gpu_pair(lib1,1,ssl + 1 - 4096)
+        let lib3 = gpu_pair(lib2,1,crypto + 1 - 4096)
+        let lookup = gpu_pair(lib3,4,base + 768)
+        let names = gpu_pair(lookup,5,base + 4096)
+        let symbols = gpu_pair(names,6,base + 1024)
+        let length = gpu_pair(symbols,10,end - 4096)
+        let stride = gpu_pair(length,11,24)
+        let relocs = gpu_pair(stride,7,base + 2560)
+        let size = gpu_pair(relocs,8,24 * count)
+        gpu_pair(size,9,24)
+
+// Never put private keys or tokens in the executable.
+fn svc_names(port,remote)
+    let family = write_u16_le(8192,2)
+    let number = write_u16_be(family,port)
+    let ip = write_u32_le(number,0x0100007F * (1 - remote))
+    let option = write_i64_le(8208,1)
+    let delimiter = write_u32_le(8216,0x0A0D0A0D)
+    let cert = write_bytes(8224,"chain.pem")
+    let key = write_bytes(8256,"key.pem")
+    let token = write_bytes(8288,"token.txt")
+    let lock = write_bytes(8320,"store.lock")
+    let store = write_bytes(8352,"store.idb")
+    let temp = write_bytes(8384,"pending.idb")
+    let dir = write_bytes(8416,".")
+    let ca = write_bytes(8448,"ca.pem")
+    let detail = write_lf(write_bytes(8480,"Service startup or I/O failure. Check files, permissions, TLS and port."))
+    svc_constants(get(3))
+
+fn svc_arm(words: [int])
+    for i in 0..len(words) with pos = get(0)
+        put(0,write_u32_le(get(0),at(words,i)))
+
+fn svc_arm_branch(site, dest, call)
+    let off = (dest - site) / 4
+    write_u32_le(site,0x14000000 + 0x80000000 * call + off + (off < 0) * 0x4000000)
+
+fn svc_aarch64(pos)
+    let start = put(0,12288)
+    let args = svc_arm([0xD2A00C00,0xD2A00021])
+    let call = put(0,svc_arm_branch(args,pos + 512,1))
+    // Returning zero continues the loop. One exits successfully.
+    let again = svc_arm([0xB4FFFFA0,0xF100041F,0x9A9F07E0,0xD2800BC8,0xD4000001])
+    let stub = svc_arm_branch(pos + 768,again,0)
+    // Read ID and six arguments from the language stack. Tail-call
+    // the import, or enter the portable ARM64 app at byte 512.
+    let params = svc_arm([0xF94033E9,0xF9402BE0,0xF94023E1,0xF9401BE2,0xF94013E3,0xF9400BE4,0xF94003E5])
+    let route = svc_arm([0xB4000089,0xD2A00C30,0xF8697A10,0xD61F0200])
+    let app = svc_arm([0xAA0003E1,0xD2A00C00])
+    svc_arm_branch(app,16384 + 512,0)
+
+fn svc_emit(code: [int])
+    put(0,write_octets(get(0),code))
+
+fn svc_rel(site,target)
+    let offset = target - site - 4
+    write_u32_le(site,offset + (offset < 0) * 4294967296)
+
+fn svc_jump(site,target)
+    let code = write_byte(site,233)
+    svc_rel(code,target)
+
+fn svc_x64(pos)
+    let start = put(0,12288)
+    let bytes = svc_emit([0x41,0xBC,0,0,1,0,0x41,0x54,0xE8])
+    let call = put(0,svc_rel(bytes,pos + 576))
+    let loop = svc_emit([0x48,0x83,0xC4,8,0x48,0x85,0xC0,0x0F,0x84])
+    let again = put(0,svc_rel(loop,start))
+    let exit = svc_emit([0x48,0x83,0xF8,1,0x40,0x0F,0x95,0xC7,0x40,0x0F,0xB6,0xFF,0xB8,231,0,0,0,15,5])
+    let stub = svc_jump(pos + 601,exit)
+    let check = svc_emit([0x48,0x8B,0x44,0x24,56,0x48,0x85,0xC0,0x0F,0x84])
+    let skip = put(0,check + 4)
+    let frame = svc_emit([0x55,0x48,0x89,0xE5,0x48,0x83,0xE4,0xF0])
+    let args = svc_emit([0x48,0x8B,0x7D,56,0x48,0x8B,0x75,48,0x48,0x8B,0x55,40])
+    let last = svc_emit([0x48,0x8B,0x4D,32,0x4C,0x8B,0x45,24,0x4C,0x8B,0x4D,16])
+    // Variadic libc calls require the vector register count in AL.
+    let target = svc_emit([0x4C,0x8B,0x1C,0xC5,0,0,0x61,0,0x31,0xC0,0x41,0xFF,0xD3,0xC9,0xC3])
+    let branch = svc_rel(check,target)
+    if pos == 16384
+        svc_emit([0x0F,0x0B])
+    else
+        svc_callback(0)
+
+// The application's checked failure exits unwind only the nested call.
+fn svc_callback(n)
+    let param = svc_emit([0x48,0x8B,0x44,0x24,48,0x55,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57])
+    let save = svc_emit([0x48,0x89,0x24,0x25,0,0x10,0x61,0,0x49,0x89,0xC4,0x50,0xE8])
+    let invoke = put(0,svc_rel(save,16384 + 576))
+    let normal = svc_emit([0xEB,7])
+    let trap = svc_emit([0x48,0xC7,0xC0,255,255,255,255])
+    let first = svc_jump(16384 + 384,normal)
+    let second = svc_jump(16384 + 551,normal)
+    let stack = svc_emit([0x48,0x8B,0x24,0x25,0,0x10,0x61,0])
+    svc_emit([0x41,0x5F,0x41,0x5E,0x41,0x5D,0x41,0x5C,0x5D,0xC3])
+
+fn svc_machine(pos,arm)
+    if arm
+        svc_aarch64(pos)
+    else
+        svc_x64(pos)
+
+fn svc_check(image: [byte],arm)
+    let kind = read_u32_le(image,16)
+    let entry = read_i64_le(image,24)
+    let arch = (kind == 0xB70003) * arm + (kind == 0x3E0002) * (1 - arm)
+    let runtime = (entry == 256) * arm + (entry == 0x400100) * (1 - arm)
+    if (read_i64_le(image,0) != 0x10102464C457F) + (read_i64_le(image,96) != len(image)) + (arch * runtime != 1)
+        fail "Incompatible portable Linux command."
+    else
+        0
+
+fn svc_build(app: [byte], host: [byte], port, remote)
+    let arch = put(3,read_u32_le(app,16) == 0xB70003)
+    let stored = write_bytes(16384,app)
+    let offset = put(2,(stored + 15) / 16 * 16)
+    let size = write_bytes(offset,host)
+    let check = svc_check(app,arch)
+    let control = svc_check(host,arch)
+    let sig = "Missing InsiLang service adapter."
+    let bad = for i in 0..len(sig) with diff = 0
+        diff + (at(sig,i) != at(host,640 + 168 * arch + i))
+    if bad + (size > 1048576)
+        fail "Missing service controller stub."
+    else
+        let constants = svc_names(port,remote)
+        let code = svc_machine(offset,arch)
+        svc_elf(size)
+
+// Input L or P, decimal port, LF, application ELF, controller ELF.
+fn svc_server(n)
+    let start = for i in 1..7 with pos = 0
+        pos + (pos == 0) * (read(i) == 10) * (i + 1)
+    if (start < 3) + (read(0) != 76) * (read(0) != 80) + (n < 1400)
+        fail "Expected L or P and a port followed by two ELFs."
+    else
+        let port = decimal_up_to(bytes(1,start - 2),65535)
+        let size = read_i64_le(bytes(start,n - start),96)
+        if (port < 1) + (size < 650) + (size > n - start - 850)
+            fail "Invalid port or application size."
+        else
+            svc_build(bytes(start,size),bytes(start + size,n - start - size),port,read(0) == 80)
+
+fn svc_constants(arm)
+    let suffix = write_bytes(8656,".tmp")
+    let log = write_bytes(8800,"events.bin")
+    let flags = write_i64_le(8576,131072 - 98304 * arm)
+    let status = write_bytes(8704,"HTTP/1.1 503 Service Unavailable")
+    let close = write_bytes(write_u16_le(status,2573),"Connection: close")
+    let empty = write_bytes(write_u16_le(close,2573),"Content-Length: 0")
+    write_u32_le(empty,0x0A0D0A0D)
+
+// C selects the system CA store, T selects a private ca.pem for local
+// testing. The fetch command uses the original portable text addresses.
+fn svc_client(host: [byte],system)
+    let arch = put(3,read_u32_le(host,16) == 0xB70003)
+    let check = svc_check(host,arch)
+    let sig = "Missing InsiLang service adapter."
+    let bad = for i in 0..len(sig) with diff = 0
+        diff + (at(sig,i) != at(host,640 + 168 * arch + i))
+    if bad
+        fail "Invalid HTTPS client stub."
+    else
+        let constants = svc_names(0,system)
+        let size = write_bytes(16384,host)
+        let code = svc_machine(16384,arch)
+        svc_elf(size)
+
+fn main(n)
+    if (read(0) == 67) + (read(0) == 84)
+        svc_client(bytes(1,n - 1),read(0) == 67)
+    else
+        svc_server(n)

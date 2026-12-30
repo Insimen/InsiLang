@@ -1,0 +1,18 @@
+// Read a service configuration and print its endpoint.
+fn main(n)
+    let options = config_read(n)
+    let name = config_text(options, "host", "localhost")
+    let port = config_int(options, "port", 8080)
+    let secure = config_bool(options, "tls", 0)
+    if (len(name) == 0) + (port < 1) + (port > 65535)
+        fail "Expected a host and a port from 1 to 65535."
+    else
+        let scheme = service_scheme(secure)
+        let host = write_bytes(scheme, name)
+        write_lf(write_int(write_byte(host, 58), port))
+
+fn service_scheme(secure)
+    if secure
+        write_bytes(0, "https://")
+    else
+        write_bytes(0, "http://")

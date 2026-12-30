@@ -1,0 +1,228 @@
+// Exact two-pass grouped latency selection. Each group uses 800 scratch
+// words. Slots 51200..51203 hold query settings. All rows are borrowed.
+// event fields are route, HTTP status, latency ms, response bytes, u16le.
+fn events_u16(data: [byte], i)
+    at(data,i) + 256 * at(data,i + 1)
+
+fn events_clear(start, count)
+    for i in 0..count with done = 0
+        put(start + i,0)
+
+fn events_begin(base)
+    let stats = events_clear(base,32)
+    let buckets = events_clear(base + 32,256)
+    put(base + 8,65536)
+
+fn events_increment(i)
+    put(i,get(i) + 1)
+
+fn events_record(base, status, ms, size, high)
+    let count = events_increment(base)
+    let category = events_increment(base + status / 100)
+    let duration = put(base + 6,get(base + 6) + ms)
+    let sent = put(base + 7,get(base + 7) + size)
+    let smallest = events_min(base + 8,ms)
+    let largest = events_max(base + 9,ms)
+    let slow = put(base + 10,get(base + 10) + (ms >= get(51203)))
+    let coarse = events_increment(base + 32 + high)
+    0
+
+fn events_min(slot, value)
+    if get(slot) > value
+        put(slot,value)
+    else
+        get(slot)
+
+fn events_max(slot, value)
+    if get(slot) < value
+        put(slot,value)
+    else
+        get(slot)
+
+// A record outside the filter must still be well formed.
+fn events_coarse(data: [byte], i)
+    let route = events_u16(data,i)
+    let status = events_u16(data,i + 2)
+    if (route >= get(51200)) + (status < 100) + (status > 599)
+        1
+    else
+        if (status < get(51201)) + (status > get(51202))
+            0
+        else
+            let high = at(data,i + 5)
+            let ms = high * 256 + at(data,i + 4)
+            events_record(route * 800,status,ms,events_u16(data,i + 6),high)
+
+// A negative return value packs the selected byte and the one-based
+// residual rank within that byte. Every rank is below 2^31.
+fn events_select(left, bucket, count)
+    if left < 0
+        left
+    else
+        if left <= count
+            0 - bucket * 2147483648 - left
+        else
+            left - count
+
+fn events_find(start, rank)
+    let code = for i in 0..256 with left = rank
+        events_select(left,i,get(start + i))
+    if code >= 0
+        fail "Inconsistent event histogram."
+    else
+        0 - code
+
+fn events_target(base, slot, percent)
+    let rank = (get(base) * percent + 99) / 100
+    let code = events_find(base + 32,rank)
+    let high = put(base + 11 + slot,code / 2147483648)
+    put(base + 14 + slot,code - high * 2147483648)
+
+fn events_refine(base)
+    if get(base)
+        let median = events_target(base,0,50)
+        let p95 = events_target(base,1,95)
+        let p99 = events_target(base,2,99)
+        let expected = for i in 0..3 with done = 0
+            put(base + 20 + i,get(base + 32 + get(base + 11 + i)))
+        for i in 0..3 with done = 0
+            events_clear(base + 32 + i * 256,256)
+    else
+        0
+
+// Reuse the first matching histogram when quantiles share a high byte.
+fn events_bucket(base, high)
+    if high == get(base + 11)
+        base + 32
+    else
+        if high == get(base + 12)
+            base + 288
+        else
+            if high == get(base + 13)
+                base + 544
+            else
+                0
+
+fn events_fine(data: [byte], i)
+    let status = events_u16(data,i + 2)
+    let route = events_u16(data,i)
+    if (route >= get(51200)) + (status < 100) + (status > 599)
+        1
+    else
+        if (status < get(51201)) + (status > get(51202))
+            0
+        else
+            let bucket = events_bucket(route * 800,at(data,i + 5))
+            if bucket
+                let stored = events_increment(bucket + at(data,i + 4))
+                0
+            else
+                0
+
+fn events_finish(base)
+    if get(base)
+        let done = for i in 0..3 with end = 0
+            events_quantile(base,i)
+        get(base)
+    else
+        let clear = put(base + 8,0)
+        0
+
+fn events_quantile(base, slot)
+    let high = get(base + 11 + slot)
+    let start = events_bucket(base,high)
+    let actual = for i in 0..256 with count = 0
+        count + get(start + i)
+    if actual != get(base + 20 + slot)
+        fail "Fine histogram differs from the selected coarse bin."
+    else
+        let code = events_find(start,get(base + 14 + slot))
+        put(base + 17 + slot,high * 256 + code / 2147483648)
+
+// Each child has its own shared segment. The fine pass needs at most
+// three sets of 256 counters per route, reusing the first pass storage.
+// Skip empty groups during refinement. Each worker knows the same global
+// counts when launching the second pass.
+fn events_copy(src, dst, count, merge)
+    if merge
+        for i in 0..count with done = 0
+            put(src + i,get(src + i) + compute_load(dst + i))
+    else
+        for i in 0..count with done = 0
+            compute_store(dst + i,get(src + i))
+
+fn events_stats(base, shared, merge)
+    if merge
+        let totals = events_copy(base,shared,8,1)
+        let smallest = events_min(base + 8,compute_load(shared + 8))
+        let largest = events_max(base + 9,compute_load(shared + 9))
+        put(base + 10,get(base + 10) + compute_load(shared + 10))
+    else
+        events_copy(base,shared,11,0)
+
+fn events_exchange(base, shared, fine, merge)
+    if fine
+        if get(base)
+            for i in 0..3 with done = 0
+                events_copy(base + 32 + i * 256,shared + i * 256,256,merge)
+        else
+            0
+    else
+        let stats = events_stats(base,shared,merge)
+        events_copy(base + 32,shared + 32,256,merge)
+
+fn events_worker(id, fine, merge)
+    let start = (id - 1) * (1 + get(51200) * 768)
+    let groups = for i in 0..get(51200) with done = 0
+        events_exchange(i * 800,start + 1 + i * 768,fine,merge)
+    start
+
+fn compute_range(data: [byte], first, end, id, job)
+    let bad = events_scan(data,first,end - first,job)
+    if id
+        compute_store(events_worker(id,job,0),bad)
+    else
+        bad
+
+fn compute_merge(acc, id, job)
+    acc + compute_load(events_worker(id,job,1))
+
+fn events_words(groups, workers)
+    if (groups < 1) + (groups > 64) + (workers < 1) + (workers > compute_limit(0))
+        fail "Invalid event group or worker count."
+    else
+        (workers - 1) * (1 + groups * 768)
+
+// Return the number of matching rows or -1 for malformed data.
+fn events_run(data: [byte], rows, groups, workers, lo, hi, slow)
+    let bad = (groups < 1) + (groups > 64) + (workers < 1) + (workers > compute_limit(0))
+    if bad + (rows < 0) + (rows > 2147483647) + (lo < 100) + (lo > hi) + (hi > 599) + (slow < 0) + (slow > 65535)
+        -1
+    else
+        let size = put(51200,groups)
+        let minimum = put(51201,lo)
+        let maximum = put(51202,hi)
+        let threshold = put(51203,slow)
+        let init = for i in 0..groups with done = 0
+            events_begin(800 * i)
+        events_passes(data,rows,workers,groups)
+
+fn events_passes(data: [byte], rows, workers, groups)
+    let invalid = compute_run(data,rows,workers,0)
+    if invalid
+        -1
+    else
+        let targets = for i in 0..groups with done = 0
+            events_refine(800 * i)
+        let fine = compute_run(data,rows,workers,1)
+        if fine
+            -1
+        else
+            for i in 0..groups with total = 0
+                total + events_finish(800 * i)
+
+fn events_value(group, field)
+    if (group < 0) + (group >= get(51200)) + (field < 0) + (field > 13)
+        fail "Unknown event metric."
+    else
+        get(group * 800 + field + 6 * (field > 10))

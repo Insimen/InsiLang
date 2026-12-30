@@ -1,0 +1,30 @@
+// One-byte selector and raw payload on stdin, no trailing line ending.
+fn check_responsive(value: [byte])
+    let head = page_open(0, value)
+    let body = page_paragraph(head, value)
+    page_close(page_link(body, "/guides/storage", value))
+
+fn main(n)
+    if n == 0
+        fail "Missing selector."
+    else
+        let value = bytes(1, n - 1)
+        if read(0) == 80
+            write_int(0, page_path_ok(value))
+        else
+            if read(0) == 84
+                page_paragraph(0, value)
+            else
+                if read(0) == 76
+                    page_link(0, value, "Back & home")
+                else
+                    if read(0) == 72
+                        page_close(page_open(0, value))
+                    else
+                        if read(0) == 66
+                            page_close(page_open_plain(0, value))
+                        else
+                            if read(0) == 82
+                                check_responsive(value)
+                            else
+                                fail "Unknown selector."

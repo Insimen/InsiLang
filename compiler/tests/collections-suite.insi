@@ -1,0 +1,151 @@
+// Exercise slot reuse, signed extrema, collisions, wrapped clusters,
+// single-element containers and disjoint adjacent scratch regions.
+fn check_equal(actual, expected)
+    if actual != expected
+        fail "Collection result mismatch."
+    else
+        0
+
+fn signed_map(base)
+    let m = map_init(base,3)
+    let lo = -9223372036854775808
+    let hi = 9223372036854775807
+    let a = check_equal(map_set(m,0,0),1) + check_equal(map_set(m,lo,hi),1) + check_equal(map_set(m,hi,lo),1)
+    let b = check_equal(map_add(m,42,101),-1) + check_equal(map_get(m,42,27),27)
+    let c = check_equal(map_has(m,0),1) + check_equal(map_get(m,lo,0),hi) + check_equal(map_get(m,hi,0),lo)
+    let d = check_equal(map_set(m,hi,hi),0) + check_equal(map_set(m,0,lo),0) + check_equal(map_get(m,0,99),lo)
+    let e = check_equal(map_remove(m,0),1) + check_equal(map_remove(m,0),0) + check_equal(map_add(m,42,-1),1)
+    let f = check_equal(map_add(m,42,1),0) + check_equal(map_get(m,42,99),0) + check_equal(map_size(m),3)
+    let g = check_equal(map_remove(m,42),1) + check_equal(map_clear(m),0)
+    check_equal(map_has(m,hi) + map_has(m,lo) + map_size(m),0)
+
+// Select 257 distinct keys whose natural home is the final slot. This
+// forces a wrap through the whole map, longer than one 256-entry block.
+fn collide_key(m, key)
+    if map_home(key,257) == 256
+        let size = map_size(m)
+        if size < 257
+            let saved = put(1024 + size,key)
+            check_equal(map_set(m,key,0 - key),1)
+        else
+            0
+    else
+        0
+
+fn collide_group(m, start)
+    for i in 0..256 with done = 0
+        collide_key(m,start + i)
+
+fn collide_fill(m, start)
+    for i in 0..256 with done = 0
+        collide_group(m,start + 256 * i)
+
+fn collision_map(base)
+    let m = map_init(base,257)
+    let fill = collide_fill(m,1) + collide_fill(m,65537)
+    let full = check_equal(map_size(m),257) + check_equal(map_set(m,-1,4),-1) + check_equal(map_set(m,0,5),-1)
+    let miss = check_equal(map_has(m,-1),0) + check_equal(map_remove(m,-1),0) + check_equal(map_get(m,-1,99),99)
+    let removed = check_equal(map_remove(m,get(1152)),1) + check_equal(map_remove(m,get(1024)),1)
+    let restored = check_equal(map_set(m,0,22),1) + check_equal(map_set(m,get(1152),0 - get(1152)),1)
+    let checked = for i in 0..256 with done = 0
+        check_equal(map_get(m,get(1025 + i),0),0 - get(1025 + i))
+    check_equal(map_get(m,0,99),22) + check_equal(map_has(m,get(1024)),0)
+
+// Compare with a direct-address reference after every update or removal.
+// Keys range from -12 to 12. Reference values are positive or zero if absent.
+fn verify_key(m, id)
+    let expected = get(1024 + id)
+    check_equal(map_get(m,id - 12,0),expected) + check_equal(map_has(m,id - 12),expected != 0)
+
+fn change_key(m, id, next, size)
+    let exists = get(1024 + id) != 0
+    if next == 0
+        let status = check_equal(map_remove(m,id - 12),exists)
+        let clear = put(1024 + id,0)
+        size - exists
+    else
+        if (exists == 0) * (size == 17)
+            let rejected = check_equal(map_set(m,id - 12,next),-1)
+            size
+        else
+            let status = check_equal(map_set(m,id - 12,next),1 - exists)
+            let saved = put(1024 + id,next)
+            size + 1 - exists
+
+fn change_step(m, i, size)
+    let id = i * 19 + i / 7
+    let next = change_key(m,id - id / 25 * 25,(i + 1) * (i != i / 3 * 3),size)
+    let checked = for key in 0..25 with done = 0
+        verify_key(m,key)
+    let count = check_equal(map_size(m),next)
+    next
+
+fn change_group(m, start, size)
+    for i in 0..256 with count = size
+        change_step(m,start + i,count)
+
+fn mixed_map(base)
+    let m = map_init(base,17)
+    let reference = for i in 0..25 with done = 0
+        put(1024 + i,0)
+    for i in 0..8 with size = 0
+        change_group(m,256 * i,size)
+
+fn rotate_queue(q, value)
+    let first = check_equal(queue_pop(q),value - 3)
+    let added = check_equal(queue_push(q,value),1)
+    let last = check_equal(queue_pop_back(q),value)
+    let again = check_equal(queue_push_front(q,value - 3),1)
+    let middle = check_equal(queue_at(q,1),value - 2)
+    check_equal(queue_pop(q),value - 3) + check_equal(queue_push(q,value),1)
+
+fn ring_queue(q)
+    let full = for i in 0..3 with done = 0
+        check_equal(queue_push(q,i),1)
+    let rejected = check_equal(queue_push(q,4) + queue_push_front(q,4),0)
+    let rotated = for i in 0..256 with done = 0
+        rotate_queue(q,i + 3)
+    let drain = check_equal(queue_pop(q),256) + check_equal(queue_pop_back(q),258) + check_equal(queue_pop_back(q),257)
+    let signed = check_equal(queue_push_front(q,-9223372036854775808),1)
+    let front = check_equal(queue_front(q),-9223372036854775808)
+    let reset = check_equal(queue_replace_tail(q,0,3),1) + check_equal(queue_at(q,0),3)
+    check_equal(queue_clear(q),0) + check_equal(queue_size(q),0)
+
+fn binary_heap(h)
+    let entered = for i in 0..256 with done = 0
+        check_equal(heap_push(h,(255 - i) / 4,255 - i),1)
+    let full = check_equal(heap_push(h,-1,0),0) + check_equal(heap_size(h),256)
+    let update = check_equal(heap_replace(h,9223372036854775807,-9223372036854775808),0)
+    let drained = for i in 1..256 with done = 0
+        check_equal(heap_priority(h),i / 4) + check_equal(heap_peek(h),i) + check_equal(heap_pop(h),i)
+    let last = check_equal(heap_priority(h),9223372036854775807) + check_equal(heap_pop(h),-9223372036854775808)
+    let minimum = check_equal(heap_push(h,-9223372036854775808,42),1) + check_equal(heap_peek(h),42)
+    check_equal(heap_clear(h),0) + check_equal(heap_size(h),0)
+
+fn adjacent(base)
+    let before = put(base - 1,23)
+    let m = map_init(base,1)
+    let q = queue_init(m + map_words(1),3)
+    let h = heap_init(q + queue_words(3),256)
+    let after = put(h + heap_words(256),42)
+    let added = check_equal(map_set(m,7,9),1) + check_equal(map_set(m,0,9),-1)
+    let other = ring_queue(q) + binary_heap(h)
+    let readback = check_equal(map_get(m,7,0),9) + check_equal(map_remove(m,7),1) + check_equal(map_set(m,0,99),1)
+    check_equal(get(base - 1),23) + check_equal(get(h + heap_words(256)),42)
+
+fn limits(n)
+    let m = map_init(0,32766)
+    let size = check_equal(map_words(32766),65536) + check_equal(map_capacity(m),32766)
+    let q = queue_init(0,65533)
+    let pushed = check_equal(queue_push_front(q,555),1) + check_equal(get(65535),555) + check_equal(queue_pop(q),555)
+    let h = heap_init(0,32767)
+    let capacity = check_equal(heap_capacity(h),32767) + check_equal(heap_words(32767),65536)
+    let single = queue_init(65532,1)
+    let one = check_equal(queue_push(single,1),1) + check_equal(queue_push(single,2),0) + check_equal(queue_pop_back(single),1)
+    let priority = heap_init(65532,1)
+    check_equal(heap_push(priority,1,2),1) + check_equal(heap_replace(priority,2,3),2) + check_equal(heap_pop(priority),3)
+
+fn main(n)
+    let maps = signed_map(65526) + collision_map(11) + mixed_map(0)
+    let structures = adjacent(1024) + limits(n)
+    write_lf(write_bytes(0,"Collections checks passed"))

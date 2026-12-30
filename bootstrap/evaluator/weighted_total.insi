@@ -1,0 +1,12 @@
+fn weight_at(weights: [int], lane)
+    at(weights, lane)
+
+fn sum_products(weights: [int], features: [int])
+    for lane in 0..len(weights) with total = 0
+        total + weight_at(weights, lane) * at(features, lane)
+
+fn weighted_total(weights: [int], features: [int])
+    if len(weights) == len(features)
+        sum_products(weights, features)
+    else
+        fail "Weights and features must have the same length."

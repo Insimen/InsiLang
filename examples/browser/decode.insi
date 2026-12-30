@@ -1,0 +1,3 @@
+// Strip HTTP headers and transfer framing. Preserve the body byte for byte.
+fn main(n)
+    browser_decode(n)

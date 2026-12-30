@@ -1,0 +1,4 @@
+classify_text([1,8,-12],[18,3,0])
+classify_text([1,8,-12],[-4,4,1])
+classify_text([1,8,-12],[5,4,1])
+classify_text([1,8,-12],[6,4,1])

@@ -1,0 +1,6 @@
+let priority_score = dot([-4, 4, 1], [1, 8, -12])
+
+if priority_score > 25
+    "prioritize"
+else
+    "standard queue"

@@ -1,0 +1,6 @@
+fn value_offset(line: [byte])
+    let separator = bytes_find(line, 58)
+    if separator < 0
+        fail "Expected a colon."
+    else
+        separator + 1

@@ -1,0 +1,83 @@
+// Reserve seven bytes for the length and fill them after writing the body.
+// A single output buffer serves both fixed and dynamically generated replies.
+fn http_crlf(index)
+    write_lf(write_byte(index, 13))
+
+fn http_reason(status) -> text
+    if status == 200
+        "OK"
+    else
+        if status == 400
+            "Bad Request"
+        else
+            if status == 404
+                "Not Found"
+            else
+                if status == 405
+                    "Method Not Allowed"
+                else
+                    if status == 411
+                        "Length Required"
+                    else
+                        if status == 413
+                            "Content Too Large"
+                        else
+                            if status == 414
+                                "URI Too Long"
+                            else
+                                if status == 417
+                                    "Expectation Failed"
+                                else
+                                    if status == 431
+                                        "Request Header Fields Too Large"
+                                    else
+                                        if status == 500
+                                            "Internal Server Error"
+                                        else
+                                            fail "Unsupported response status."
+
+fn http_type(kind) -> text
+    if kind == 0
+        "text/plain; charset=utf-8"
+    else
+        if kind == 1
+            "application/json"
+        else
+            if kind == 2
+                "text/html; charset=utf-8"
+            else
+                fail "Unsupported media type."
+
+fn http_allow(index, status)
+    if status == 405
+        http_crlf(copy8(index, "Allow: GET, HEAD, POST"))
+    else
+        index
+
+fn http_begin(status, kind)
+    let code = write_int(copy8(0, "HTTP/1.1 "), status)
+    let line = http_crlf(copy8(write_byte(code, 32), http_reason(status)))
+    let close = http_crlf(copy8(line, "Connection: close"))
+    let allow = http_allow(close, status)
+    let cache = http_crlf(copy8(allow, "Cache-Control: no-store"))
+    let sniff = http_crlf(copy8(cache, "X-Content-Type-Options: nosniff"))
+    let media = http_crlf(copy8(copy8(sniff, "Content-Type: "), http_type(kind)))
+    let length = copy8(media, "Content-Length:        ")
+    put(65528, http_crlf(http_crlf(length)))
+
+fn http_finish(end)
+    let start = get(65528)
+    if (start < 11) + (end < start) + (end > 1048576)
+        fail "Invalid response size."
+    else
+        let length = write_int(start - 11, end - start)
+        if get(65520) == 2
+            start
+        else
+            end
+
+fn http_text(status, body: [byte])
+    http_finish(copy8(http_begin(status, 0), body))
+
+fn http_problem(status)
+    http_text(status, http_reason(status))

@@ -1,0 +1,71 @@
+fn near_value(actual, expected, tolerance)
+    if (actual < expected - tolerance) + (actual > expected + tolerance)
+        fail "Scientific reference mismatch."
+    else
+        1
+
+fn check_exp(n)
+    let a = near_value(exp_neg_q9(0), 1000000000, 0)
+    let b = near_value(exp_q9(-1000000000), 367879441, 1)
+    let c = near_value(exp_neg_q9(10000000000), 45400, 1)
+    let d = near_value(exp_neg_q9(21416413017), 1, 0)
+    let e = near_value(exp_neg_q9(21416413018), 0, 0)
+    let f = near_value(exp_q9(-9223372036854775808), 0, 0)
+    let g = near_value(exp_q9(1000000000), 2718281828, 1)
+    let h = near_value(exp_q9(10000000000), 22026465794807, 1)
+    near_value(exp_q9(20000000000), 485165195409790278, 2)
+
+fn check_log_and_root(n)
+    let a = near_value(log_q9(1), -20723265837, 1)
+    let b = near_value(log_q9(500000000), -693147181, 1)
+    let c = near_value(log_q9(1000000000), 0, 0)
+    let d = near_value(log_q9(10000000000), 2302585093, 1)
+    let e = near_value(log_q9(9223372036854775807), 22945006538, 1)
+    let f = near_value(sqrt_q9(0), 0, 0)
+    let g = near_value(sqrt_q9(1), 31623, 0)
+    let h = near_value(sqrt_q9(2000000000), 1414213562, 0)
+    let i = near_value(sqrt_q9(1000000001), 1000000000, 0)
+    let j = near_value(sqrt_q9(1000000002), 1000000001, 0)
+    near_value(sqrt_q9(9223372036854775807), 96038388349945, 0)
+
+fn check_trig(n)
+    let a = near_value(sin_q9(-1000000000), -841470985, 1)
+    let b = near_value(cos_q9(1000000000), 540302306, 1)
+    let c = near_value(sin_q9(1570796327), 1000000000, 0)
+    let d = near_value(cos_q9(-3141592654), -1000000000, 0)
+    let e = near_value(sin_q9(1000000000000000), -349993502, 1)
+    near_value(cos_q9(1000000000000000), 936752128, 1)
+
+fn check_identity(x, angle)
+    let s = sin_q9(angle)
+    let c = cos_q9(angle)
+    let circle = near_value(s * s + c * c, 1000000000000000000, 1500000000)
+    near_value(log_q9(exp_q9(x)), x, 1)
+
+fn scientific_suite(n)
+    let exponents = check_exp(n)
+    let logs = check_log_and_root(n)
+    let trig = check_trig(n)
+    let minimum = check_identity(22945006538, -9223372036854775808)
+    let checks = for i in 0..256 with count = 0
+        count + check_identity(i * 89000000, i * 36028797018963967)
+    let accepted = near_value(checks, 256, 0)
+    let first = send(0, 79)
+    let second = send(1, 75)
+    let third = send(2, 10)
+    3
+
+fn main(n)
+    if n == 0
+        scientific_suite(n)
+    else
+        if n == 1
+            exp_neg_q9(-1)
+        else
+            if n == 2
+                exp_q9(22945006539)
+            else
+                if n == 3
+                    log_q9(0)
+                else
+                    sqrt_q9(-1)

@@ -1,0 +1,40 @@
+fn write_byte(index, byte)
+    let stored = send(index, byte)
+    index + 1
+
+fn write_lf(index)
+    write_byte(index, 10)
+
+fn io_digits(index, value)
+    let quotient = value / 10
+    let byte = 48 - (value - quotient * 10)
+    if quotient == 0
+        write_byte(index, byte)
+    else
+        write_byte(io_digits(index, quotient), byte)
+
+fn write_int(index, value)
+    if value < 0
+        io_digits(write_byte(index, 45), value)
+    else
+        io_digits(index, 0 - value)
+
+fn io_byte_range(index, source: [byte], start, count)
+    if count <= 256
+        for lane in 0..count with cursor = index
+            write_byte(cursor, at(source, start + lane))
+    else
+        let half = count / 2
+        let middle = io_byte_range(index, source, start, half)
+        io_byte_range(middle, source, start + half, count - half)
+
+fn write_bytes(index, source: [byte])
+    io_byte_range(index, source, 0, len(source))
+
+fn write_ints(index, values: [int])
+    for lane in 1..len(values) with cursor = write_int(index, at(values, 0))
+        write_int(write_byte(cursor, 44), at(values, lane))
+
+fn write_octets(index, values: [int])
+    for lane in 0..len(values) with cursor = index
+        write_byte(cursor, at(values, lane))

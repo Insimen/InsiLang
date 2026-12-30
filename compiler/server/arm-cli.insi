@@ -1,0 +1,169 @@
+// Linux arm64 and macOS arm64 CLI adapters. All branches are relative.
+// Slot 0 is the cursor, 1 selects Darwin, 2 is the failure address,
+// 3 is the full-write routine and 4 is the position of the compute core.
+fn cli_op(value)
+    put(0,write_u32_le(get(0),value))
+
+fn cli_code(ops: [int])
+    for i in 0..len(ops) with end = get(0)
+        cli_op(at(ops,i))
+
+fn cli_imm(reg, value)
+    cli_op(0xD2800000 + value * 32 + reg)
+
+fn cli_rel(start, end, modulus)
+    let scaled = (end - start) / 4
+    scaled + (scaled < 0) * modulus
+
+fn cli_branch(cond, dest)
+    cli_op(0x54000000 + 32 * cli_rel(get(0),dest,0x80000) + cond)
+
+fn cli_fix(site, cond)
+    write_u32_le(site,0x54000000 + 32 * cli_rel(site,get(0),0x80000) + cond)
+
+fn cli_call(site)
+    cli_op(0x94000000 + cli_rel(get(0),site,0x4000000))
+
+// Normalize Darwin carry + errno into a Linux-style negative error.
+fn cli_sys(linux, apple)
+    if get(1)
+        let number = cli_imm(16,apple)
+        cli_code([0xD4001001,0x54000043,0xCB0003E0])
+    else
+        let number = cli_imm(8,linux)
+        cli_op(0xD4000001)
+
+fn cli_exit(code)
+    let status = cli_imm(0,code)
+    let done = cli_sys(93,1)
+    cli_op(0xD4200000)
+
+// x0 = FD, x1 = pointer, x2 = bytes. Keep remaining state in
+// x9..x11 across system calls. Accept a zero-length last chunk.
+fn cli_writer(n)
+    let entry = put(3,get(0))
+    let args = cli_code([0xAA0003E9,0xAA0103EA,0xAA0203EB,0xF100017F])
+    let empty = cli_op(0)
+    let top = get(0)
+    let write = cli_code([0xAA0903E0,0xAA0A03E1,0xAA0B03E2])
+    let syscall = cli_sys(64,4)
+    let test = cli_op(0xB100101F)
+    let retry = cli_branch(0,top)
+    let result = cli_op(0xF100001F)
+    let failed = cli_branch(13,get(2))
+    let advance = cli_code([0x8B00014A,0xEB00016B])
+    let more = cli_branch(1,top)
+    let finish = cli_fix(empty - 4,0)
+    cli_code([0xD2800000,0xD65F03C0])
+
+fn cli_map(n)
+    let args = cli_code([0xD2800000,0xD2800062])
+    let flags = cli_imm(3,0x4022 - get(1) * 0x3020)
+    let anon = cli_code([0x92800004,0xD2800005])
+    let map = cli_sys(222,197)
+    let ok = cli_op(0xF100001F)
+    cli_branch(11,get(2))
+
+// Reserve demand-zero pages for the workspace and at most 1 GiB of
+// stdin. The last byte detects an oversized request.
+fn cli_read(n)
+    let size = cli_op(0xD2A80401)
+    let guard = cli_op(0x91000421)
+    let map = cli_map(n)
+    let base = cli_code([0xAA0003F3,0xD2800014,0x91480015,0xD2A80016])
+    let retry = get(0)
+    let args = cli_code([0xD2800000,0x8B1402A1,0xCB1402C2,0x91000442])
+    let read_input = cli_sys(63,3)
+    let test = cli_op(0xB100101F)
+    let interrupted = cli_branch(0,retry)
+    let check = cli_op(0xF100001F)
+    let failed = cli_branch(11,get(2))
+    let eof = cli_op(0)
+    let advance = cli_code([0x8B000294,0xEB16029F])
+    let more = cli_branch(9,retry)
+    let overflow = cli_branch(8,get(2))
+    cli_fix(eof - 4,0)
+
+// Use FD 3 only when present. A leading 't' enables shared training.
+// Reserve 8 GiB of additional virtual address space for the activation
+// arena. Anonymous pages are populated only when touched.
+fn cli_file(n)
+    let mode = cli_code([0x394002A9,0xF101D13F,0x9A9F17FA,0xF101C93F,0x9A9F17E9,0xAA09035A,0xF900267A])
+    let args = cli_code([0xD2800060,0xD2800001,0xD2800042])
+    let size = cli_sys(62,199)
+    let positive = cli_code([0xF100001F,0x9A9FA016,0xD36CFEC9,0xF100013F])
+    let too_large = cli_branch(1,get(2))
+    let space = cli_code([0xD2C00041,0x8B160021,0xF9001261])
+    let reserved = cli_map(0)
+    let save = cli_code([0xAA0003F7,0xA9015A77])
+    // 16 KiB granularity works on both 4 KiB and 16 KiB page systems.
+    let split = cli_code([0xD34EFED8,0xD372C718,0xCB1802D9,0xF100031F])
+    let empty = cli_op(0)
+    let prefix = cli_prefix(0)
+    let mapped = cli_fix(empty - 4,0)
+    cli_tail(n)
+
+fn cli_prefix(n)
+    let region = cli_code([0xAA1703E0,0xAA1803E1,0xD2800062])
+    let flags = cli_code([0xD2800243,0xCB1A0063,0xD2800064,0xD2800005])
+    let map = cli_sys(222,197)
+    let equal = cli_op(0xEB17001F)
+    cli_branch(1,get(2))
+
+fn cli_seek(n)
+    let place = cli_code([0xD2800060,0xAA1803E1,0xD2800002])
+    let seek = cli_sys(62,199)
+    let exact = cli_op(0xEB18001F)
+    cli_branch(1,get(2))
+
+fn cli_tail(n)
+    let present = cli_op(0xF100033F)
+    let no_tail = cli_op(0)
+    let seek = cli_seek(n)
+    let init = cli_code([0x8B1802E9,0xAA1903EA])
+    let retry = get(0)
+    let args = cli_code([0xD2800060,0xAA0903E1,0xAA0A03E2])
+    let load = cli_sys(63,3)
+    let test = cli_op(0xB100101F)
+    let interrupted = cli_branch(0,retry)
+    let result = cli_op(0xF100001F)
+    let failed = cli_branch(13,get(2))
+    let step = cli_code([0x8B000129,0xEB00014A])
+    let again = cli_branch(1,retry)
+    cli_fix(no_tail - 4,0)
+
+// Persist the private partial page only after a successful training call.
+fn cli_run(n)
+    let writer = cli_op(0x10000009 + 32 * cli_rel(get(0),get(3),0x80000))
+    let args = cli_code([0xF9002A69,0xAA1303E0,0xAA1403E1,0xAA1503E2])
+    let main_call = cli_call(get(4))
+    let sign = cli_code([0xAA0003FB,0xF100001F])
+    let error = cli_op(0)
+    let trained = cli_code([0x9B197F49,0xF100013F])
+    let skip = cli_op(0)
+    let tail = cli_seek(n)
+    let region = cli_code([0xD2800060,0x8B1802E1,0xAA1903E2])
+    let stored = cli_call(get(3))
+    let ready = cli_fix(skip - 4,0)
+    let output = cli_code([0xD2800020,0x91440261,0xAA1B03E2])
+    let written = cli_call(get(3))
+    let success = cli_exit(0)
+    let negative = cli_fix(error - 4,11)
+    cli_error(n)
+
+fn cli_error(n)
+    let output = cli_code([0xD2800040,0x91440261,0xAA3B03E2])
+    let report = cli_call(get(3))
+    cli_exit(2)
+
+fn cli_build(pos, darwin, core)
+    let start = put(0,pos)
+    let system = put(1,darwin)
+    let failed = put(2,pos)
+    let base = put(4,core)
+    let error = cli_exit(2)
+    let stream = cli_writer(0)
+    let entry = put(5,get(0))
+    let request = cli_read(0)
+    let model = cli_file(0)
+    cli_run(0)

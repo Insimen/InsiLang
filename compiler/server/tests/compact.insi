@@ -1,0 +1,41 @@
+// Exercise both signs, halfway cases, more than one vector, the last
+// legal packed offset, a disjoint packed prefix, and failure paths.
+fn invalid_bf(n)
+    if n == 1
+        bdot(12,0,7)
+    else
+        if n == 2
+            bdot(13,0,8)
+        else
+            if n == 3
+                bpack(12,9,8)
+            else
+                if n == 4
+                    bpack(6,0,8)
+                else
+                    if n == 5
+                        bpack(0,1,8)
+                    else
+                        let overflow = poke(0,0x7f7f8000)
+                        bpack(12,0,8)
+
+fn main(n)
+    let memory = arena(16)
+    if n
+        invalid_bf(n)
+    else
+        let inputs = [1,-2,3,4,5,6,7,8]
+        let numbers = for i in 0..8 with done = 0
+            st(i,real(at(inputs,i)))
+        let stored = bpack(12,0,8)
+        let sum = bdot(12,0,8)
+        let even = poke(4,0x3f808000)
+        let odd = poke(5,0x3f818000)
+        let saved = bpack(0,4,4)
+        if (sum != real(204)) + (raw(0) != 0x3f823f80)
+            fail "Unexpected BF16 result."
+        else
+            let ok = send(0,79)
+            let k = send(1,75)
+            let newline = send(2,10)
+            3

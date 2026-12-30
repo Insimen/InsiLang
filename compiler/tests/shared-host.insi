@@ -1,0 +1,45 @@
+// Generate a small Linux AArch64 command to exercise the actual library
+// loader. Supply the loader explicitly. The global relocation for insi_run
+// lives between the input and scalar scratch slots in the zeroed mapping.
+// Combine stdlib/native/binary.insi with targets/elf-arm64.insi and this file.
+fn write_le(pos, value, count)
+    binary_write(pos, value, count, 1)
+
+fn word(pos, value)
+    write_i64_le(pos, value)
+
+fn name_at(pos, name: [byte])
+    for i in 0..len(name) with next = pos
+        next + 1 + 0 * send(next, at(name, i))
+
+fn pair(pos, first, second)
+    word(word(pos, first), second)
+
+fn tables(pos)
+    let needed = pair(pos, 1, 10)
+    let hash = pair(needed, 4, 800)
+    let strings = pair(hash, 5, 880)
+    let symbols = pair(strings, 6, 824)
+    let length = pair(symbols, 10, 21)
+    let stride = pair(length, 11, 24)
+    let relocations = pair(stride, 7, 904)
+    let size = pair(relocations, 8, 24)
+    let width = pair(size, 9, 24)
+    let bucket = pair(800, 0x200000001, 1)
+    let external = word(848, 0x1200000001)
+    let function = name_at(881, "insi_run")
+    let library = name_at(890, "libinsi.so")
+    pair(904, 0x211000, 0x100000401)
+
+fn main(n)
+    let header = elf_image(928)
+    let start = word(24, 320)
+    let count = word(56, 4)
+    let tag = pair(232, 0x400000002, 640)
+    let address = pair(tag, 640, 640)
+    let size = pair(address, 160, 160)
+    let align = word(size, 8)
+    let cli = elf_cli(320)
+    let invoke = elf_words(576, [0xB0001089,0xF9400129,0xD61F0120])
+    let imports = tables(640)
+    header

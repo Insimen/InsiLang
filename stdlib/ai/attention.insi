@@ -1,0 +1,49 @@
+// Include math/decay.insi and ai/tensor.insi first. A row uses one
+// slot per visible token. The output follows the probabilities in scratch.
+fn attention_score(value)
+    if (value < -2147483648) + (value > 2147483647)
+        fail "Attention score outside the signed 32-bit range."
+    else
+        value
+
+fn attention_weight(slot, highest, scale)
+    let difference = highest - attention_score(get(slot))
+    let x = (difference * 1000000000 + scale / 2) / scale
+    put(slot, exp_neg_q9(x))
+
+// Carry division remainders along the row. Rounded cumulative weights
+// end at exactly 10^9, even for equal scores and non-power-of-two lengths.
+fn attention_share(slot, total, carry)
+    let scaled = get(slot) * 1000000000 + carry
+    let share = put(slot, scaled / total)
+    scaled - share * total
+
+fn softmax_q9(base, count, scale)
+    if (scale < 1) + (scale > 2147483647)
+        fail "Invalid softmax scale."
+    else
+        let best = argmax_slots(base, count)
+        let highest = attention_score(get(base + best))
+        let total = for i in 0..count with sum = 0
+            sum + attention_weight(base + i, highest, scale)
+        let residual = for i in 0..count with carry = total / 2
+            attention_share(base + i, total, carry)
+        base + count
+
+fn attention_lane(base, count, values, width, lane)
+    for i in 0..count with sum = 0
+        sum + get(base + i) * tensor_signed(read(values + i * width + lane))
+
+// Use a prefix of the key/value cache for causal attention. Scale is
+// the number of raw query-key dot units per natural logit unit.
+fn attention_i8(query: [byte], keys, values, count, width, scale, base)
+    if (width < 1) + (width > 256)
+        fail "Invalid attention value width."
+    else
+        let stored = bytes(values, tensor_shape(count, width))
+        let end = tensor_end(base, count + width)
+        let scores = matvec_i8(query, keys, count, base)
+        let output = softmax_q9(base, count, scale)
+        let lanes = for j in 0..width with value = 0
+            put(output + j, attention_lane(base, count, values, width, j))
+        end

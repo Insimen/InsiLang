@@ -1,0 +1,6 @@
+ascii_trim("")
+ascii_trim("   ")
+ascii_trim(hex"090A0B0C0D2061200A")
+ascii_trim(hex"2000FF20")
+normalize_tag(" InSi 42  ")
+normalize_tag(hex"094100FF5A0D0A")

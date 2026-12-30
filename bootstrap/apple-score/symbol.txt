@@ -1,0 +1,4 @@
+word(1,271)
+word(0,0)
+symbol_name(0)
+symbol_name(1)

@@ -1,0 +1,38 @@
+fn weight_at(weights: [int], lane)
+    at(weights, lane)
+
+fn sum_products(weights: [int], features: [int])
+    for lane in 0..len(weights) with total = 0
+        total + weight_at(weights, lane) * at(features, lane)
+
+fn weighted_total(weights: [int], features: [int])
+    if len(weights) == len(features)
+        sum_products(weights, features)
+    else
+        fail "Weights and features must have the same length."
+
+fn check_upper(score)
+    if score > 16777216
+        fail "Score exceeds the exact starter range."
+    else
+        score
+
+fn exact_score(score)
+    if score < -16777216
+        fail "Score exceeds the exact starter range."
+    else
+        check_upper(score)
+
+fn classify(weights: [int], features: [int])
+    let score = exact_score(weighted_total(weights, features))
+    if score > 25
+        1
+    else
+        0
+
+fn classify_text(weights: [int], features: [int]) -> text
+    let label = classify(weights, features)
+    if label == 1
+        "prioritize"
+    else
+        "standard queue"

@@ -1,0 +1,5 @@
+fn accelerator(id)
+    fail "InsiLang GPU driver is not linked."
+
+fn engine_map(n)
+    mapf(1 + get(66),1)

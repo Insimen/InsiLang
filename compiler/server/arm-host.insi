@@ -1,0 +1,43 @@
+// Package a raw InsiLang model core. One leading byte chooses Linux
+// and Android CLI (l), macOS command (m) or iOS buffer object (i).
+fn word(pos, value)
+    write_i64_le(pos,value)
+
+fn write_le(pos, value, count)
+    binary_write(pos,value,count,1)
+
+fn arm_runtime(pos, entry)
+    pos
+
+fn host_linux(body: [byte])
+    let end = write_bytes(512,body)
+    let size = cli_build(end,0,512)
+    let header = elf_image(size)
+    let entry = word(24,get(5))
+    size
+
+fn host_macos(body: [byte])
+    let base = runtime_offset(0)
+    let end = write_bytes(base,body)
+    let size = cli_build(end,1,base)
+    let header = apple_object(size,0,1,13,2)
+    let symbol = word((size + 7) / 8 * 8 + 24,get(5) - base)
+    header
+
+fn main(n)
+    let kind = read(0)
+    let body = bytes(1,n - 1)
+    if (n < 257) + (read_u32_le(body,0) != 0xA9BF7BFD) + (len(body) / 4 * 4 != len(body))
+        fail "Expected an ARM64 server core."
+    else
+        if kind == 108
+            host_linux(body)
+        else
+            if kind == 109
+                host_macos(body)
+            else
+                if kind == 105
+                    let end = write_bytes(runtime_offset(0),body)
+                    apple_object(end,0,2,15,1)
+                else
+                    fail "Choose l, m or i."

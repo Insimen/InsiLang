@@ -1,0 +1,172 @@
+// Test-only CPU reference for the 25 resident operations. All tensor
+// addresses are lane offsets within the test arena. The engine reserves
+// get(15) for scalar conversion. Arithmetic uses FP64 until an FP32 store.
+fn ref_scalar(bits)
+    let value = poke(get(15),bits)
+    ld(get(15))
+
+fn ref_matrix_lane(op, dst, a, b, m, k, n, alpha)
+    if op == 0
+        st(dst,fdot(a,b,k))
+    else
+        let stride = 1 + (m - 1) * (op == 19)
+        let dot = for inner in 0..k with total = real(0)
+            fadd(total,fmul(ld(a + inner * stride),ld(b + inner * n)))
+        if op == 19
+            st(dst,fadd(ld(dst),fmul(alpha,dot)))
+        else
+            st(dst,dot)
+
+fn ref_matrix_row(op, dst, a, b, m, k, n, alpha)
+    let column = 1 + (k - 1) * (op == 0)
+    for j in 0..n with done = 0
+        ref_matrix_lane(op,dst + j,a,b + j * column,m,k,n,alpha)
+
+fn ref_matrix(op, dst, a, b, m, k, n, aux)
+    let row = 1 + (k - 1) * (op != 19)
+    let alpha = ref_scalar(aux * (op == 19))
+    for i in 0..m with done = 0
+        ref_matrix_row(op,dst + i * n,a + i * row,b,m,k,n,alpha)
+
+fn ref_max(x, y)
+    if fgt(x,y)
+        x
+    else
+        y
+
+fn ref_exp(x)
+    if fgt(real(-104),x)
+        real(0)
+    else
+        fexp(x)
+
+// Read before writing so that A and C can name the same softmax row.
+fn ref_probabilities(dst, a, width, maximum)
+    let sum = for j in 0..width with total = real(0)
+        fadd(total,ref_exp(fsub(ld(a + j),maximum)))
+    let update = for j in 0..width with value = 0
+        st(dst + j,fdiv(ref_exp(fsub(ld(a + j),maximum)),sum))
+    sum
+
+fn ref_reduce(op, dst, a, width, target)
+    if op == 11
+        let sum = for j in 0..width with total = real(0)
+            fadd(total,ld(a + j))
+        st(dst,sum)
+    else
+        let maximum = for j in 1..width with best = ld(a)
+            ref_max(best,ld(a + j))
+        if op == 10
+            ref_probabilities(dst,a,width,maximum)
+        else
+            if (target < 0) + (target >= width)
+                fail "Invalid reference target."
+            else
+                let score = ld(a + target)
+                let sum = ref_probabilities(a,a,width,maximum)
+                let gradient = st(a + target,fsub(ld(a + target),real(1)))
+                st(dst,fadd(fsub(maximum,score),flog(sum)))
+
+fn ref_binary(op, x, y)
+    if op == 1
+        fadd(x,y)
+    else
+        if (op == 2) + (op == 12)
+            fmul(x,y)
+        else
+            if op == 5
+                if fgt(x,real(0))
+                    y
+                else
+                    real(0)
+            else
+                fsub(x,y)
+
+fn ref_value(op, value, b, scale)
+    if op == 3
+        fmul(value,scale)
+    else
+        if op == 4
+            ref_max(value,real(0))
+        else
+            if op == 7
+                flog(value)
+            else
+                if op == 8
+                    fdiv(real(1),fsqrt(value))
+                else
+                    if op == 9
+                        fadd(value,scale)
+                    else
+                        ref_binary(op,value,ld(b))
+
+fn ref_pointwise(op, dst, a, b, count, scalar)
+    let inc = op < 12
+    for i in 0..count with done = 0
+        st(dst + i,ref_value(op,ld(a + i),b + i * inc,scalar))
+
+fn ref_element_rows(op, dst, a, b, m, n, aux)
+    let stride = 1 + (n - 1) * (op < 12)
+    let scalar = ref_scalar(aux * ((op == 3) + (op == 9)))
+    for i in 0..m with done = 0
+        ref_pointwise(op,dst + i * n,a + i * n,b + i * stride,n,scalar)
+
+fn ref_mask(dst, a, j, last)
+    if j > last
+        poke(dst + j,-8388609)
+    else
+        poke(dst + j,raw(a + j))
+
+fn ref_view_row(op, dst, a, m, n, i, aux)
+    if op == 17
+        for j in 0..n with done = 0
+            poke(dst + j * m + i,raw(a + j))
+    else
+        if op == 18
+            for j in 0..n with done = 0
+                ref_mask(dst + i * n,a,j,i + aux)
+        else
+            if op == 16
+                for j in 0..n with done = 0
+                    poke(dst + i * n + j,aux)
+            else
+                if op == 20
+                    axpy(dst + i * n,a,n,ref_scalar(aux))
+                else
+                    for j in 0..n with done = 0
+                        poke(dst + i * n + j,raw(a + j))
+
+fn ref_views(op, dst, a, m, k, n, aux)
+    let src = n + (k - n) * (op == 22)
+    let gap = (k - n) * (op == 23)
+    for i in 0..m with done = 0
+        ref_view_row(op,dst + i * gap,a + i * src,m,n,i,aux)
+
+fn ref_apply(op, dst, a, b, m, k, n, aux)
+    if (op < 0) + (op > 23) + (m < 1) + (k < 1) + (n < 1)
+        fail "Invalid reference operation."
+    else
+        if (op == 0) + (op == 14) + (op == 19)
+            ref_matrix(op,dst,a,b,m,k,n,aux)
+        else
+            if (op == 10) + (op == 11) + (op == 21)
+                for i in 0..m with done = 0
+                    ref_reduce(op,dst + i * n,a + i * k,k,aux)
+            else
+                if op <= 13
+                    ref_element_rows(op,dst,a,b,m,n,aux)
+                else
+                    ref_views(op,dst,a,m,k,n,aux)
+
+fn ref_finite(dst, a, count)
+    let invalid = for i in 0..count with bad = 0
+        bad + (raw(a + i) >= 0x7F800000) + (raw(a + i) <= 0 - 1) * (raw(a + i) >= 0 - 8388608)
+    poke(dst,invalid != 0)
+
+fn reference_op(op, dst, a, b, m, k, n, aux)
+    if op == 24
+        let checked = ref_finite(dst,a,m * n)
+        0
+    else
+        let result = ref_apply(op,dst,a,b,m,k,n,aux)
+        0

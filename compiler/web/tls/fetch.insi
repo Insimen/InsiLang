@@ -1,0 +1,198 @@
+// HTTPS GET. Resolve only the caller-supplied destination. Redirects,
+// script evaluation and automatic subresource requests are disabled.
+// Slots 10..99 belong to the connector. The URL parser uses 600..5097.
+fn net_poll(fd,events)
+    let remaining = get(10) - time_ms(0)
+    if remaining < 1
+        0
+    else
+        let wait = put(20,fd + events * 4294967296)
+        call(23,slots(20),1,remaining) == 1
+
+fn net_socket_ok(fd)
+    let clear = put(30,0)
+    let size = put(31,4)
+    let value = platform(51,fd,1,4,slots(30),slots(31),0)
+    (value == 0) * (get(30) == 0)
+
+fn net_connect(fd,ptr,length)
+    if call(50,fd,ptr,length) == 0
+        1
+    else
+        let clear = put(29,0)
+        let info = abi(35,slots(29),abi(38,0,0,0),4)
+        if (get(29) == 115) * net_poll(fd,4)
+            net_socket_ok(fd)
+        else
+            0
+
+fn net_address(ptr,tries)
+    if (ptr == 0) + (tries < 1)
+        -1
+    else
+        let copy = abi(35,slots(64),ptr,48)
+        let fd = call(18,get(64) / 4294967296,0x80801,6)
+        if fd < 0
+            net_address(get(69),tries - 1)
+        else
+            if net_connect(fd,get(67),get(66))
+                fd
+            else
+                let close = call(26,fd,0,0)
+                net_address(get(69),tries - 1)
+
+fn net_resolve(n)
+    let name = write_byte(url_write_name(0),0)
+    let port = write_byte(write_int(512,get(602)),0)
+    let stream = put(41,1)
+    let addr = platform(48,0x700000,0x700200,slots(40),slots(60),0,0)
+    if addr
+        fail "HTTPS name resolution failed."
+    else
+        let deadline = put(10,time_ms(0) + 15000)
+        let fd = net_address(get(60),16)
+        let release = abi(49,get(60),0,0)
+        if fd < 0
+            fail "HTTPS connection failed."
+        else
+            put(11,fd)
+
+fn net_trust(ctx)
+    let marker = abi(35,slots(32),0x3FE004,4)
+    if get(32)
+        call(43,ctx,0x3FE100,0)
+    else
+        call(42,ctx,0,0)
+
+fn net_identity(ssl)
+    let digits = for i in 0..get(601) with other = 0
+        other + net_letter(read(get(600) + i))
+    if digits == 0
+        call(53,abi(52,ssl,0,0),0x700000,0)
+    else
+        let sni = platform(45,ssl,55,0,0x700000,0,0)
+        sni * call(44,ssl,0x700000,0)
+
+fn net_letter(c)
+    (c != 46) * ((c < 48) + (c > 57))
+
+fn net_ready(ssl,result)
+    let code = call(12,ssl,result,0)
+    if code == 6
+        0
+    else
+        if (code != 2) * (code != 3)
+            fail "TLS verification or transfer failed."
+        else
+            if net_poll(get(11),1 + 3 * (code == 3))
+                1
+            else
+                fail "TLS transfer timed out."
+
+fn net_handshake(ssl,count)
+    let clear = abi(15,0,0,0)
+    let result = call(46,ssl,0,0)
+    if result == 1
+        if abi(47,ssl,0,0)
+            fail "Invalid certificate chain."
+        else
+            put(12,ssl)
+    else
+        if (count < 32) * net_ready(ssl,result)
+            net_handshake(ssl,count + 1)
+        else
+            fail "TLS handshake incomplete."
+
+fn net_context(fd,ctx)
+    if ctx == 0
+        fail "Unable to initialize TLS."
+    else
+        let verify = abi(41,ctx,1,0)
+        let minimum = platform(3,ctx,123,0x303,0,0,0)
+        if net_trust(ctx) * minimum == 1
+            let ssl = abi(7,ctx,0,0)
+            if ssl == 0
+                fail "Cannot allocate TLS session."
+            else
+                if net_identity(ssl) * call(8,ssl,fd,0) == 1
+                    net_handshake(ssl,0)
+                else
+                    fail "Invalid certificate identity."
+        else
+            fail "Missing root certificates."
+
+fn net_crlf(pos)
+    write_lf(write_byte(pos,13))
+
+fn net_get(n)
+    let path = url_target(write_bytes(0,"GET "),0)
+    let version = net_crlf(write_bytes(path," HTTP/1.1"))
+    let host = net_crlf(url_write_authority(write_bytes(version,"Host: ")))
+    let agent = net_crlf(write_bytes(host,"User-Agent: InsiLang/1"))
+    let identity = net_crlf(write_bytes(agent,"Accept-Encoding: identity"))
+    net_crlf(net_crlf(write_bytes(identity,"Connection: close")))
+
+fn net_send(ssl,length,tries)
+    let clear = abi(15,0,0,0)
+    let sent = call(11,ssl,0x700000,length)
+    if sent == length
+        1
+    else
+        if (sent <= 0) * (tries < 16) * net_ready(ssl,sent)
+            net_send(ssl,length,tries + 1)
+        else
+            fail "HTTPS request failed."
+
+// One SSL_read attempt per controller tick resets stack and vector use.
+fn net_receive(ssl,start)
+    let clear = abi(15,0,0,0)
+    let got = call(10,ssl,0x600000 + start,65537 - start)
+    if got > 0
+        if (start + got > 65536) + (time_ms(0) > get(10))
+            fail "HTTPS response exceeds size or time limit."
+        else
+            let size = put(13,start + got)
+            0
+    else
+        if net_ready(ssl,got)
+            0
+        else
+            let shutdown = call(13,ssl,0,0)
+            let release = abi(14,ssl,0,0)
+            let close = call(26,get(11),0,0)
+            let body = browser_decode(start)
+            net_output(body,0,0)
+
+fn net_output(length,pos,tries)
+    if pos == length
+        1
+    else
+        let sent = abi(29,1,0x700000 + pos,length - pos)
+        if (sent < 1) + (tries >= 256)
+            fail "Unable to write browser response."
+        else
+            net_output(length,pos + sent,tries + 1)
+
+fn net_input(start)
+    let count = abi(28,0,0x600000 + start,2049 - start)
+    if (count < 0) + (start + count > 2048)
+        fail "URL read failed or exceeded 2048 bytes."
+    else
+        if count
+            net_input(start + count)
+        else
+            start
+
+fn main(n)
+    if get(12)
+        net_receive(get(12),get(13))
+    else
+        let signal = abi(25,13,1,0)
+        let size = net_input(0)
+        if url_https(0,size) == 0
+            fail "Expected one absolute HTTPS URL without trailing whitespace."
+        else
+            let fd = net_resolve(0)
+            let ssl = net_context(fd,abi(2,abi(40,0,0,0),0,0))
+            let sent = net_send(ssl,net_get(0),0)
+            net_receive(ssl,0)

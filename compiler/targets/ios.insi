@@ -1,0 +1,6 @@
+// iOS device object. The host supplies memory and invokes _insi_run.
+fn origin(n)
+    runtime_offset(n) + 768
+
+fn finish(size, entry)
+    apple_object(size, entry, 2, 15, 1)

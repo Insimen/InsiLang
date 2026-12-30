@@ -1,0 +1,4 @@
+// Read signed decimal amounts, one per line. Publish only a complete sum.
+fn main(n)
+    let total = sum_decimal_lines(bytes(0, n))
+    write_lf(write_int(0, total))

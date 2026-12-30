@@ -1,0 +1,12 @@
+// Sparse shape test for 23 layers. Empty stdin emits the header and two
+// nonzero embeddings. One byte emits the nonzero final norm coefficient.
+// The file recipe in stdlib/llm/llama.md leaves all other weights zero.
+fn main(n)
+    if n == 0
+        let dimensions = [2048,5632,23,32,8,32000,8]
+        let header = for i in 0..7 with next = 0
+            write_u32_le(next, at(dimensions, i))
+        let initial = write_u32_le(header, 0x3F800000)
+        write_u32_le(header + 4 * 2048 * 7, 0x40000000)
+    else
+        write_u32_le(0, 0x3F800000)

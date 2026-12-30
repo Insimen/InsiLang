@@ -1,0 +1,141 @@
+# expected|case|input|expected bytes or diagnostic|profile commands separated by ;
+ok|empty program|||
+ok|empty region|||open x 0;close x
+ok|zero fill||A|open x 4;set x 3 65;emit x 3;close x
+ok|mutate move and freeze|ABCD|A!|input raw 4;move raw edit;set edit 2 33;freeze edit samples;share samples second;close samples;emit second 0;emit second 2;close second
+ok|two readers can share independent lives||ZZ|open a 1;set a 0 90;freeze a b;share b c;share c d;close b;emit c 0;close c;emit d 0;close d
+ok|four live slots and reuse||KF|open a 1;open b 1;open c 1;open d 1;set d 0 75;emit d 0;close a;open e 1;set e 0 70;emit e 0;close b;close c;close d;close e
+ok|reader move preserves other reader|hi|ih|input x 2;freeze x y;share y z;move y dst;emit dst 1;close dst;emit z 0;close z
+ok|read mutable at its boundary|A|A|input a 1;emit a 0;close a
+ok|comments and extra spacing||Z| // lead;open  a   1 // note;set a 0 90; emit a 0; close a
+reject|undeclared|||emit absent 0
+reject|moved writer|||open x 1;move x y;set x 0 42;close y
+reject|frozen writer|||open a 1;freeze a b;emit a 0;close b
+reject|write through reader|||open a 1;freeze a b;set b 0 11;close b
+reject|mutable aliases forbidden|||open a 1;share a b
+reject|duplicate name|||open a 1;open a 1
+reject|name reuse after close|||open a 1;close a;open a 1
+reject|name reuse after move|||open a 1;move a b;move b a
+reject|use after close|||open a 1;close a;emit a 0
+reject|leaked owner|||open a 1
+reject|leaked reader|||open a 1;freeze a b;share b c;close b
+reject|double close|||open a 1;close a;close a
+reject|out of range constant|||open a 1;set a 1 43
+reject|empty buffer read|||open a 0;emit a 0
+reject|negative constant|||open a -1
+reject|capacity over 64|||open a 65
+reject|byte over 255|||open a 1;set a 0 256;close a
+reject|too many active slots|||open a 0;open b 0;open c 0;open d 0;open e 0
+reject|raw scratch is not in this profile|||open a 1;put a 0 55
+reject|unknown syntax|||fn main(n)
+reject|raw backend function blocked|||sb_close 0 0
+reject|invalid token|||open 9dad 1
+reject|invalid slash|||open x 1 / comment;close x
+reject|unexpected arity|||open x 2 extra
+reject|too many tokens|||open x 2 extra other
+reject|double freeze|||open x 1;freeze x y;freeze y z
+reject|same destination in move|||open x 1;move x x
+runtime|no partial output before wrong length|ABC|wrong input length|open tmp 1;set tmp 0 88;emit tmp 0;close tmp;input src 4;close src
+# Two-arm control flow: semicolons stand for newlines; four spaces indent.
+ok|true-then-common-continuation|A|Y|input pick 1;open dest 1;if pick 0 65;    set dest 0 89;else;    set dest 0 78;emit dest 0;close dest;close pick
+ok|false-then-common-continuation|Z|N|input pick 1;open dest 1;if pick 0 65;    set dest 0 89;else;    set dest 0 78;emit dest 0;close dest;close pick
+ok|both-consume-writer-true|A|A|input pick 1;if pick 0 65;    emit pick 0;    close pick;else;    close pick;open result 1;set result 0 65;close result
+ok|both-consume-writer-false|B||input pick 1;if pick 0 65;    emit pick 0;    close pick;else;    close pick;open result 1;set result 0 65;close result
+ok|both-release-final-reader-true|A|A|input pick 1;freeze pick src;share src eye;if eye 0 65;    close src;    emit eye 0;    close eye;else;    close eye;    close src
+ok|both-release-final-reader-false|B||input pick 1;freeze pick src;share src eye;if eye 0 65;    close src;    emit eye 0;    close eye;else;    close eye;    close src
+ok|retain-reader-after-join|B|B|input pick 1;freeze pick src;share src eye;if eye 0 65;    close eye;else;    close eye;emit src 0;close src
+ok|branch-locals-true|A|T|input pick 1;if pick 0 65;    open one 1;    set one 0 84;    emit one 0;    close one;else;    open two 1;    set two 0 70;    emit two 0;    close two;close pick
+ok|branch-locals-false|B|F|input pick 1;if pick 0 65;    open one 1;    set one 0 84;    emit one 0;    close one;else;    open two 1;    set two 0 70;    emit two 0;    close two;close pick
+ok|runtime-data-flows-across-two-joins|A|1|input z 1;if z 0 65;    set z 0 66;else;    set z 0 67;if z 0 66;    set z 0 49;else;    set z 0 50;emit z 0;close z
+ok|runtime-data-flows-on-other-side|M|2|input z 1;if z 0 65;    set z 0 66;else;    set z 0 67;if z 0 66;    set z 0 49;else;    set z 0 50;emit z 0;close z
+ok|predicate-read-once|A|B|input z 1;if z 0 65;    set z 0 66;    emit z 0;else;    set z 0 67;    emit z 0;close z
+ok|empty-true-and-false|A|A|input z 1;if z 0 65;// empty;else;    // empty;emit z 0;close z
+ok|then-only-selected-input-check|A|A|input z 1;if z 0 65;    emit z 0;else;    input long 9;    close long;close z
+runtime|wrong-selected-arm-input-discards-staged-bytes|B|wrong input length|input z 1;emit z 0;if z 0 65;    emit z 0;else;    input long 9;    close long;close z
+reject|consume-in-true-only|||input z 1;emit z 0;if z 0 65;    close z;else
+reject|consume-in-false-only|||input z 1;if z 0 65;else;    close z
+reject|true-local-escapes|||input z 1;if z 0 65;    open one 1;else;close z
+reject|false-local-escapes|||input z 1;if z 0 65;else;    open two 1;close z
+reject|arm-name-not-visible-in-other|||input z 1;if z 0 65;    open a 1;    close a;else;    emit a 0;close z
+reject|name-reserved-after-first-arm|||input z 1;if z 0 65;    open a 1;    close a;else;    open a 1;    close a;close z
+reject|name-reserved-after-join|||input z 1;if z 0 65;    open a 1;    close a;else;open a 1;close a;close z
+reject|same-live-count-different-reader-names|||input z 1;freeze z first;share first second;if first 0 65;    close first;else;    close second
+reject|frozen-local-not-a-merge|||input z 1;if z 0 65;    freeze z read;else;    close z
+reject|false-arm-still-checked-when-predicate-known|||open z 1;if z 0 0;else;    emit z 1;close z
+reject|true-arm-still-checked-when-predicate-known|||open z 1;if z 0 100;    emit z 1;else;close z
+reject|out-of-window-predicate|||input z 1;if z 1 65;else;close z
+reject|predicate-byte-constant-range|||input z 1;if z 0 256;else;close z
+reject|consumed-predicate|||input z 1;close z;if z 0 65;else
+reject|missing-else-at-dedent|||input z 1;if z 0 65;    set z 0 89;close z
+reject|missing-else-at-eof|||input z 1;if z 0 65;    close z
+reject|else-operands|||input z 1;if z 0 65;    close z;else extra
+reject|else-without-if|||else
+reject|duplicated-else|||input z 1;if z 0 65;else;else;close z
+reject|nested-missing-else|||input z 1;if z 0 65;    if z 0 90;else;close z
+reject|two-space-indentation|||input z 1;if z 0 65;  emit z 0;else;close z
+reject|indented-else|||input z 1;if z 0 65;    else;close z
+reject|indented-if-at-top-level|||input z 1;    if z 0 65;else;close z
+# Nested decisions; four spaces per level, no explicit end marker.
+ok|nested-maximum-depth-four|ABCD|4|input key 4;open result 1;if key 0 65;    if key 1 66;        if key 2 67;            if key 3 68;                set result 0 52;            else;                set result 0 51;        else;            set result 0 50;    else;        set result 0 49;else;    set result 0 48;emit result 0;close result;close key
+ok|nested-deepest-false-arm|ABCX|3|input key 4;open result 1;if key 0 65;    if key 1 66;        if key 2 67;            if key 3 68;                set result 0 52;            else;                set result 0 51;        else;            set result 0 50;    else;        set result 0 49;else;    set result 0 48;emit result 0;close result;close key
+ok|nested-dedent-from-third-level|ABXD|2|input key 4;open result 1;if key 0 65;    if key 1 66;        if key 2 67;            if key 3 68;                set result 0 52;            else;                set result 0 51;        else;            set result 0 50;    else;        set result 0 49;else;    set result 0 48;emit result 0;close result;close key
+ok|nested-dedent-from-second-level|AXCD|1|input key 4;open result 1;if key 0 65;    if key 1 66;        if key 2 67;            if key 3 68;                set result 0 52;            else;                set result 0 51;        else;            set result 0 50;    else;        set result 0 49;else;    set result 0 48;emit result 0;close result;close key
+ok|outer-false-skips-entire-true-subtree|XBCD|0|input key 4;open result 1;if key 0 65;    if key 1 66;        if key 2 67;            if key 3 68;                set result 0 52;            else;                set result 0 51;        else;            set result 0 50;    else;        set result 0 49;else;    set result 0 48;emit result 0;close result;close key
+ok|nest-in-false-arm-then|B|1|input x 1;open r 1;if x 0 65;    set r 0 65;else;    if x 0 66;        set r 0 49;    else;        set r 0 50;emit r 0;close r;close x
+ok|nest-in-false-arm-else|C|2|input x 1;open r 1;if x 0 65;    set r 0 65;else;    if x 0 66;        set r 0 49;    else;        set r 0 50;emit r 0;close r;close x
+ok|outer-local-live-through-inner-join|A|Q|input x 1;if x 0 65;    open a 1;    if x 0 65;        set a 0 81;    else;        set a 0 82;    emit a 0;    close a;else;close x
+ok|inner-both-consume-outer-local|A|A|input x 1;if x 0 65;    open a 1;    if x 0 65;        close a;    else;        close a;    open c 1;    close c;    emit x 0;else;close x
+ok|nested-reader-shared-and-closed|A|A|input x 1;freeze x first;share first second;if first 0 65;    if first 0 65;        close second;    else;        close second;else;    close second;emit first 0;close first
+ok|nested-reader-shared-false|B|B|input x 1;freeze x first;share first second;if first 0 65;    if first 0 65;        close second;    else;        close second;else;    close second;emit first 0;close first
+ok|close-cascade-at-eof|C|C|input x 1;if x 0 65;    close x;else;    if x 0 66;        close x;    else;        emit x 0;        close x
+ok|close-cascade-false-at-eof|B||input x 1;if x 0 65;    close x;else;    if x 0 66;        close x;    else;        emit x 0;        close x
+ok|nested-runtime-dead-path-skipped|B|B|input x 1;emit x 0;if x 0 65;    if x 0 65;        input bad 2;        close bad;    else;else;close x
+runtime|nested-runtime-failure-atomic|A|wrong input length|input x 1;emit x 0;if x 0 65;    if x 0 65;        input bad 2;        close bad;    else;else;close x
+reject|inner-difference-when-outer-passed|||input x 1;if x 0 65;    if x 0 65;        close x;    else;else;close x
+reject|outer-difference-with-valid-inner-join|||input x 1;if x 0 65;    if x 0 65;        close x;    else;        close x;else
+reject|inner-local-escapes-to-own-parent|||input x 1;if x 0 65;    if x 0 65;        open y 1;    else;else;close x
+reject|unselected-inner-else-leak|||input x 1;if x 0 65;    if x 0 65;    else;        open y 1;else;close x
+reject|parent-local-unclosed-after-valid-inner-join|||input x 1;if x 0 65;    open y 1;    if x 0 65;    else;else;close x
+reject|fifth-nested-decision|||input x 1;if x 0 65;    if x 0 65;        if x 0 65;            if x 0 65;                if x 0 65
+reject|nested-missing-else-at-outer-dedent|||input x 1;if x 0 65;    if x 0 65;        emit x 0;else;close x
+reject|nested-missing-else-at-eof|||input x 1;if x 0 65;else;    if x 0 65;        close x
+reject|nested-else-wrong-column|||input x 1;if x 0 65;    if x 0 65;        emit x 0;        else;else;close x
+reject|nested-skipped-indent-level|||input x 1;if x 0 65;        if x 0 65;else;close x
+reject|nested-name-sharing-does-not-create-write-access|||input x 1;freeze x first;if first 0 65;    if first 0 65;    else;        set first 0 1;else;close first
+reject|nested-shared-reading-match-individual-names|||input x 1;freeze x first;share first second;if first 0 65;    if first 0 65;        close second;    else;        close first;else
+# Call-scoped read-only helpers: reader NAME WIDTH plus exactly one return.
+ok|borrow-writer-then-write-then-freeze|ABCD|CZZ|reader peak 4;    return max 0 2;input samples 4;inspect peak samples;set samples 2 90;inspect peak samples;freeze samples snapshot;inspect peak snapshot;close snapshot
+ok|borrow-prefix-of-wider-buffer|ABCD|A|reader first 2;    return byte 0;input samples 4;inspect first samples;close samples
+ok|same-helper-across-two-regions|AB|AZ|reader last 1;    return byte 0;input src 2;inspect last src;open other 1;set other 0 90;inspect last other;close other;close src
+ok|borrow-two-frozen-aliases|ABCD|AA|reader low 4;    return min 3 0;input x 4;freeze x first;share first second;inspect low first;close first;inspect low second;close second
+ok|borrow-with-boundary-index|ABCD|D|reader end 4;    return byte 3;input x 4;inspect end x;close x
+ok|borrowed-read-in-nested-arm-with-follow-up-write|A|AB|reader see 1;    return byte 0;input x 1;if x 0 65;    if x 0 65;        inspect see x;    else;else;set x 0 66;inspect see x;close x
+ok|nested-unselected-read-arm-skipped|Z|B|reader see 1;    return byte 0;input x 1;if x 0 65;    if x 0 65;        inspect see x;    else;else;set x 0 66;inspect see x;close x
+ok|two-distinct-readers|ABCD|DA|reader largest 4;    return max 0 3;reader least 4;    return min 0 3;input x 4;inspect largest x;inspect least x;close x
+ok|accept-comments-between-reader-header-and-body|A|A|reader see 1;// skipped;    // skipped;    return byte 0;input x 1;inspect see x;close x
+runtime|staged-helper-output-is-atomic|A|wrong input length|reader see 1;    return byte 0;input x 1;inspect see x;input y 2;close y;close x
+reject|reader-cannot-return-a-view|||reader extract 2;    return view
+reject|reader-cannot-return-its-handle|||reader extract 2;    return h
+reject|reader-cannot-return-a-buffer-name|||reader extract 2;    return extract
+reject|reader-cannot-modify-during-borrow|||reader changed 1;    set source 0 65;input source 1;inspect changed source;close source
+reject|reader-cannot-freeze-or-consume|||reader consume 1;    close source;input source 1;inspect consume source;close source
+reject|reader-cannot-open-another-region|||reader create 1;    open new 1;input source 1;inspect create source;close source
+reject|reader-cannot-make-raw-scratch-access|||reader blocked 1;    put 0 2
+reject|reader-cannot-call-another-reader|||reader one 1;    return byte 0;reader two 1;    inspect one samples
+reject|reader-cannot-have-a-second-statement|||reader one 1;    return byte 0;    open x 1;close x
+reject|reader-cannot-have-two-returns|||reader one 1;    return byte 0;    return byte 0
+reject|reader-cannot-use-bounds-beyond-prefix-even-if-call-wider|||reader one 1;    return byte 1;input x 2;inspect one x;close x
+reject|paired-reader-checks-both-indexes|||reader one 3;    return max 1 3;input x 3;inspect one x;close x
+reject|short-buffer-cannot-be-borrowed|||reader one 2;    return byte 0;input x 1;inspect one x;close x
+reject|moved-buffer-cannot-be-borrowed|||reader one 1;    return byte 0;input x 1;move x y;inspect one x;close y
+reject|closed-buffer-cannot-be-borrowed|||reader one 1;    return byte 0;input x 1;close x;inspect one x
+reject|unknown-helper-refused|||open x 1;inspect unknown x;close x
+reject|unused-definition-is-checked|||reader one 1;    return min 0 1
+reject|helper-name-cannot-repeat|||reader one 1;    return byte 0;reader one 2;    return byte 0
+reject|zero-width-helper|||reader one 0;    return byte 0
+reject|outside-width-helper|||reader one 65;    return byte 0
+reject|reader-must-have-return|||reader lack 1
+reject|reader-return-must-be-indented|||reader one 1;return byte 0
+reject|reader-declaration-must-precede-main|||input x 1;reader one 1;    return byte 0;inspect one x;close x
+reject|reader-declaration-is-not-a-branch-statement|||input x 1;if x 0 0;    reader one 1;else;close x
+reject|reader-cannot-fork-control|||reader split 1;    if anything 0 0

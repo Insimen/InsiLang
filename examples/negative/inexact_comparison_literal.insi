@@ -1,0 +1,5 @@
+// Reject: the integer literal on the right is not exactly representable as f32.
+if dot([16777216], [1]) > 16777217
+    "pass"
+else
+    "try again"

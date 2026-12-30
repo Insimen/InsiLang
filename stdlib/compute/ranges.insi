@@ -1,0 +1,29 @@
+// Choose one worker for small jobs, never launch an empty child.
+fn compute_team(count, maximum, grain)
+    if (count < 0) + (count > 2147483647) + (maximum < 1) + (maximum > compute_limit(0)) + (grain < 1)
+        fail "Invalid range, worker budget or minimum grain."
+    else
+        let needed = count / grain
+        if needed < 2
+            1
+        else
+            if needed < maximum
+                needed
+            else
+                maximum
+
+// Define compute_range(data: [byte], first, end, id, job) and
+// compute_merge(acc, id, job) in the application. Only the parent
+// performs reductions, in increasing worker order, after the barrier.
+fn compute_run(data: [byte], count, workers, job)
+    let team = compute_team(count,workers,1)
+    if team == 1
+        compute_range(data,0,count,0,job)
+    else
+        let id = compute_start(team)
+        let first = count * id / team
+        let end = count * (id + 1) / team
+        let local = compute_range(data,first,end,id,job)
+        let barrier = compute_wait(id)
+        for worker in 1..team with acc = local
+            compute_merge(acc,worker,job)

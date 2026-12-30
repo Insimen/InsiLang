@@ -1,0 +1,30 @@
+fn elf_ident(width, endian, version) -> i64le
+    1179403647 + width * 4294967296 + endian * 1099511627776 + version * 281474976710656
+
+fn elf_type(machine, version) -> i64le
+    2 + machine * 65536 + version * 4294967296
+
+fn word(value) -> i64le
+    value
+
+fn header_sizes(file_header, program_header) -> i64le
+    file_header * 4294967296 + program_header * 281474976710656
+
+fn segment(kind, flags) -> i64le
+    kind + flags * 4294967296
+
+fn nonnegative(status)
+    if status < 0
+        fail "Exit status must be 0 to 255."
+    else
+        status
+
+fn exit_setup(status) -> i64le
+    let code = nonnegative(status)
+    if code > 255
+        fail "Exit status must be 0 to 255."
+    else
+        15544 + 191 * 1099511627776 + code * 281474976710656
+
+fn exit_finish(padding) -> i64le
+    padding + 15 * 65536 + 5 * 16777216

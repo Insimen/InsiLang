@@ -1,0 +1,10 @@
+// A read-only copy outlives the original reader name; sizes are checked.
+input raw 4
+move raw edit
+set edit 2 33
+freeze edit samples
+share samples second
+close samples
+emit second 0
+emit second 2
+close second

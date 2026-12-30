@@ -1,0 +1,5 @@
+fn quotient(dividend, divisor)
+    dividend / divisor
+
+fn operator_order(first, second)
+    first / second * 2 + 1

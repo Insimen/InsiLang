@@ -1,0 +1,79 @@
+// Driver API ABI shared by the ELF and PE linkers.
+fn cuda_name(pos, id)
+    if (id < 1) + (id > 21)
+        fail "Invalid CUDA import."
+    else
+        let end = cuda_symbol(pos,id)
+        write_byte(end,0)
+
+fn cuda_symbol(pos, id)
+    if id == 1
+        write_bytes(pos,"cuInit")
+    else
+        if id == 2
+            write_bytes(pos,"cuDeviceGetCount")
+        else
+            if id == 3
+                write_bytes(pos,"cuDeviceGet")
+            else
+                if id == 4
+                    write_bytes(pos,"cuDeviceCanAccessPeer")
+                else
+                    if id == 5
+                        write_bytes(pos,"cuDeviceGetAttribute")
+                    else
+                        if id == 6
+                            write_bytes(pos,"cuCtxCreate_v2")
+                        else
+                            if id == 7
+                                write_bytes(pos,"cuCtxSetCurrent")
+                            else
+                                cuda_symbol1(pos,id)
+
+fn cuda_symbol1(pos, id)
+    if id == 8
+        write_bytes(pos,"cuCtxEnablePeerAccess")
+    else
+        if id == 9
+            write_bytes(pos,"cuModuleLoadData")
+        else
+            if id == 10
+                write_bytes(pos,"cuModuleGetFunction")
+            else
+                if id == 11
+                    write_bytes(pos,"cuMemAlloc_v2")
+                else
+                    if id == 12
+                        write_bytes(pos,"cuMemcpyHtoD_v2")
+                    else
+                        if id == 13
+                            write_bytes(pos,"cuMemcpyDtoH_v2")
+                        else
+                            if id == 14
+                                write_bytes(pos,"cuLaunchKernel")
+                            else
+                                cuda_symbol2(pos,id)
+
+fn cuda_symbol2(pos, id)
+    if id == 15
+        write_bytes(pos,"cuCtxSynchronize")
+    else
+        if id == 16
+            write_bytes(pos,"cuCtxDestroy_v2")
+        else
+            if id == 17
+                write_bytes(pos,"cuMemGetInfo_v2")
+            else
+                if id == 18
+                    write_bytes(pos,"cuDeviceGetP2PAttribute")
+                else
+                    if id == 19
+                        write_bytes(pos,"cuEventCreate")
+                    else
+                        if id == 20
+                            write_bytes(pos,"cuEventRecord")
+                        else
+                            if id == 21
+                                write_bytes(pos,"cuStreamWaitEvent")
+                            else
+                                fail "Unknown import."

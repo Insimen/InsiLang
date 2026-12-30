@@ -1,0 +1,3 @@
+fn burn(count)
+    for index in 0..count with total = 0
+        total + index

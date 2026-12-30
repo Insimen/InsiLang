@@ -1,0 +1,81 @@
+// Test-fixture bridge only. FD 3 must be a stable regular-file snapshot.
+// The certificate is sparse: unlisted eight-byte words must all be zero.
+
+fn lb_word(index, base, expected: [int], rank)
+    let slot = rank * 2
+    let word = get(index)
+    if slot < len(expected) && at(expected, slot) == base + index
+        if word == at(expected, slot + 1)
+            rank + 1
+        else
+            fail "Checkpoint does not match the supported untied fixture."
+    else
+        if word == 0
+            rank
+        else
+            fail "Checkpoint does not match the supported untied fixture."
+
+fn lb_block_size(remaining)
+    if remaining < 1024
+        remaining
+    else
+        1024
+
+fn lb_block(block, expected: [int], rank)
+    let offset = block * 1024
+    let span = lb_block_size(75836 - offset)
+    let words = (span + 7) / 8
+    // The fixture ends in one half word. Zero its unread bytes first.
+    let clear = put(words - 1, 0)
+    // The server primitive either fills the entire span or fails.
+    let loaded = pread(3, offset, 0, span)
+    for i in 0..words with cursor = rank
+        lb_word(i, offset / 8, expected, cursor)
+
+fn lb_fixture(expected: [int])
+    if fsize(3) != 75836
+        fail "Checkpoint does not match the supported untied fixture."
+    else
+        let compared = for block in 0..75 with rank = 0
+            lb_block(block, expected, rank)
+        if 2 * compared != len(expected) || fsize(3) != 75836
+            fail "Checkpoint does not match the supported untied fixture."
+        else
+            compared
+
+fn lb_token(tokens: [byte], index)
+    let token = read_u32_le(tokens, 4 * index)
+    if token >= 4
+        fail "Fixture accepts only literal byte token IDs 0 through 3."
+    else
+        1
+
+fn lb_request(data: [byte])
+    let workers = at(data, 4)
+    let steps = read_u32_le(data, 8)
+    let count = read_u16_le(data, 16)
+    if at(data, 5) + at(data, 6) + at(data, 7) + read_u16_le(data, 18)
+        fail "Bridge reserved fields must be zero."
+    else
+        if count < 1 || count > 8 || steps < 1 || steps > 8 || count + steps - 1 > 8 || workers < 1 || workers > 16
+            fail "Bridge request exceeds the fixture context or worker bounds."
+        else
+            if len(data) - 20 != 4 * count
+                fail "IBT1 token count does not match the frame length."
+            else
+                let tokens = slice(data, 20, 4 * count)
+                let ids = for i in 0..count with checked = 0
+                    checked + lb_token(tokens, i)
+                let certified = lb_fixture(lb_words(0))
+                let initial = write_u32_le(write_byte(0, workers), steps)
+                copy8(initial, tokens)
+
+fn main(n)
+    if n < 20
+        fail "Legacy fixture bridge header is incomplete."
+    else
+        let data = bytes(0, n)
+        if same8(slice(data, 0, 4), "LBP1", 0) && same8(slice(data, 12, 4), "IBT1", 0)
+            lb_request(data)
+        else
+            fail "Expected an LBP1 control header and an IBT1 token frame."

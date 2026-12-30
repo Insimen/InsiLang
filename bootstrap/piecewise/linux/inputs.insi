@@ -1,0 +1,13 @@
+fn signed_input(value)
+    if (value + 2147483648) * (value - 2147483647) > 0
+        fail "Expected a signed 32-bit value."
+    else
+        value
+
+fn pair(low, high) -> i64le
+    let first = signed_input(low)
+    let second = signed_input(high)
+    if first < 0
+        second * 4294967296 + (4294967296 + first)
+    else
+        second * 4294967296 + first

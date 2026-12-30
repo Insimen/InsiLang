@@ -1,0 +1,77 @@
+// Stream of little-endian u16 user IDs. Track peak distinct users in a
+// rolling window of 1,024 events and report the final window's top three.
+fn expire_user(counts, user)
+    if map_get(counts,user,0) == 1
+        map_remove(counts,user)
+    else
+        map_add(counts,user,-1)
+
+fn insert_user(counts, recent, user)
+    if queue_size(recent) == 1024
+        let expired = expire_user(counts,queue_pop(recent))
+        queue_push(recent,user)
+    else
+        queue_push(recent,user)
+
+fn record_user(counts, recent, index, peak)
+    let user = read(index * 2) + read(index * 2 + 1) * 256
+    let pushed = insert_user(counts,recent,user)
+    let changed = map_add(counts,user,1)
+    let distinct = map_size(counts)
+    if distinct > peak
+        distinct
+    else
+        peak
+
+fn track_users(counts, recent, start, count, peak)
+    if count <= 256
+        for i in 0..count with high = peak
+            record_user(counts,recent,start + i,high)
+    else
+        let half = count / 2
+        let left = track_users(counts,recent,start,half,peak)
+        track_users(counts,recent,start + half,count - half,left)
+
+// Deleting a processed key makes later duplicates cheap to skip.
+fn rank_user(counts, top, user)
+    let frequency = map_get(counts,user,0)
+    if frequency == 0
+        0
+    else
+        let removed = map_remove(counts,user)
+        if heap_size(top) < 3
+            heap_push(top,frequency,user)
+        else
+            let minimum = heap_priority(top)
+            if (frequency > minimum) + (frequency == minimum) * (user > heap_peek(top))
+                heap_replace(top,frequency,user)
+            else
+                0
+
+fn rank_window(counts, recent, top, count)
+    if count <= 256
+        for i in 0..count with done = 0
+            rank_user(counts,top,queue_pop(recent))
+    else
+        let left = rank_window(counts,recent,top,256)
+        rank_window(counts,recent,top,count - 256)
+
+fn report_users(top, index)
+    if heap_size(top)
+        let frequency = heap_priority(top)
+        let user = heap_pop(top)
+        let next = report_users(top,index)
+        write_lf(write_int(write_byte(write_int(next,user),61),frequency))
+    else
+        index
+
+fn main(n)
+    if n != n / 2 * 2
+        fail "Expected little-endian u16 user IDs."
+    else
+        let counts = map_init(0,2048)
+        let recent = queue_init(counts + map_words(2048),1024)
+        let top = heap_init(recent + queue_words(1024),3)
+        let peak = track_users(counts,recent,0,n / 2,0)
+        let ranked = rank_window(counts,recent,top,queue_size(recent))
+        report_users(top,write_lf(write_int(write_bytes(0,"peak="),peak)))

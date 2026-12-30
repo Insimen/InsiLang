@@ -1,0 +1,2 @@
+fn bench_dot(left: [byte], right: [byte])
+    dot8(left, right)

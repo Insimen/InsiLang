@@ -1,0 +1,229 @@
+// Single-message HTTP/1.1 subset. Parse directly in the immutable input.
+// Reserve scalar slots 65520..65535 for the request, response and adapter.
+fn http_limit(n, max)
+    if n < max
+        n
+    else
+        max
+
+fn http_method(name: [byte])
+    text_is(name, "GET") + 2 * text_is(name, "HEAD") + 3 * text_is(name, "POST")
+
+fn http_letter(b)
+    let lower = view_lower(b)
+    (lower >= 97) * (lower <= 122)
+
+fn http_digit(b)
+    (b >= 48) * (b <= 57)
+
+fn http_name_byte(b)
+    if http_letter(b) + http_digit(b) + (b == 45)
+        1
+    else
+        let symbols = "!#$%&'*+.^_`|~"
+        view_search(symbols, 0, len(symbols), b) != len(symbols)
+
+fn http_bad(byte, kind)
+    if kind == 0
+        http_name_byte(byte) == 0
+    else
+        if kind == 1
+            (byte < 32) * (byte != 9) + (byte > 126)
+        else
+            if kind == 2
+                (byte < 33) + (byte > 126) + (byte == 35) + (byte == 92)
+            else
+                http_letter(byte) + http_digit(byte) + (byte == 45) + (byte == 46) == 0
+
+fn http_invalid(start, count, kind)
+    for i in start..start + count with bad = 0
+        bad + http_bad(read(i), kind)
+
+fn http_target(data: [byte], start, end)
+    let mark = view_search(data, start, end, 63)
+    let path = put(65521, start)
+    let stop = put(65522, mark)
+    let query = put(65523, mark + (mark < end))
+    let last = put(65524, end)
+    if read(start) != 47 || http_invalid(start, end - start, 2)
+        400
+    else
+        200
+
+fn http_line(data: [byte], end, extended)
+    let split = view_search(data, 0, end, 32)
+    let start = split + 1
+    let stop = end - 9
+    if split == 0 || start >= stop || http_invalid(0, split, 0)
+        400
+    else
+        let kind = put(65520, http_method(bytes(0, split)) + extended)
+        if text_is(bytes(stop, 9), " HTTP/1.1") == 0
+            400
+        else
+            if stop - start > 2048
+                414
+            else
+                http_target(data, start, stop)
+
+fn http_space(byte)
+    (byte == 32) + (byte == 9)
+
+fn http_strip(pos, side, step, previous)
+    if pos == previous
+        previous + step * http_space(read(pos - side))
+    else
+        previous
+
+// The common case has zero or one space. Only scan a block if more remain.
+fn http_trim(start, end, side)
+    let pos = start + side * (end - start)
+    let step = 1 - 2 * side
+    if start == end || http_space(read(pos - side)) == 0
+        pos
+    else
+        if start + 1 == end || http_space(read(pos + step - side)) == 0
+            pos + step
+        else
+            let count = http_limit(end - start, 32)
+            let saved = for i in 2..count with next = pos + 2 * step
+                http_strip(pos + step * i, side, step, next)
+            if saved == pos + step * count && count < end - start
+                http_trim(start + (1 - side) * count, end - side * count, side)
+            else
+                saved
+
+// The local development adapter additionally limits the authority to loopback.
+fn http_host(data: [byte], start, end)
+    let split = view_search(data, start, end, 58)
+    let name = bytes(start, split - start)
+    let local = text_is(name, "127.0.0.1") + ascii_equal(name, "localhost")
+    if get(65527) + (start == split) + http_invalid(start, split - start, 3) + (get(65535) == 1) * (local == 0)
+        400
+    else
+        let host = put(65527, 1)
+        if split == end
+            200
+        else
+            if decimal_up_to(bytes(split + 1, end - split - 1), 65535) < 1
+                400
+            else
+                200
+
+fn http_length(value: [byte])
+    if (get(65526) >= 0) + (len(value) == 0)
+        400
+    else
+        let size = decimal_up_to(value, 9223372036854775807)
+        if size < 0
+            400
+        else
+            if size > 65536
+                413
+            else
+                let saved = put(65526, size)
+                200
+
+fn http_field(data: [byte], key: [byte], start, end)
+    if ascii_equal(key, "Host")
+        http_host(data, start, end)
+    else
+        if ascii_equal(key, "Content-Length")
+            http_length(bytes(start, end - start))
+        else
+            if ascii_equal(key, "Transfer-Encoding") + ascii_equal(key, "Upgrade")
+                400
+            else
+                if ascii_equal(key, "Expect")
+                    417
+                else
+                    200
+
+fn http_header(data: [byte], start, end)
+    let colon = view_search(data, start, end, 58)
+    if colon == start || colon == end || http_invalid(start, colon - start, 0)
+        400
+    else
+        if http_invalid(colon + 1, end - colon - 1, 1)
+            400
+        else
+            let first = http_trim(colon + 1, end, 0)
+            let stop = http_trim(first, end, 1)
+            http_field(data, bytes(start, colon - start), first, stop)
+
+fn http_payload(start, n, count)
+    if count > 65536 - start
+        413
+    else
+        let body = put(65525, start)
+        let total = start + count * (count > 0)
+        if total == n
+            if get(65520)
+                200
+            else
+                405
+        else
+            if (total > n) * get(65535)
+                let pending = put(65534, total)
+                0
+            else
+                400
+
+fn http_complete(start, n)
+    let method = get(65520)
+    let size = get(65526)
+    let payload = (method >= 3) * (method <= 5)
+    if (get(65527) == 0) + (payload == 0) * (size > 0)
+        400
+    else
+        if payload * (size < 0)
+            411
+        else
+            http_payload(start, n, size)
+
+fn http_headers(data: [byte], start, fields, n)
+    let end = view_search(data, start, len(data), 13)
+    if end + 2 > len(data)
+        400 + 31 * (n >= 8192)
+    else
+        if read(end + 1) != 10
+            400
+        else
+            if end == start
+                http_complete(end + 2, n)
+            else
+                if fields >= 64
+                    431
+                else
+                    let status = http_header(data, start, end)
+                    if status == 200
+                        http_headers(data, end + 2, fields + 1, n)
+                    else
+                        status
+
+fn http_request(n, extended)
+    let method = put(65520, 0)
+    let host = put(65527, 0)
+    let size = put(65526, -1)
+    let data = bytes(0, http_limit(n, 8192))
+    let end = view_search(data, 0, len(data), 13)
+    if end + 2 > len(data)
+        400 + 31 * (n >= 8192)
+    else
+        if read(end + 1) != 10
+            400
+        else
+            let status = http_line(data, end, extended)
+            if status == 200
+                http_headers(data, end + 2, 0, n)
+            else
+                status
+
+fn http_parse(n)
+    http_request(n, 0)
+
+fn http_path_is(path: [byte])
+    text_is(bytes(get(65521), get(65522) - get(65521)), path)
+
+fn http_body(n) -> [byte]
+    bytes(get(65525), n - get(65525))

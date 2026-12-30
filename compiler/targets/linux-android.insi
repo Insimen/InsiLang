@@ -1,0 +1,9 @@
+fn runtime_offset(n)
+    512
+
+fn origin(n)
+    runtime_offset(n) + 256
+
+fn finish(size, entry)
+    let runtime = arm_runtime(runtime_offset(0), entry)
+    elf_image(size)

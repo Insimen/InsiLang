@@ -1,0 +1,30 @@
+// Emit observable parse results in both entry points and all adapter modes.
+// Length prefixes keep binary request bodies distinct from separators.
+fn part(pos, data: [byte])
+    let width = write_int(write_byte(pos, 9), len(data))
+    write_bytes(write_byte(width, 58), data)
+
+fn summarize(pos, n, status)
+    let result = write_int(pos, status)
+    if status == 0
+        write_int(write_byte(result, 9), get(65534))
+    else
+        if status == 200
+            let method = write_int(write_byte(result, 9), get(65520))
+            let path = part(method, bytes(get(65521), get(65522) - get(65521)))
+            let query = part(path, bytes(get(65523), get(65524) - get(65523)))
+            let host = part(query, rest_header("Host"))
+            let custom = part(host, rest_header("X"))
+            let size = write_int(write_byte(custom, 9), get(65526))
+            part(size, http_body(n))
+        else
+            result
+
+fn compare_mode(pos, n, adapter)
+    let mode = put(65535, adapter)
+    let http = write_lf(summarize(pos, n, http_parse(n)))
+    write_lf(summarize(http, n, rest_parse(n)))
+
+fn main(n)
+    for adapter in 0..3 with pos = 0
+        compare_mode(pos, n, adapter)

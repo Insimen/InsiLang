@@ -1,0 +1,89 @@
+// Standard Base64, RFC 4648 section 4. Only the last group can be short.
+fn b64_tail(source: [byte], offset)
+    if offset < len(source)
+        at(source, offset)
+    else
+        0
+
+fn b64_encode_group(index, source: [byte], start)
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    let a = at(source, start)
+    let b = b64_tail(source, start + 1)
+    let c = b64_tail(source, start + 2)
+    let first = write_byte(index, at(alphabet, a / 4))
+    let second = write_byte(first, at(alphabet, (a - 4 * (a / 4)) * 16 + b / 16))
+    if start + 1 == len(source)
+        write_bytes(second, "==")
+    else
+        let third = write_byte(second, at(alphabet, (b - 16 * (b / 16)) * 4 + c / 64))
+        if start + 2 == len(source)
+            write_byte(third, 61)
+        else
+            write_byte(third, at(alphabet, c - 64 * (c / 64)))
+
+fn b64_value(byte)
+    if (byte >= 65) * (byte <= 90)
+        byte - 65
+    else
+        if (byte >= 97) * (byte <= 122)
+            byte - 97 + 26
+        else
+            if (byte >= 48) * (byte <= 57)
+                byte - 48 + 52
+            else
+                if byte == 43
+                    62
+                else
+                    if byte == 47
+                        63
+                    else
+                        fail "Expected a standard Base64 character."
+
+fn b64_decode_group(index, source: [byte], start)
+    let a = b64_value(at(source, start))
+    let b = b64_value(at(source, start + 1))
+    let third = at(source, start + 2)
+    let fourth = at(source, start + 3)
+    let final = start + 4 == len(source)
+    let low_b = b - 16 * (b / 16)
+    let first = write_byte(index, 4 * a + b / 16)
+    if third == 61
+        if final * (fourth == 61) * (low_b == 0)
+            first
+        else
+            fail "Invalid Base64 double padding or nonzero pad bits."
+    else
+        let c = b64_value(third)
+        let low_c = c - 4 * (c / 4)
+        let second = write_byte(first, 16 * low_b + c / 4)
+        if fourth == 61
+            if final * (low_c == 0)
+                second
+            else
+                fail "Invalid Base64 single padding or nonzero pad bits."
+        else
+            write_byte(second, 64 * low_c + b64_value(fourth))
+
+// Split on group boundaries to preserve padding and the 256-iteration limit.
+fn b64_groups(index, source: [byte], start, count, decode)
+    if count > 256
+        let half = count / 2
+        let middle = b64_groups(index, source, start, half, decode)
+        b64_groups(middle, source, start + half, count - half, decode)
+    else
+        if decode
+            for lane in 0..count with cursor = index
+                b64_decode_group(cursor, source, 4 * (start + lane))
+        else
+            for lane in 0..count with cursor = index
+                b64_encode_group(cursor, source, 3 * (start + lane))
+
+fn write_base64(index, source: [byte])
+    b64_groups(index, source, 0, (len(source) + 2) / 3, 0)
+
+fn write_decoded_base64(index, source: [byte])
+    let groups = len(source) / 4
+    if groups * 4 != len(source)
+        fail "Base64 input length must be a multiple of four."
+    else
+        b64_groups(index, source, 0, groups, 1)

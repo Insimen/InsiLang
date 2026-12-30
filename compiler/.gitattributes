@@ -1,0 +1,3 @@
+*.insi text eol=lf
+*.hex text eol=lf
+SHA256SUMS text eol=lf

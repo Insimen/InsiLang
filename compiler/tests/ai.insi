@@ -1,0 +1,129 @@
+// Use the entire deterministic output of ai-input.insi. Other lengths
+// select rejected cases. Every failure must withhold the output prefix.
+fn ai_equal(actual, expected)
+    if actual != expected
+        fail "AI result differs from reference."
+    else
+        1
+
+fn ai_signed(value)
+    if value > 127
+        value - 256
+    else
+        value
+
+fn ai_reference(left, right, count)
+    if count > 256
+        let half = count / 2
+        ai_reference(left, right, half) + ai_reference(left + half, right + half, count - half)
+    else
+        for i in 0..count with total = 0
+            total + ai_signed(read(left + i)) * ai_signed(read(right + i))
+
+fn ai_dot(left, right, count)
+    let value = dot8(bytes(left, count), bytes(right, count))
+    ai_equal(value, ai_reference(left, right, count))
+
+fn ai_vectors(n)
+    let empty = ai_equal(dot8("", bytes(n, 0)), 0)
+    let literal = ai_equal(dot8("ABCDEFGHIJKLMNOP", "ABCDEFGHIJKLMNOP"), 84440)
+    let mixed = ai_equal(dot8(bytes(4, 1), "A"), -65)
+    let reversed = ai_equal(dot8("A", bytes(4, 1)), -65)
+    let lengths = for i in 0..256 with total = 0
+        total + ai_dot(13, n - i, i)
+    let full = ai_dot(0, 0, n)
+    let near = ai_dot(1, 0, n - 1)
+    let odd = ai_dot(19, 37, 4097)
+    ai_equal(lengths, 256)
+
+fn ai_matrix(n)
+    let guard = put(49, 123)
+    let end = ai_equal(matmul_i8(0, 0, 2, 2, 3, 50), 56)
+    let a = ai_equal(get(50), 1)
+    let b = ai_equal(get(51), 0)
+    let c = ai_equal(get(52), -1)
+    let d = ai_equal(get(53), 0)
+    let e = ai_equal(get(54), 1)
+    let f = ai_equal(get(55), 0)
+    let dense = ai_equal(linear_i8(bytes(4, 2), 0, [5,4,3], 50), 53)
+    let tie = ai_equal(argmax_slots(50, 3), 0)
+    let last = ai_equal(get(52), 4)
+    ai_equal(get(49), guard)
+
+fn ai_attention(n)
+    let guard = put(65530, 72)
+    let end = ai_equal(attention_i8(bytes(0, 2), 0, 6, 3, 2, 1, 65531), 65536)
+    let a = get(65531)
+    let b = get(65532)
+    let c = get(65533)
+    let total = ai_equal(a + b + c, 1000000000)
+    let first = ai_equal((a >= 665240955) * (a <= 665240957), 1)
+    let second = ai_equal((b >= 244728470) * (b <= 244728472), 1)
+    let third = ai_equal((c >= 90030572) * (c <= 90030574), 1)
+    let x = ai_equal(get(65534), a + 3 * b - 3 * c)
+    let y = ai_equal(get(65535), 2 * a - 2 * b + 127 * c)
+    let prefix = attention_i8(bytes(0, 2), 0, 6, 1, 2, 1, 65531)
+    let causal = ai_equal(get(prefix - 1), 2000000000)
+    ai_equal(get(65530), guard)
+
+fn ai_layers(n)
+    let first = put(100, -9223372036854775808)
+    let tie = put(101, 5)
+    let high = put(102, 9223372036854775807)
+    let next = ai_equal(relu_i8(100, 3, 2), 103)
+    let lower = ai_equal(get(100), 0)
+    let rounded = ai_equal(get(101), 3)
+    let clipped = ai_equal(get(102), 127)
+    let result = ai_equal(linear_slots_i8(100, 3, 6, [1,-1], 103), 105)
+    let a = ai_equal(get(103), 388)
+    ai_equal(get(104), 16119)
+
+fn ai_softmax(n)
+    let equal = for i in 0..255 with done = 0
+        put(i, -2147483648)
+    let normalized = softmax_q9(0, 255, 1)
+    let sum = for i in 0..255 with total = 0
+        total + get(i)
+    let one = ai_equal(sum, 1000000000)
+    let low = put(0, -2147483648)
+    let high = put(1, 2147483647)
+    let peaks = softmax_q9(0, 2, 1)
+    let zeros = ai_equal(get(0), 0)
+    ai_equal(get(1), 1000000000)
+
+fn ai_reject(n)
+    let staged = send(0, 65)
+    if n == 0
+        dot8("a", "")
+    else
+        if n == 1
+            matvec_i8("ab", 0, 1, 0)
+        else
+            if n == 2
+                matmul_i8(0, 0, 2, 1, 2, 65533)
+            else
+                if n == 3
+                    softmax_q9(0, 1, 0)
+                else
+                    if n == 4
+                        attention_i8("a", 0, 0, 1, 0, 1, 0)
+                    else
+                        if n == 5
+                            let score = put(0, 2147483648)
+                            softmax_q9(0, 1, 1)
+                        else
+                            if n == 6
+                                linear_slots_i8(0, 2, 0, [0,0], 1)
+                            else
+                                relu_i8(0, 1, 0)
+
+fn main(n)
+    if n == 65536
+        let dots = ai_vectors(n)
+        let matrices = ai_matrix(n)
+        let layers = ai_layers(n)
+        let attention = ai_attention(n)
+        let stable = ai_softmax(n)
+        write_lf(write_bytes(0, "AI checks passed"))
+    else
+        ai_reject(n)

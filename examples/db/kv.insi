@@ -1,0 +1,41 @@
+fn kv_edit(start, end, n)
+    let generation = kv_number(start,end,2147483647)
+    let offset = kv_parse(end + 1,n,0)
+    let checked = db_import(bytes(offset,n - offset))
+    let current = db_require(generation)
+    let applied = for i in 0..get(0) with total = 0
+        total + kv_apply(i + 1)
+    if (current == 0) + (get(0) == 0) + (applied != get(0))
+        fail "Transaction rejected. Check generation, versions, key sizes and capacity."
+    else
+        db_export(0)
+
+fn kv_read(op: [byte], name: [byte], image: [byte])
+    let generation = db_import(image)
+    if text_is(op,"get")
+        kv_get(name)
+    else
+        if text_is(op,"list")
+            let first = db_lower(name)
+            kv_list(0,first,db_count(0) - first + 1,name)
+        else
+            if text_is(op,"check") * (len(name) == 0)
+                let version = write_byte(write_int(0,generation),32)
+                let count = write_byte(write_int(version,db_count(0)),32)
+                write_lf(write_int(count,len(image)))
+            else
+                fail "Expected check, get, list or edit."
+
+fn main(n)
+    let end = kv_next(0,n,10)
+    if text_is(bytes(0,end),"init") * (end + 1 == n)
+        let fresh = db_empty(0)
+        db_export(0)
+    else
+        let split = view_find(bytes(0,end),0,end,32)
+        let op = bytes(0,split)
+        let start = split + (split < end)
+        if text_is(op,"edit")
+            kv_edit(start,end,n)
+        else
+            kv_read(op,bytes(start,end - start),bytes(end + 1,n - end - 1))

@@ -1,0 +1,57 @@
+// Keep the JSON index live while building totals in a separate record table.
+fn product_row(index, rows, limit, id)
+    let previous = map_get(index, id, -1)
+    if previous >= 0
+        previous
+    else
+        if map_size(index) >= 1024
+            fail "Too many distinct products."
+        else
+            let row = Product_at(rows, limit, map_size(index))
+            let added = map_set(index, id, row)
+            Product_init(row, id, 0, 0)
+
+fn sale(batch, item, index, rows, limit)
+    let id = json_integer(json_key(item, "id"), -1)
+    let units = json_integer(json_key(item, "units"), -1)
+    let cents = json_integer(json_key(item, "cents"), -1)
+    if id < 0 || units < 1 || cents < 0
+        fail "Expected an id, positive units and a nonnegative unit price in cents."
+    else
+        let row = product_row(index, rows, limit, id)
+        let sold = Product_set_units(row, Product_get_units(row) + units)
+        let revenue = Product_set_cents(row, Product_get_cents(row) + units * cents)
+        json_next(batch, item)
+
+fn rank_product(heap, row)
+    heap_push(heap, 0 - Product_get_cents(row), row)
+
+fn write_product(pos, row)
+    let next = write_byte(write_int(pos, Product_get_id(row)), 9)
+    let price = write_byte(write_int(next, Product_get_units(row)), 9)
+    let cents = Product_get_cents(row)
+    let point = write_byte(write_int(price, cents / 100), 46)
+    let first = write_byte(point, 48 + cents / 10 % 10)
+    write_lf(write_byte(first, 48 + cents % 10))
+
+fn report(heap, rows, limit, size)
+    let count = for i in 0..size with stored = 0
+        stored + rank_product(heap, Product_at(rows, limit, i))
+    let id = write_byte(write_bytes(0, "id"), 9)
+    let units = write_byte(write_bytes(id, "units"), 9)
+    let header = write_lf(write_bytes(units, "revenue"))
+    for i in 0..count with pos = header
+        write_product(pos, heap_pop(heap))
+
+fn main(n)
+    let batch = json_parse(0, n, 0, 16384)
+    if json_kind(batch) != 6
+        fail "Expected a JSON array within the document budget."
+    else
+        let index = map_init(json_after(batch), 2048)
+        let rows = index + map_words(2048)
+        let limit = rows + Product_slots(1024)
+        let heap = heap_init(limit, 1024)
+        let end = for i in 0..json_count(batch) with item = json_first(batch)
+            sale(batch, item, index, rows, limit)
+        report(heap, rows, limit, map_size(index))

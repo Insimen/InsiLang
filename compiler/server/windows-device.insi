@@ -1,0 +1,53 @@
+// Keep this function first. The Windows GPU linker verifies its compiled
+// prologue, trap and marker before replacing the entry with a branch.
+fn windows_product(length, out, weights, input, rows, width, batch, pitch)
+    fail "Windows OpenCL tensor bridge is not linked."
+
+fn windows_pitch(shape, rows)
+    let tag = shape / 4294967296
+    if tag == 0
+        rows
+    else
+        let pitch = tag - 0x40000000
+        if (pitch < rows) + (pitch > 268435456)
+            fail "Invalid GPU pitch."
+        else
+            pitch
+
+// A scalar, a per-row factor, a full operand or a matrix.
+fn windows_operand(op,rows,width,batch)
+    if (op == 0) + (op == 14)
+        rows * width
+    else
+        if (op == 11) * (rows != 1) + (op != 11) * (rows != width)
+            fail "Invalid tensor output width."
+        else
+            if (op == 1) + (op == 2) + (op == 5) + (op == 6)
+                batch * width
+            else
+                if op >= 12
+                    batch
+                else
+                    1
+
+// Integer operations trap on overflow. Check the full output rectangle
+// and both inputs against the live arena before crossing the Win64 ABI.
+fn gpumat(out, weights, input, rows, encoded, shape)
+    let tag = shape / 4294967296
+    let batch = shape - tag * 4294967296
+    let op = encoded / 4294967296
+    let width = encoded - op * 4294967296
+    if (out < 0) + (weights < 0) + (input < 0) + (rows < 1) + (width < 1) + (batch < 1) + (op > 14) + (op != 0) * (tag != 0)
+        fail "Invalid GPU address or shape."
+    else
+        let a = batch * width
+        let b = windows_operand(op,rows,width,batch)
+        let c = rows * batch
+        if (a > 268435456) + (b > 268435456) + (c > 268435456)
+            fail "GPU buffer too large."
+        else
+            let pitch = windows_pitch(shape,rows)
+            let last = raw(out + (batch - 1) * pitch + rows - 1)
+            let activations = raw(input + a - 1)
+            let matrix = raw(weights + b - 1)
+            windows_product(b,out,weights,input,rows,encoded,batch,pitch)

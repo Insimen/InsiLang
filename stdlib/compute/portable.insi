@@ -1,0 +1,22 @@
+// A portable request has one worker and no shared memory.
+// Reject requests for capabilities unavailable on this profile.
+fn compute_limit(n)
+    1
+
+fn compute_reserve(words)
+    if words
+        fail "Portable requests have no shared arena."
+    else
+        0
+
+fn compute_store(slot, value)
+    fail "Portable requests have no shared arena."
+
+fn compute_load(slot)
+    fail "Portable requests have no shared arena."
+
+fn compute_start(workers)
+    fail "Portable requests use a single worker."
+
+fn compute_wait(id)
+    fail "No team is active."

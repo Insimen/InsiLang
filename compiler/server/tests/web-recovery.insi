@@ -1,0 +1,14 @@
+// The second request must see zeroed scalar and output storage even
+// when the preceding handler raised a checked language error.
+fn route(method, body: [byte])
+    if http_path_is("/abort")
+        let scratch = put(0, 42)
+        let staged = write_bytes(200, "private")
+        fail "Do not expose this diagnostic to HTTP clients."
+    else
+        if get(0) != 0
+            fail "The previous scratch state survived."
+        else
+            let value = put(0, 1)
+            let start = http_begin(200, 0)
+            http_finish(207)

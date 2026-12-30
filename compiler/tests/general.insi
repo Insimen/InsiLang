@@ -1,0 +1,101 @@
+// Run with the repeated 0..255 rows from db-input.insi.
+fn check_logic(n)
+    let a = 2 || read(n)
+    let b = 0 && (1 / 0)
+    let c = -3 && 7
+    let d = 0 || 2 && 0
+    let e = 2 || 0 && put(0, 1)
+    let f = get(0)
+    let g = put(0, 4) && put(0, get(0) + 2)
+    let h = 0 || 1 + 3 * 5 % 4 == 4 && 3 < 4
+    let i = (0 || 0) && read(n) || -1
+    a == 1 && b == 0 && c == 1 && d == 0 && e == 1 && f == 0 && g == 1 && get(0) == 6 && h == 1 && i == 1
+
+fn check_rem(n)
+    let min = -9223372036854775808
+    let a = min % -1 == 0 && min % min == 0
+    let b = -17 % -5 == -2 && -17 % 5 == -2 && 17 % -5 == 2
+    let c = 17 % min == 17 && 3 * 17 % 5 * 2 == 2
+    a && b && c && 9223372036854775807 % 256 == 255
+
+fn clipped(data: [byte], a, n) -> [byte]
+    slice(data, a, n)
+
+fn check_text(data: [byte])
+    let s = clipped(slice("abc0123456789abcdefghijklmno!", 2, 27), 1, 25)
+    let a = find8(s, 0, len(s), 111) == 24 && find8(s, 0, 24, 111) == 24
+    let b = len(slice(s, 25, 0)) == 0 && find8("", 0, 0, 0) == 0
+    let c = find8("aabaaa", 1, 6, 97) == 1 && find8("aaaaa", 5, 5, 97) == 5
+    let d = find8("abc", 0, 3, 353) == 3 && find8("abc", 0, 3, -159) == 3
+    let e = find8(s, 0, find8(s, 0, 25, 99), 98) == 11
+    let f = dot8(slice("xyabc", 2, 3), "abc") == 28814
+    a && b && c && d && e && f && find8(slice(data, 0, 256), 0, 256, 255) == 255
+
+// Exhaust the first four vector lengths, with all start alignments.
+fn check_window(data: [byte], start, width)
+    let first = slice(data, start, width)
+    let present = for i in 0..width with correct = 0
+        correct + (find8(first, 0, width, at(first, i)) == i)
+    let outside = for i in 0..width with correct = 0
+        correct + (span8(first, 0, width, 0, start + i) == i + 1)
+    let end = start + width
+    let absent = find8(data, start, end, at(data, end))
+    let total = width * (start + end - 1) / 2
+    let equal = same8(first, slice(data, start + 256, width), 0)
+    present == width && outside == width && absent == end && equal && sum8(first) == total
+
+fn check_offset(data: [byte], start)
+    for i in 0..66 with total = 0
+        total + check_window(data, start, i)
+
+fn check_input(data: [byte])
+    let n = len(data)
+    let a = for i in 0..32 with ok = 0
+        ok + check_offset(data, i)
+    let b = for i in 0..n with total = 0
+        total + at(data, i)
+    let c = for i in 65536..65536 with empty = 3
+        read(i)
+    let d = find8(data, 65535, n, read(n - 1)) == 65535 && find8(data, n, n, 0) == n
+    let e = len(slice(data, n, 0)) == 0 && find8(data, 1, n, 0) == 256
+    a == 2112 && b == 8355840 && c == 3 && d && e
+
+fn check_bulk(data: [byte])
+    let n = len(data)
+    let a = same8("ABCDEFGHIJKLMnOPQRSTuVWXYZ", "abcdefghijklmnopqrstuvwxyz", -1)
+    let b = same8("Abc", "abc", 0) == 0 && same8("a", "aa", 1) == 0
+    let c = same8("[", "{", 1) == 0 && same8("@", "`", 1) == 0
+    let d = same8(slice(data, 0, 1), slice(data, 32, 1), 1) == 0
+    let e = sum8(data) == 8355840 && sum8("") == 0 && same8("", "", 0)
+    let f = span8(data, 0, n, 0, 255) == n && span8(data, n, n, 1, 1) == n
+    let g = span8(data, 128, 512, 128, 255) == 256 && span8(data, 255, 256, 0, 254) == 255
+    let h = copy8(1048576, "") == 1048576 && copy8(1048576 - n, data) == 1048576
+    a && b && c && d && e && f && g && h
+
+fn check_slots(n)
+    let first = put(00000, 5)
+    let a = put(4095, put(4096, first + 7))
+    let b = put(65535, get(4096) + get(4095))
+    let c = put(2 + 1, get(n - 1) + get(0))
+    let d = put(n - 65536, 42)
+    a == 12 && b == 24 && c == 29 && get(3) == c && get(0) == 42 && get(65535) == get(n - 1)
+
+// Compare every possible byte pair using an independent ASCII fold.
+fn folded(value)
+    value + 32 * (value >= 65) * (value <= 90)
+
+fn check_pairs(i)
+    let a = bytes(i, 1)
+    for j in 0..256 with wrong = 0
+        wrong + (same8(a, bytes(j, 1), 0) != (i == j)) + (same8(a, bytes(j, 1), 1) != (folded(i) == folded(j)))
+
+fn main(n)
+    let errors = for i in 0..256 with total = 0
+        total + check_pairs(i)
+    if n == 65536 && errors == 0 && check_logic(n) && check_rem(n) && check_text(bytes(0, n)) && check_input(bytes(0, n)) && check_bulk(bytes(0, n)) && check_slots(n)
+        let a = send(0, 79)
+        let b = send(1, 75)
+        let c = send(2, 10)
+        3
+    else
+        fail "General language checks failed."

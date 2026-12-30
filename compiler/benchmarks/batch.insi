@@ -1,0 +1,13 @@
+// Two 128 by 256 row-major matrices. Fold the product A times transpose(B)
+// into a position-dependent checksum without retaining an output matrix.
+fn bench_row(left: [byte])
+    for j in 0..128 with checksum = 0
+        checksum + (j + 1) * bench_dot(left, bytes(32768 + j * 256, 256))
+
+fn main(n)
+    if n != 65536
+        fail "Expected two 32768-byte matrices."
+    else
+        let result = for i in 0..128 with checksum = 0
+            checksum + (i + 1) * bench_row(bytes(i * 256, 256))
+        write_lf(write_int(0, result))

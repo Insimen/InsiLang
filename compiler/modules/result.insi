@@ -1,0 +1,32 @@
+module result
+// Integer results use [code, payload]: success is [0, value], error is [code, 0].
+export fn ok(value) -> [int]
+    [0, value]
+
+export fn err(code) -> [int]
+    if code > 0
+        [code, 0]
+    else
+        fail "result: positive error code required"
+
+fn checked(r: [int])
+    if len(r) == 2
+        let code = at(r, 0)
+        if code < 0 || (code != 0 && at(r, 1) != 0)
+            fail "result: invalid record"
+        else
+            code
+    else
+        fail "result: invalid record"
+
+export fn code(r: [int])
+    checked(r)
+
+export fn is_ok(r: [int])
+    checked(r) == 0
+
+export fn value_or(r: [int], fallback)
+    if checked(r) == 0
+        at(r, 1)
+    else
+        fallback

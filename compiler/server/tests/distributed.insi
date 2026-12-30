@@ -1,0 +1,34 @@
+// Check two independent single-step ILR1 workers against the committed
+// ILM1 result. FD 3 contains rank zero, rank one and the final checkpoint
+// concatenated in that order. This fixture is for small CI models.
+fn dist_equal(i, size)
+    let mean = fmul(fadd(ld(i),ld(i + size)),fdiv(real(1),real(2)))
+    let difference = fsub(ld(i + 2 * size),mean)
+    let tolerance = fdiv(real(1),real(1000000))
+    if fgt(difference,tolerance) + fgt(fsub(real(0),difference),tolerance)
+        fail "A distributed parameter differs from the two-worker mean."
+    else
+        raw(i) != raw(i + size)
+
+fn main(n)
+    let length = mapf(0,0)
+    let size = length / 3
+    let final = 2 * size
+    if (n != 0) + (length != 3 * size) + (size <= 1024) + (size > 2147483647)
+        fail "Expected three small checkpoints."
+    else
+        let workers = (raw(0) != 0x31524C49) + (raw(size) != 0x31524C49) + (raw(18) != 0) + (raw(size + 18) != 1)
+        let model = (raw(final) != 0x314D4C49) + (raw(final + 8) != 0) + (raw(final + 9) != 1)
+        let metadata = for i in 1..10 with bad = 0
+            bad + (raw(i) != raw(size + i)) + (raw(i) != raw(final + i))
+        let reserved = for i in 10..20 with bad = 0
+            bad + (raw(final + i) != 0)
+        if workers + model + metadata + reserved
+            fail "Unexpected distributed headers."
+        else
+            let differences = for i in 1024..size with count = 0
+                count + dist_equal(i,size)
+            if differences == 0
+                fail "Expected distinct rank updates."
+            else
+                write_lf(write_bytes(0,"Distributed SGD checks passed"))

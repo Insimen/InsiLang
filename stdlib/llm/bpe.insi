@@ -1,0 +1,111 @@
+// Ranked byte BPE v1 with no tokenizer-specific normalization.
+// Scratch: tokens 0..1023, pairs 1024..1279, expanded lengths 1280..1535,
+// and strict UTF-8 decode state 1536. One request owns all these slots.
+
+fn ibp_span(token)
+    if token < 256
+        1
+    else
+        get(1280 + token - 256)
+
+fn ibp_rule(rank, model: [byte])
+    let left = read_u16_le(model, 4 * rank)
+    let right = read_u16_le(model, 4 * rank + 2)
+    if left >= 256 + rank || right >= 256 + rank
+        fail "BPE merge must refer to earlier tokens."
+    else
+        let width = ibp_span(left) + ibp_span(right)
+        let pair = left * 512 + right
+        let duplicate = for i in 0..rank with found = 0
+            found + (get(1024 + i) == pair)
+        if duplicate
+            fail "BPE merge table contains a repeated pair."
+        else
+            if width > 1024
+                fail "BPE token expansion exceeds 1024 bytes."
+            else
+                let saved = put(1024 + rank, pair)
+                put(1280 + rank, width)
+
+fn ibp_dictionary(model: [byte], count)
+    if count < 0 || count > 256 || len(model) != 4 * count
+        fail "BPE merge table length does not match the count."
+    else
+        for rank in 0..count with state = 0
+            ibp_rule(rank, model)
+
+fn ibp_match(i, length, left, right, id, state)
+    // The low bit says the previous input pair consumed this position.
+    // The remaining bits count written tokens. Output never overtakes input.
+    if state % 2
+        state - 1
+    else
+        let current = get(i)
+        let output = state / 2
+        if current == left && i + 1 < length && get(i + 1) == right
+            let saved = put(output, id)
+            state + 3
+        else
+            let saved = put(output, current)
+            state + 2
+
+fn ibp_apply(length, rank)
+    if length < 2
+        length
+    else
+        let pair = get(1024 + rank)
+        let left = pair / 512
+        let right = pair % 512
+        let result = for i in 0..length with state = 0
+            ibp_match(i, length, left, right, 256 + rank, state)
+        result / 2
+
+fn ibp_encode(text: [byte], merges)
+    if len(text) > 1024 || utf8_valid(text) == 0
+        fail "Expected at most 1024 bytes of valid UTF-8."
+    else
+        let initial = for i in 0..len(text) with saved = 0
+            put(i, at(text, i))
+        let count = for rank in 0..merges with current = len(text)
+            ibp_apply(current, rank)
+        let magic = copy8(0, "IBT1")
+        let header = write_u16_le(write_u16_le(magic, count), 0)
+        for i in 0..count with pos = header
+            write_u32_le(pos, get(i))
+
+fn ibp_token_size(tokens: [byte], index, merges)
+    let id = read_u32_le(tokens, 4 * index)
+    if id >= 256 + merges
+        fail "BPE token ID is outside this merge table."
+    else
+        ibp_span(id)
+
+fn ibp_emit(id, output)
+    if id < 256
+        let state = utf8_step(get(1536), id)
+        if state < 0
+            fail "BPE tokens do not decode to valid UTF-8."
+        else
+            let saved = put(1536, state)
+            write_byte(output, id)
+    else
+        let pair = get(1024 + id - 256)
+        let middle = ibp_emit(pair / 512, output)
+        ibp_emit(pair % 512, middle)
+
+fn ibp_decode(tokens: [byte], count, merges)
+    if count < 0 || count > 1024 || len(tokens) != 4 * count
+        fail "BPE token stream length does not match the count."
+    else
+        let size = for i in 0..count with bytes_out = 0
+            bytes_out + ibp_token_size(tokens, i, merges)
+        if size > 1024
+            fail "BPE decoded text exceeds 1024 bytes."
+        else
+            let initial = put(1536, 0)
+            let output = for i in 0..count with pos = initial
+                ibp_emit(read_u32_le(tokens, 4 * i), pos)
+            if output != size || get(1536) % 8 != 0
+                fail "BPE tokens do not decode to valid UTF-8."
+            else
+                output

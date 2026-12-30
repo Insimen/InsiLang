@@ -1,0 +1,317 @@
+// Optional two-pass, build-time resolver. The resulting program has no module runtime.
+// 0 input length, 1 module count, 2 function count, 3 active module, 4 app id,
+// 5 main seen, 6 emission cursor, 7 definitions started, 8 pass (0 index / 1 emit).
+// Module names at 32+id, imports at 64+16*(id-1)+(dep-1), functions at 320+3*i.
+fn stop(code, pos)
+    let a = write_int(copy8(0, "MOD "), code)
+    let b = write_int(write_byte(a, 32), pos)
+    error(write_lf(b))
+
+fn ch(p)
+    if p < 0 || p >= get(0)
+        -1
+    else
+        read(p)
+
+fn ishead(c)
+    c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+
+fn name_end(p, i)
+    let c = ch(i)
+    if ishead(c) || (c >= 48 && c <= 57)
+        if i - p == 48
+            stop(10, p)
+        else
+            name_end(p, i + 1)
+    else
+        i
+
+fn name_key(p)
+    if ishead(ch(p))
+        p * 64 + name_end(p, p + 1) - p
+    else
+        stop(10, p)
+
+fn name_view(key) -> [byte]
+    bytes(key / 64, key % 64)
+
+fn eq(key, literal: [byte])
+    same8(name_view(key), literal, 0)
+
+fn match_at(p, end, literal: [byte])
+    len(literal) <= end - p && same8(bytes(p, len(literal)), literal, 0)
+
+fn gap(p, end)
+    span8(bytes(0, get(0)), p, end, 32, 32)
+
+fn lookup_mod(i, key, found)
+    if found != 0 || same8(name_view(get(32 + i)), name_view(key), 0) == 0
+        found
+    else
+        i
+
+fn module_id(key)
+    for i in 1..get(1) + 1 with found = 0
+        lookup_mod(i, key, found)
+
+fn lookup_fn(i, m, key, found)
+    if found != 0 || get(320 + 3 * i) != m || same8(name_view(get(321 + 3 * i)), name_view(key), 0) == 0
+        found
+    else
+        320 + 3 * i
+
+fn function_slot(m, key)
+    for i in 0..get(2) with found = 0
+        lookup_fn(i, m, key, found)
+
+fn import_slot(m, dep)
+    64 + 16 * (m - 1) + dep - 1
+
+fn reserve(key)
+    eq(key, "if") || eq(key, "else") || eq(key, "for") || eq(key, "in") || eq(key, "with") || eq(key, "let") || eq(key, "fn") || eq(key, "fail")
+
+fn primitive(key)
+    eq(key, "len") || eq(key, "at") || eq(key, "get") || eq(key, "put") || eq(key, "read") || eq(key, "send") || eq(key, "bytes") || eq(key, "slice") || eq(key, "find8") || eq(key, "span8") || eq(key, "same8") || eq(key, "copy8") || eq(key, "sum8") || eq(key, "dot8") || eq(key, "error")
+
+fn tail_ok(p, end)
+    let q = gap(p, end)
+    q == end || match_at(q, end, "//")
+
+fn set_module(key)
+    let p = key / 64
+    let found = module_id(key)
+    let reset = put(7, 0)
+    if get(8)
+        put(3, found)
+    else
+        if found != 0 || get(4) != 0 || get(1) >= 16
+            stop(20, p)
+        else
+            let id = put(1, get(1) + 1)
+            let name = put(32 + id, key)
+            let current = put(3, id)
+            if eq(key, "app")
+                put(4, id)
+            else
+                id
+
+fn set_use(key)
+    let m = get(3)
+    let dep = module_id(key)
+    if get(8)
+        0
+    else
+        if m == 0 || dep == 0 || dep >= m || get(7) != 0
+            stop(21, key / 64)
+        else
+            let slot = import_slot(m, dep)
+            if get(slot)
+                stop(21, key / 64)
+            else
+                put(slot, 1)
+
+fn directive(p, n, end, is_use)
+    let pos = gap(p + n, end)
+    let key = name_key(pos)
+    if tail_ok(pos + key % 64, end) == 0
+        stop(11, pos + key % 64)
+    else
+        if is_use
+            set_use(key)
+        else
+            set_module(key)
+
+fn append(part: [byte])
+    let pos = get(6)
+    if len(part) > 65536 - pos
+        stop(40, get(0))
+    else
+        put(6, copy8(pos, part))
+
+fn append_byte(b)
+    let p = get(6)
+    if p == 65536
+        stop(40, get(0))
+    else
+        let written = send(p, b)
+        put(6, p + 1)
+
+fn emit_name(m, key)
+    if m == get(4) && eq(key, "main")
+        append("main")
+    else
+        let first = append("M")
+        let tens = append_byte(48 + m / 10)
+        let units = append_byte(48 + m % 10)
+        let sep = append("_")
+        append(name_view(key))
+
+fn declare(key, exposed)
+    let m = get(3)
+    let p = key / 64
+    let seen = put(7, 1)
+    if m == 0 || key % 64 > 44 || reserve(key) || primitive(key)
+        stop(22, p)
+    else
+        if function_slot(m, key) != 0 || get(2) >= 256
+            stop(22, p)
+        else
+            let loc = 320 + 3 * get(2)
+            let owner = put(loc, m)
+            let nm = put(loc + 1, key)
+            let pub = put(loc + 2, exposed)
+            let cnt = put(2, get(2) + 1)
+            if eq(key, "main")
+                if m == get(4) && exposed == 0
+                    put(5, 1)
+                else
+                    stop(22, p)
+            else
+                0
+
+fn definition(p, end, width, exposed)
+    let i = gap(p + width, end)
+    let key = name_key(i)
+    let j = i + key % 64
+    if ch(gap(j, end)) != 40
+        stop(11, j)
+    else
+        if get(8)
+            let defined = put(7, 1)
+            let intro = append("fn ")
+            let fname = emit_name(get(3), key)
+            append(bytes(j, end - j))
+        else
+            declare(key, exposed)
+
+fn qualified(first, second)
+    let mod = module_id(first)
+    if mod == 0 || mod == get(3) || get(import_slot(get(3), mod)) == 0
+        stop(30, first / 64)
+    else
+        let slot = function_slot(mod, second)
+        if slot == 0 || get(slot + 2) == 0
+            stop(31, second / 64)
+        else
+            emit_name(mod, second)
+
+fn bare(key)
+    if reserve(key) || primitive(key)
+        append(name_view(key))
+    else
+        if function_slot(get(3), key) == 0
+            stop(32, key / 64)
+        else
+            emit_name(get(3), key)
+
+fn identifier(i, end)
+    let first = name_key(i)
+    let j = i + first % 64
+    if ch(j) == 46 && ch(j + 1) != 46
+        let second = name_key(j + 1)
+        let k = j + 1 + second % 64
+        if ch(gap(k, end)) != 40
+            stop(11, k)
+        else
+            let resolved = qualified(first, second)
+            k
+    else
+        let call = ch(gap(j, end)) == 40
+        if call
+            let resolved = bare(first)
+            j
+        else
+            let copied = append(name_view(first))
+            j
+
+fn body_token(i, end)
+    let c = ch(i)
+    if ishead(c)
+        identifier(i, end)
+    else
+        if c == 34
+            let q = find8(bytes(0, get(0)), i + 1, end, 34)
+            if q == end
+                stop(11, i)
+            else
+                let copied = append(bytes(i, q - i + 1))
+                q + 1
+        else
+            if c == 47 && ch(i + 1) == 47
+                let copied = append(bytes(i, end - i))
+                end
+            else
+                let copied = append_byte(c)
+                i + 1
+
+fn body_step(i, end, next)
+    if i == next
+        body_token(i, end)
+    else
+        next
+
+fn body(p, end)
+    for i in p..end with next = p
+        body_step(i, end, next)
+
+fn row(p, end)
+    let q = gap(p, end)
+    if q == end || match_at(q, end, "//")
+        0
+    else
+        if q != p
+            if get(3) == 0 || get(7) == 0
+                stop(11, p)
+            else
+                if get(8)
+                    body(p, end)
+                else
+                    0
+        else
+            if match_at(p, end, "module ")
+                directive(p, 7, end, 0)
+            else
+                if match_at(p, end, "use ")
+                    directive(p, 4, end, 1)
+                else
+                    if match_at(p, end, "fn ")
+                        definition(p, end, 3, 0)
+                    else
+                        if match_at(p, end, "export fn ")
+                            definition(p, end, 10, 1)
+                        else
+                            stop(11, p)
+
+fn line_at(p)
+    let e = find8(bytes(0, get(0)), p, get(0), 10)
+    let end = e - (e > p && ch(e - 1) == 13)
+    let before = get(6)
+    let parsed = row(p, end)
+    let erased = get(6) == before
+    if get(8) && erased == 0
+        let lf = append_byte(10)
+        e + 1
+    else
+        e + 1
+
+fn line_step(i, next)
+    if i == next
+        line_at(i)
+    else
+        next
+
+fn scan(pass)
+    let mode = put(8, pass)
+    let start = put(3, 0)
+    let reset = put(7, 0)
+    for i in 0..get(0) with next = 0
+        line_step(i, next)
+
+fn main(n)
+    let size = put(0, n)
+    let collected = scan(0)
+    if get(4) == 0 || get(5) == 0
+        stop(23, n)
+    else
+        let lowered = scan(1)
+        get(6)

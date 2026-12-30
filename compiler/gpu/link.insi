@@ -1,0 +1,206 @@
+// gpumat(output,weights,input,rows,width,batch). The server compiler
+// emits an inert trap stub. Match both the marker and its exact branch.
+fn link_test(pos, prior)
+    if read(get(2) + pos) != 233
+        prior
+    else
+        let image = bytes(get(2) + pos, 12)
+        if (read_u32_le(image, 1) == 4294967296 + 384 - pos - 5) * (read_u32_le(image, 5) == 0x49534E49) * (read_u16_le(image, 9) == 0x5047) * (at(image,11) == 85)
+            if prior
+                fail "Duplicate GPU primitive."
+            else
+                pos
+        else
+            prior
+
+fn link_find(pos, count, prior)
+    if count <= 256
+        for i in 0..count with result = prior
+            link_test(pos + i, result)
+    else
+        let half = count / 2
+        let left = link_find(pos, half, prior)
+        link_find(pos + half, count - half, left)
+
+fn link_size(arg, slot)
+    let bits = link_dimension(arg)
+    let value = native_code([0x48,0x85,0xC0])
+    let positive = native_if(0x8E, gpu_error(1))
+    let compare = native_code([0x48,0x3D])
+    let limit = native_word(0x10000000)
+    let fits = native_if(0x87, gpu_error(1))
+    save_rax(slot)
+
+// Width and batch carry the operation and output pitch in their
+// respective high words. Check both before addressing any tensor.
+fn link_dimension(arg)
+    if arg <= 24
+        native_code([0x8B,0x43,arg])
+    else
+        native_code([0x48,0x8B,0x43,arg])
+
+// Pitch 0 means tightly packed. Otherwise require the tag, a row pitch
+// at least as wide as the tile, and a maximum pitch of 2^28 lanes.
+fn link_pitch(n)
+    let columns = loaded(2, 0x600110)
+    let tag = native_code([0x8B,0x43,20,0x2D,0,0,0,0x40])
+    let contiguous = native_code([0x3D,0,0,0,0xC0,0x48,0x0F,0x44,0xC2])
+    let upper = native_code([0x3D,0,0,0,0x10])
+    let bounded = native_if(0x87, gpu_error(1))
+    let lower = native_code([0x48,0x39,0xD0])
+    let valid = native_if(0x82, gpu_error(1))
+    let bytes = native_code([0x48,0xC1,0xE0,2])
+    save_rax(0x600530)
+
+// Readback region [tile row bytes, token count, 1]. The host span
+// includes the row gaps. Its upper bound is 2^58 bytes.
+fn link_rectangle(n)
+    let pitch = link_pitch(0)
+    let columns = loaded(0, 0x600110)
+    let bytes = native_code([0x48,0xC1,0xE0,2])
+    let width = save_rax(0x600518)
+    let tokens = loaded(0, 0x600118)
+    let height = save_rax(0x600520)
+    let previous = native_code([0x48,0xFF,0xC8,0x48,0x0F,0xAF,4,0x25])
+    let stride = native_word(0x600530)
+    let plus = native_code([0x48,3,4,0x25])
+    let final_width = native_word(0x600518)
+    let span = save_rax(0x600538)
+    let planes = immediate(0, 1)
+    save_rax(0x600528)
+
+// Require start <= count and bytes/4 <= count-start. Only then form
+// a pointer into the mapped arena. Negative indices fail unsigned checks.
+fn link_pointer(arg, size, slot)
+    let count = loaded(2, 0x611008)
+    let sub = native_code([0x48,0x8B,0x4B,arg,0x48,0x29,0xCA])
+    let start = native_if(0x82, gpu_error(1))
+    let length = loaded(0, size)
+    let compare = native_code([0x48,0xC1,0xE8,2,0x48,0x39,0xC2])
+    let room = native_if(0x82, gpu_error(1))
+    let array = loaded(0, 0x611000)
+    let pointer = native_code([0x48,0x8D,4,0x88])
+    save_rax(slot)
+
+// EDX holds the operation. Ordinary and non-transposed matrix products
+// have the same B length. For the other operations check the number of
+// columns, then choose between one scalar, one row factor and a full B.
+fn link_operand(n)
+    let tag = native_code([0x8B,0x53,28,0x83,0xFA,14])
+    let known = native_if(0x87,gpu_error(1))
+    let normal = native_code([0x85,0xD2,15,0x84])
+    let first = native_word(0)
+    let pitch = native_code([0x83,0x7B,20,0])
+    let packed = native_if(0x85,gpu_error(1))
+    let plain = native_code([0x83,0xFA,14,15,0x84])
+    let second = native_word(0)
+    let end = link_vector(0)
+    let jump = native_code([0xE9])
+    let done = native_word(0)
+    let skip = write_u32_le(first - 4,done - first)
+    let skip2 = write_u32_le(second - 4,done - second)
+    let matrix = matrix_size(0x600110,0x600120,0x600130)
+    write_u32_le(done - 4,matrix - done)
+
+fn link_vector(n)
+    let width = loaded(0,0x600120)
+    let one = immediate(1,1)
+    let sum = native_code([0x83,0xFA,11,0x48,15,0x44,0xC1,0x48,0x3B,0x43,32])
+    let valid = native_if(0x85,gpu_error(1))
+    let rows = loaded(0,0x600118)
+    let scalar = immediate(1,4)
+    let broadcast = native_code([0x48,0xC1,0xE0,2,0x83,0xFA,12,0x48,15,0x42,0xC1])
+    // Bits 1, 2, 5 and 6 mark two equally sized operands.
+    let mask = immediate(1,0x66)
+    let full = native_code([15,0xA3,0xD1,0x48,15,0x42,4,0x25])
+    let operand = native_word(0x600128)
+    save_rax(0x600130)
+
+fn link_buffers(n)
+    let rows = link_size(32, 0x600110)
+    let width = link_size(24, 0x600120)
+    let batch = link_size(16, 0x600118)
+    let a = matrix_size(0x600118, 0x600120, 0x600128)
+    let b = link_operand(0)
+    let tag = native_code([0x48,0x8B,0x43,24])
+    let restore = save_rax(0x600120)
+    let c = matrix_size(0x600118, 0x600110, 0x600138)
+    let rectangle = link_rectangle(0)
+    let input = link_pointer(40, 0x600128, 0x600140)
+    let weights = link_pointer(48, 0x600130, 0x600148)
+    link_pointer(56, 0x600538, 0x6002C0)
+
+// clEnqueueReadBufferRect has six register and eight stack arguments.
+// Both origins point at the same zero triplet. Zero device pitches and
+// zero slice pitches select the OpenCL defaults. No host staging copy.
+fn link_receive(n)
+    let queue = loaded(7, 0x600270)
+    let output = loaded(6, 0x600298)
+    let blocking = immediate(2, 1)
+    let from = immediate(1, 0x600500)
+    let to = immediate(8, 0x600500)
+    let region = immediate(9, 0x600518)
+    let clear = native_code([0x0F,0x57,0xC0,0x0F,0x29,4,0x24,0x0F,0x29,0x44,0x24,16])
+    let tail = native_code([0x0F,0x29,0x44,0x24,32,0x0F,0x29,0x44,0x24,48])
+    let pitch = loaded(0, 0x600530)
+    let stride = native_code([0x48,0x89,0x44,0x24,16])
+    let host = loaded(0, 0x6002C0)
+    let pointer = native_code([0x48,0x89,0x44,0x24,32])
+    gpu_check(12, 9)
+
+// Keep the context, queue and compiled kernel alive across serial calls.
+// Transfer matrices afresh because the caller may train between calls.
+fn link_program(length)
+    let handle = loaded(0, 0x600280)
+    let test = native_code([0x48,0x85,0xC0,15,0x85])
+    let first = native_word(0)
+    let device = gpu_choose(0)
+    let opened = gpu_open(0)
+    let built = gpu_program(length)
+    write_u32_le(first - 4, built - first)
+
+fn link_bridge(length)
+    let start = put(0, 8192)
+    let stack = native_code([0x53,0x48,0x89,0xE3,0x41,0x54,0x48,0x83,0xE4,0xF0,0x48,0x83,0xEC,64])
+    let buffers = link_buffers(0)
+    let ready = link_program(length)
+    let arguments = gpu_bind(0)
+    let launch = gpu_dispatch(0)
+    let readback = link_receive(0)
+    let releases = for i in 0..3 with done = 0
+        gpu_release(13, 0x600288 + i * 8)
+    native_code([0x4C,0x8B,0x63,0xF8,0x48,0x89,0xDC,0x5B,0x31,0xC0,0xC3])
+
+fn link_server(image: [byte], site)
+    let mode = put(1, 1)
+    let spv_end = product_kernel(2048)
+    let name = write_bytes(7152, "product")
+    let errors = messages(0)
+    let bridge = link_bridge(spv_end - 2048)
+    if (site == 0) + (spv_end > 7096) + (bridge > 12288)
+        fail "Missing GPU primitive or overlapping linker regions."
+    else
+        let end = write_bytes(12288, image)
+        // Terminate every driver thread on both normal exit and trap.
+        let normal = write_byte(12288 + 360, 231)
+        let trap = write_byte(12288 + 390, 231)
+        let target = write_u32_le(12288 + site + 1, 4294967296 - 4096 - site - 5)
+        gpu_elf(end)
+
+fn link_image(n)
+    if (n < 613) + (n > 1036288)
+        fail "Expected a server program."
+    else
+        let image = bytes(get(2), n)
+        if (read_u32_le(image, 0) != 0x464C457F) + (read_u32_le(image, 16) != 0x3E0002) + (read_i64_le(image, 24) != 0x400259) + (read_i64_le(image, 96) != n) + (read_u32_le(image, 359) != 0x3CB8) + (read_u32_le(image, 389) != 0x3CB8)
+            fail "Expected an InsiLang x64 server executable."
+        else
+            link_server(image, link_find(601, n - 612, 0))
+
+// A leading binary byte 1..32 pins this executable to a GPU ordinal.
+// Without it the input starts with the ELF magic byte.
+fn main(n)
+    let id = read(0)
+    let prefix = put(2,(id > 0) * (id <= 32))
+    let selected = put(3,id * prefix)
+    link_image(n - prefix)

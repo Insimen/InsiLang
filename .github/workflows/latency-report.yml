@@ -1,0 +1,35 @@
+name: Latency report admission
+on:
+  pull_request:
+    paths:
+      - tools/latency-report/**
+      - compiler/modules/**
+      - compiler/seeds/**
+      - compiler/core.insi
+      - compiler/targets/wasm.insi
+      - stdlib/native/io.insi
+      - .github/workflows/latency-report.yml
+  push:
+    branches: [main]
+    paths:
+      - tools/latency-report/**
+      - compiler/modules/**
+      - compiler/seeds/**
+      - compiler/core.insi
+      - compiler/targets/wasm.insi
+      - stdlib/native/io.insi
+      - .github/workflows/latency-report.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check locked native and WASI application candidates
+        shell: bash
+        run: bash tools/latency-report/test.sh

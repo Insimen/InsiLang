@@ -1,0 +1,5 @@
+scale_quality(125, 150, 100)
+scale_quality(-125, 150, 100)
+scale_quality(900, 200, 100)
+scale_quality(-900, 200, 100)
+floor_mod(-17, 5)

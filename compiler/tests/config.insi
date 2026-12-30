@@ -1,0 +1,46 @@
+// A and C hash to the same bucket at capacity two. Reuse the final
+// eight scratch slots for a second view and check stale keys disappear.
+fn config_collisions(n)
+    let full = config_index(0, 8, 65528, 2)
+    let first = bytes_equal(config_text(full, "A", "no"), "x")
+    let second = bytes_equal(config_text(full, "C", "no"), "y")
+    let miss = bytes_equal(config_text(full, "E", "none"), "none")
+    let small = config_index(4, 3, 65528, 2)
+    let kept = bytes_equal(config_text(small, "C", "none"), "y")
+    if (first + second + miss + kept != 4) + config_has(small, "A")
+        fail "Setting collision or index reuse failed."
+    else
+        1
+
+fn config_values(table)
+    let name = config_text(table, "service.name", "none")
+    let valid = bytes_equal(name, "api #2=a")
+    let empty = config_text(table, "blank", "not empty")
+    let present = config_has(table, "blank")
+    let missing = config_has(table, "Blank")
+    let flag = config_bool(table, "tls", 0)
+    let off = config_bool(table, "debug", 1)
+    let low = config_int(table, "min-1", 0)
+    let high = config_int(table, "_max", 0)
+    let bad = (low != -9223372036854775808) + (high != 9223372036854775807)
+    if bad + (valid != 1) + len(empty) + (present != 1) + missing + (flag != 1) + off
+        fail "Typed settings or empty string lookup failed."
+    else
+        1
+
+fn config_defaults(table)
+    let fallback = config_text(table, "absent", "hello")
+    let port = config_int(table, "port", -42)
+    let yes = config_bool(table, "enabled", 1)
+    if (bytes_equal(fallback, "hello") == 0) + (port != -42) + (yes != 1)
+        fail "Setting defaults failed."
+    else
+        1
+
+fn main(n)
+    let table = config_read(n)
+    let checks = config_collisions(n) + config_values(table) + config_defaults(table)
+    if checks != 3
+        fail "Missing settings tests."
+    else
+        write_lf(write_bytes(0, "Settings checks passed"))

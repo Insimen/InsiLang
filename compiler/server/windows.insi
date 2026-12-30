@@ -1,0 +1,447 @@
+// Linux x64 and Windows x64 use the same scalar extension ABI.
+fn register(label: [byte], arity)
+    let n = get(8)
+    let room = require((n < 64) * (len(label) <= 6), 7)
+    let keycode = for i in 0..len(label) with result = 0
+        256 * result + at(label, len(label) - i - 1)
+    let name_slot = put(1920 + n * 2, keycode)
+    let place = put(1921 + n * 2, arity * 1048576 + get(2))
+    put(8, n + 1)
+
+fn server_branch(code)
+    let site = two(15,code)
+    let skip = emit(0,4)
+    site
+
+fn back(code, dest)
+    let site = two(15,code)
+    emit(dest - site - 4,4)
+
+// Windows x64 console target. File offsets match RVAs throughout .text.
+fn target_offset(n)
+    4096 + n
+
+fn pe_u16(pos, value)
+    write_le(pos, value, 2)
+
+fn pe_u32(pos, value)
+    write_le(pos, value, 4)
+
+fn pe_name(pos, name: [byte])
+    for i in 0..len(name) with next = pos
+        next + 1 + 0 * send(next, at(name, i))
+
+// Fields omitted here retain their initial zeros, including the timestamp.
+fn pe_headers(raw, rva)
+    let dos = pe_name(0, "MZ")
+    let header = pe_u32(60, 64)
+    let signature = pe_name(64, "PE")
+    let machine = pe_u16(68, 34404)
+    let count = pe_u16(70, 2)
+    let optional = pe_u16(84, 240)
+    let fixed = pe_u16(86, 35)
+    let plus = pe_u16(88, 523)
+    let code = pe_u32(92, raw - 4096)
+    let data = pe_u32(96, 1024)
+    let zero = pe_u32(100, 4194304 - rva - 1024)
+    let start = pe_u32(104, 4697)
+    let text_base = pe_u32(108, 4096)
+    let image = word(112, 4194304)
+    pe_optional(rva)
+
+fn pe_optional(rva)
+    let section = pe_u32(120, 4096)
+    let file = pe_u32(124, 512)
+    let system = pe_u16(128, 6)
+    let required = pe_u16(136, 6)
+    let image_size = pe_u32(144, 4194304)
+    let headers = pe_u32(148, 4096)
+    let console = pe_u16(156, 3)
+    let nx = pe_u16(158, 256)
+    let stack = word(160, 2097152)
+    let commit = word(168, 65536)
+    let heap = word(176, 1048576)
+    let heap_commit = word(184, 4096)
+    let directories = pe_u32(196, 16)
+    let imports = pe_u32(pe_u32(208, rva), 40)
+    pe_u32(pe_u32(296, rva + 192), 128)
+
+// .text is executable and read-only. .data includes the IAT and zero-fill.
+fn pe_sections(size, raw, rva)
+    let code = pe_name(328, ".text")
+    // PE sections must be adjacent in virtual memory. Zero-fill the
+    // gap before the fixed import RVA without padding the file.
+    let length = pe_u32(336, rva - 4096)
+    let address = pe_u32(340, 4096)
+    let padded = pe_u32(344, raw - 4096)
+    let offset = pe_u32(348, 4096)
+    let rx = pe_u32(364, 1610612768)
+    let data = pe_name(368, ".data")
+    let span = pe_u32(376, 4194304 - rva)
+    let base = pe_u32(380, rva)
+    let stored = pe_u32(384, 1024)
+    let start = pe_u32(388, raw)
+    pe_u32(404, 3221225536)
+
+// A fixed data RVA keeps import addresses independent of program size.
+// Leave space for 15 imports plus a null entry in both tables.
+fn pe_import(raw, rva, index, name: [byte])
+    let offset = 336 + 32 * index
+    let lookup = word(raw + 64 + 8 * index, rva + offset)
+    let thunk = word(raw + 192 + 8 * index, rva + offset)
+    pe_name(raw + offset + 2, name)
+
+fn pe_imports(raw, rva)
+    let lookup = pe_u32(raw, rva + 64)
+    let module = pe_u32(raw + 12, rva + 320)
+    let thunks = pe_u32(raw + 16, rva + 192)
+    let dll = pe_name(raw + 320, "KERNEL32.dll")
+    let handles = pe_import(raw, rva, 0, "GetStdHandle")
+    let input = pe_import(raw, rva, 1, "ReadFile")
+    let output = pe_import(raw, rva, 2, "WriteFile")
+    let done = pe_import(raw, rva, 3, "ExitProcess")
+    let error = pe_import(raw, rva, 4, "GetLastError")
+    let alloc = pe_import(raw, rva, 5, "VirtualAlloc")
+    let free = pe_import(raw, rva, 6, "VirtualFree")
+    pe_files(raw,rva)
+
+fn pe_files(raw, rva)
+    let open = pe_import(raw, rva, 7, "CreateFileA")
+    let size = pe_import(raw, rva, 8, "GetFileSizeEx")
+    let seek = pe_import(raw, rva, 9, "SetFilePointerEx")
+    let map = pe_import(raw, rva, 10, "CreateFileMappingA")
+    let view = pe_import(raw, rva, 11, "MapViewOfFileEx")
+    let close = pe_import(raw, rva, 12, "CloseHandle")
+    let flush = pe_import(raw, rva, 13, "FlushViewOfFile")
+    let sync = pe_import(raw, rva, 14, "FlushFileBuffers")
+    let model = pe_name(raw + 832, "model.ilm")
+    pe_name(raw + 848, "output.ilm")
+
+// Encode fixed x64 instructions from hex pairs. Resolve branches and
+// RIP-relative calls against the final section and import table layout.
+fn pe_digit(c)
+    let value = hex_value(c)
+    if value < 0
+        fail "Invalid Windows runtime encoding."
+    else
+        value
+
+fn pe_code(offset, code: [byte])
+    let count = len(code) / 2
+    if count * 2 != len(code)
+        fail "Incomplete Windows runtime byte."
+    else
+        for i in 0..count with next = target_offset(offset)
+            pe_next(next, pe_digit(at(code, i * 2)) * 16 + pe_digit(at(code, i * 2 + 1)))
+
+fn pe_next(pos, value)
+    pos + 1 + 0 * send(pos, value)
+
+fn pe_api(pos, rva, index)
+    let op = pe_u16(pos, 5631)
+    pe_u32(op, rva + 192 + index * 8 - op - 4)
+
+fn pe_branch(site, label)
+    pe_u32(site, target_offset(label) - site - 4)
+
+// RDI holds bytes remaining, RSI the current pointer and EBP the exit code.
+// Restore RSP before calling any API from a generated function's error path.
+fn pe_output(rva)
+    let buffer = pe_code(143, "89c7be0000700031edb9f5ffffff")
+    let handle = pe_api(pe_code(157, "488b24251000610085ff7447"), rva, 0)
+    let saved = pe_code(175, "4889c3")
+    let args = pe_code(178, "48c7442420000000004889d94889f24189f84c8d4c2428")
+    let output = pe_api(args, rva, 2)
+    let check = pe_branch(pe_code(207, "85c00f84"), 384)
+    let progress = pe_branch(pe_code(215, "8b44242885c00f84"), 384)
+    let advance = pe_branch(pe_code(227, "4801c629c70f82"), 384)
+    let status = pe_code(238, "75c289e9")
+    let done = pe_api(pe_code(242, "488b242510006100"), rva, 3)
+    let guard = pe_code(256, "0f0b")
+    pe_branch(pe_code(384, "b902000000e9"), 242)
+
+// Checked memory layout and argument convention match Linux x64.
+// All error exits bypass stdout. The stderr path receives RSI and EDX.
+fn pe_primitives(entry)
+    let input = pe_code(400, "488b4424084c39e073e60fb68000000010c3")
+    let load = pe_code(418, "488b442408483d0000010073d1488b04c500006200c3")
+    let store = pe_code(448, "488b4c24104881f90000010073b2488b442408488904cd00006200c3")
+    let output = pe_code(480, "488b4c24104881f9000010007392488b442408483dff0000007785888100007000c3")
+    let prefix = pe_code(528, "488b5424084881fa000010000f875effffffbe00007000")
+    let report = pe_branch(pe_code(551, "89d7bd02000000b9f4ffffffe9"), 157)
+    let init = pe_code(576, "4c8dac240000f0ff41be0000000441bf00006a00e9")
+    pe_u32(init, entry - init - 4)
+
+fn finish(size, entry)
+    let raw = (size + 511) / 512 * 512
+    let rva = 0x100000
+    let headers = pe_headers(raw, rva)
+    let sections = pe_sections(size, raw, rva)
+    let imports = pe_imports(raw, rva)
+    let output = pe_output(rva)
+    let primitives = pe_primitives(entry)
+    raw + 1024
+
+fn win(code: [byte])
+    put(2,pe_code(get(2) - 4096,code))
+
+fn api(id)
+    let call = three(255,20,37)
+    emit(0x5000c0 + id * 8,4)
+
+fn win_ok(id)
+    let call = api(id)
+    let test = two(133,192)
+    jump_on(132)
+
+fn win_ptr(id)
+    let call = api(id)
+    let test = three(72,133,192)
+    jump_on(132)
+
+// RBX addresses process state. R12 (stdin size), R13 (stack floor)
+// and R15 (vector cursor) must stay intact through every primitive.
+// Preserve RBP, align the Win64 stack and reserve home and argument space.
+fn win_enter(n)
+    win("554889e54883e4f04883ec40bb00106100")
+
+// Stream stdin into successively committed pages of a reserved range.
+// An extra 64 KiB distinguishes exactly 1 GiB from oversized input.
+fn win_input(n)
+    let stack = win("4883e4f04883ec404889242510006100b9f6ffffff")
+    let handle = api(0)
+    let save = win("4889c34531e4")
+    let reserve = win("b900000010ba0000014041b80020000041b904000000")
+    let region = win_ptr(5)
+    let top = get(2)
+    let commit = win("498d8c2400000010ba0000010041b80010000041b904000000")
+    let pages = win_ptr(5)
+    let read = win("48c7442420000000004889d9498d94240000001041b8000001004c8d4c2428")
+    let input = api(1)
+    let success = two(133,192)
+    let counted = server_branch(133)
+    let last = api(4)
+    let pipe = three(131,248,109)
+    win_eof(server_branch(132),counted,top)
+
+fn win_eof(pipe,counted,top)
+    let eof = three(131,248,38)
+    let valid = jump_on(133)
+    let end = byte(233)
+    let pending = emit(0,4)
+    let ok = target(counted,get(2))
+    let read = win("8b44242885c0")
+    let complete = server_branch(132)
+    let size = win("4901c44181fc00000040")
+    let again = back(134,top)
+    let failed = jump_on(135)
+    let done = target(pipe,get(2))
+    let limit = target(end,get(2))
+    let full = target(complete,get(2))
+    let call = win("4154e8")
+    let displacement = emit(0,4)
+    win_done(target(call,target_offset(576)))
+
+// A mapped prefix ends on a 64 KiB allocation boundary. Persist any
+// partial final block from the anonymous tail before publishing stdout.
+fn win_done(n)
+    let restore = win("488b242510006100bb001061004889434048837b2000")
+    let readonly = server_branch(132)
+    let base = win("488b0b488b53284885d2")
+    let empty = server_branch(132)
+    let flushed = win_ok(13)
+    let tail = target(empty,get(2))
+    let saved = win_tail(2)
+    let file = win("488b4b10")
+    let synced = win_ok(14)
+    let done = target(readonly,get(2))
+    let size = win("488b4340483d00001000")
+    let valid = jump_on(135)
+    let site = byte(233)
+    emit(target_offset(143) - site - 4,4)
+
+// R14 = file handle, RSI = address, RDI = byte count. Retry partial
+// transfers and keep each Win32 request at or below one MiB.
+fn win_transfer(id)
+    let test = win("4885ff")
+    let done = server_branch(132)
+    let top = get(2)
+    let args = win("4c89f14889f241b8000010004c39c74c0f42c74c8d4c243848c744242000000000")
+    let call = win_ok(id)
+    let progress = win("8b44243885c0")
+    let valid = jump_on(132)
+    let advance = win("4801c64829c7")
+    let failed = jump_on(130)
+    let more = back(133,top)
+    target(done,get(2))
+
+fn win_seek(n)
+    let args = win("4c8b73104c89f14531c04531c9")
+    win_ok(9)
+
+fn win_tail(id)
+    let args = win("488b5328488b334801d6488b7b484829d7")
+    let empty = server_branch(132)
+    let seek = win_seek(0)
+    let io = win_transfer(id)
+    target(empty,get(2))
+
+// The Win32 file interface has two distinct paths in a private working
+// directory. Input opens an existing file. Output always uses CREATE_NEW.
+fn win_open(output)
+    let handle = 16 + output * 32
+    let test = four(72,131,123,handle)
+    let zero = byte(0)
+    let ready = server_branch(133)
+    let args = win_arguments(output)
+    let open = api(7)
+    let minus = win("4883f8ff")
+    let valid = jump_on(132)
+    let save = four(72,137,67,handle)
+    let size = win_measure(output)
+    target(ready,get(2))
+
+fn win_arguments(output)
+    let attrs = win("4531c948c74424288000000048c744243000000000")
+    if output
+        win("b950035000ba000000404531c048c744242001000000")
+    else
+        win("b9400350008b5320c1e21e0fbaea1f41b80100000048c744242003000000")
+
+fn win_measure(output)
+    if output
+        get(2)
+    else
+        let args = win("4889c1488d5318")
+        win_ok(8)
+
+fn win_info(n)
+    let size = register("fsize",1)
+    let fd = win("48837c240803")
+    let valid = jump_on(133)
+    let frame = win_enter(0)
+    let file = win_open(0)
+    win("488b4318c9c3")
+
+fn win_pread(n)
+    let pread = register("pread",4)
+    let frame = win_enter(0)
+    let fd = win("48837d2803")
+    let valid = jump_on(133)
+    let count = win("488b7d104881ff00000800")
+    let length = jump_on(135)
+    let slot = win("488b75184881fe00000100")
+    let dest = jump_on(135)
+    let range = win("488d34f500006200488d043e483d00006a00")
+    let bounds = jump_on(135)
+    let open = win_open(0)
+    let offset = win("488b5520")
+    let seek = win_seek(0)
+    let read = win_transfer(1)
+    win("31c0c9c3")
+
+fn win_dump(n)
+    let dump = register("dump",3)
+    let fd = win("48837c241804")
+    let valid = jump_on(133)
+    let range = num_range(8,0)
+    let frame = win_enter(0)
+    let args = win("4889fe488d3c8d00000000")
+    let file = win_open(1)
+    let handle = win("4c8b7330")
+    let data = win_transfer(2)
+    win("31c0c9c3")
+
+// Each arena uses contiguous four-byte lanes. Process state at 0x611000
+// contains base, total lanes, input handle, input length, write flag,
+// mapped bytes and the separate output handle in successive 64-bit words.
+fn win_fresh(n)
+    let frame = win_enter(n)
+    let test = win("48833b00")
+    jump_on(133)
+
+fn win_memory(n)
+    let anon = register("arena",1)
+    let first = win_fresh(0)
+    let lanes = win("488b551031c0")
+    let skip = byte(233)
+    let end = emit(0,4)
+    let file = register("mapf",2)
+    let fresh = win_fresh(0)
+    let args = win("488b45104883f801")
+    let known = jump_on(135)
+    let mode = win("488943204885c0")
+    let readonly = server_branch(132)
+    let handle = win("488b4b104885c9")
+    let unused = server_branch(132)
+    let close = win_ok(12)
+    let clear = win("48c7431000000000")
+    win_layout(readonly,unused,skip)
+
+fn win_layout(readonly,unused,skip)
+    let have = target(readonly,get(2))
+    let ready = target(unused,get(2))
+    let file = win_open(0)
+    let args = win("488b5518488b4318a803")
+    let aligned = jump_on(133)
+    let size = win("4889c148c1e92c")
+    let limit = jump_on(133)
+    let common = target(skip,get(2))
+    let extra = win("488943484889d148c1e92a")
+    let valid = jump_on(133)
+    let total = win("488d34904885f6")
+    let positive = jump_on(132)
+    let bytes = win("4889f148c1e90248894b084889c74881e70000ffff48897b28")
+    let empty = server_branch(132)
+    let map = win_mapping(0)
+    win_extra(target(empty,get(2)))
+
+// Find room for file + tensors without committing the file's storage.
+// Release the temporary reservation before placing an exact-address
+// file view. Reject any conflict rather than replacing existing memory.
+fn win_mapping(n)
+    let reserve = win("31c94889f241b80020000041b904000000")
+    let space = win_ptr(5)
+    let args = win("4889034889c131d241b800800000")
+    let released = win_ok(6)
+    // PAGE_READONLY (2) for FILE_MAP_COPY and PAGE_READWRITE (4) for
+    // FILE_MAP_WRITE. Size zero selects the existing file size.
+    let handle = win("488b4b1031d2448b4320478d4400024531c948895424204889542428")
+    let section = win_ptr(10)
+    let view = win("4889c18b5320ffc24531c04531c948897c2420488b034889442428")
+    let base = win_ptr(11)
+    let test = win("483b03")
+    jump_on(133)
+
+fn win_extra(n)
+    let args = win("488b0b4801f94889f24829fa")
+    let none = server_branch(132)
+    let flags = win("41b80030000041b904000000")
+    let base = win_ptr(5)
+    let check = win("4885ff")
+    let prefix = server_branch(133)
+    let store = win("488903")
+    let skip = target(prefix,get(2))
+    let done = target(none,get(2))
+    let tail = win_tail(1)
+    win("488b434848c1e802c9c3")
+
+fn win_io(n)
+    let info = win_info(n)
+    let read = win_pread(n)
+    let memory = win_memory(n)
+    let saved = win_dump(n)
+    let load = register("raw",1)
+    let slot = num_element(8)
+    let value = win("486304b2c3")
+    let store = register("poke",2)
+    let dst = num_element(16)
+    win("488b4424088904b2c3")
+
+fn origin(n)
+    let start = put(2,target_offset(601))
+    let input = win_input(0)
+    let numbers = numeric_init(0)
+    let compact = bf_dot(0)
+    let random = random_init(0)
+    win_io(0)

@@ -1,0 +1,155 @@
+// Three little-endian integers, each with 16 limbs of eight decimal digits.
+// The final 16 slots are reserved for formatting and include powers of ten.
+fn precision_reset(base, places)
+    if (places < 0) + (places > 100)
+        fail "Expected 0 through 100 fractional places."
+    else
+        if (base < 0) + (base > 65472)
+            fail "Expected 64 consecutive scratch slots."
+        else
+            let clear = for i in 0..48 with value = 0
+                put(base + i, 0)
+            for i in 0..8 with power = 1
+                put(base + 48 + i, power) * 10
+
+fn precision_store(slot, value)
+    let carry = value / 100000000
+    let stored = put(slot, value - carry * 100000000)
+    carry
+
+// Write source * factor + extra. Low-to-high order permits in-place updates.
+fn precision_scale(target, source, factor, extra)
+    for i in 0..16 with carry = extra
+        precision_store(target + i, get(source + i) * factor + carry)
+
+fn precision_compare(left, right, lane)
+    let diff = get(left + lane) - get(right + lane)
+    if (diff != 0) + (lane == 0)
+        diff
+    else
+        precision_compare(left, right, lane - 1)
+
+fn precision_difference(slot, amount)
+    let diff = get(slot) - amount
+    let borrow = diff < 0
+    let stored = put(slot, diff + 100000000 * borrow)
+    borrow
+
+// Select the largest digit d with d * (20 * root + d) <= remainder.
+fn precision_trial(base, low_digit, high_digit)
+    if low_digit == high_digit
+        low_digit
+    else
+        let digit = (low_digit + high_digit + 1) / 2
+        let trial = precision_scale(base + 32, base, 20 * digit, digit * digit)
+        if precision_compare(base + 32, base + 16, 15) > 0
+            precision_trial(base, low_digit, digit - 1)
+        else
+            precision_trial(base, digit, high_digit)
+
+fn precision_pair(base, pair)
+    let expanded = precision_scale(base + 16, base + 16, 100, pair)
+    let digit = precision_trial(base, 0, 9)
+    let trial = precision_scale(base + 32, base, 20 * digit, digit * digit)
+    let difference = for i in 0..16 with borrow = 0
+        precision_difference(base + 16 + i, get(base + 32 + i) + borrow)
+    precision_scale(base, base, 10, digit)
+
+fn precision_root(base, value)
+    if value < 100
+        precision_pair(base, value)
+    else
+        let high = value / 100
+        let prefix = precision_root(base, high)
+        precision_pair(base, value - high * 100)
+
+// Keep the integer quotient nonpositive until its magnitude is split into limbs.
+fn precision_integer(base, value)
+    let high = value / 100000000
+    let stored = put(base, high * 100000000 - value)
+    if high == 0
+        stored
+    else
+        precision_integer(base + 1, high)
+
+// For large divisors, ten modular additions avoid forming an overflowing 10*r.
+fn precision_large(base, divisor, term, left, digit, sum)
+    if left == 0
+        let appended = precision_scale(base, base, 10, digit)
+        sum
+    else
+        let gap = divisor - term
+        if sum >= gap
+            precision_large(base, divisor, term, left - 1, digit + 1, sum - gap)
+        else
+            precision_large(base, divisor, term, left - 1, digit, sum + term)
+
+fn precision_step(base, divisor, remainder)
+    if remainder > 922337203685477580
+        precision_large(base, divisor, remainder, 10, 0, 0)
+    else
+        let expanded = 10 * remainder
+        let digit = expanded / divisor
+        let appended = precision_scale(base, base, 10, digit)
+        expanded - digit * divisor
+
+fn precision_digit(base, position)
+    let lane = position / 8
+    let part = get(base + lane) / get(base + 48 + position - lane * 8)
+    48 + part - part / 10 * 10
+
+fn precision_width(base, high, places)
+    if (high == places) + (precision_digit(base, high) != 48)
+        high + 1
+    else
+        precision_width(base, high - 1, places)
+
+fn precision_sign(index, negative, base)
+    if negative
+        let nonzero = for i in 0..16 with total = 0
+            total + get(base + i)
+        if nonzero
+            write_byte(index, 45)
+        else
+            index
+    else
+        index
+
+fn precision_point(index, remaining, places)
+    if remaining == places
+        write_byte(index, 46)
+    else
+        index
+
+fn precision_output(index, base, places, negative, increment)
+    let rounded = precision_scale(base, base, 1, increment)
+    let width = precision_width(base, places + 18, places)
+    let start = precision_sign(index, negative, base)
+    for i in 0..width with cursor = start
+        write_byte(precision_point(cursor, width - i, places), precision_digit(base, width - i - 1))
+
+fn write_sqrt_decimal(index, value, places, base)
+    if value < 0
+        fail "Square root requires a nonnegative value."
+    else
+        let reset = precision_reset(base, places)
+        let whole = precision_root(base, value)
+        let fraction = for i in 0..places with carry = 0
+            precision_pair(base, 0)
+        // (root + 1/2)^2 = root^2 + root + 1/4 and the remainder is integral.
+        let increment = precision_compare(base + 16, base, 15) > 0
+        precision_output(index, base, places, 0, increment)
+
+fn write_quotient_decimal(index, numerator, denominator, places, base)
+    if denominator <= 0
+        fail "Expected a positive denominator."
+    else
+        let reset = precision_reset(base, places)
+        let magnitude = (2 * (numerator < 0) - 1) * numerator
+        let whole = magnitude / denominator
+        let stored = precision_integer(base, whole)
+        let initial = whole * denominator - magnitude
+        let remainder = for i in 0..places with current = initial
+            precision_step(base, denominator, current)
+        let increment = remainder >= denominator - remainder
+        precision_output(index, base, places, numerator < 0, increment)

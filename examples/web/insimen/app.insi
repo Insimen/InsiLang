@@ -1,0 +1,9 @@
+fn main(n)
+    let status = rest_parse(n)
+    if status == 200
+        directory_route(get(65520))
+    else
+        if status == 0
+            0
+        else
+            rest_problem(status)

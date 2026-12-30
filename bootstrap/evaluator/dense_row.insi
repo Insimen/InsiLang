@@ -1,0 +1,26 @@
+fn input_columns(features: [int])
+    len(features)
+
+fn matrix_rows(weights: [int], features: [int])
+    let rows = len(weights) / len(features)
+    if len(weights) == rows * len(features)
+        rows
+    else
+        fail "Flattened weight count must be a multiple of the feature count."
+
+fn raw_row(weights: [int], features: [int], row)
+    let columns = len(features)
+    for column in 0..columns with total = 0
+        total + at(weights, row * columns + column) * at(features, column)
+
+fn nonnegative_row(weights: [int], features: [int], row)
+    if row < 0
+        fail "Row is outside the matrix."
+    else
+        raw_row(weights, features, row) / 100
+
+fn dense_row_hundredths(weights: [int], features: [int], row)
+    if row >= matrix_rows(weights, features)
+        fail "Row is outside the matrix."
+    else
+        nonnegative_row(weights, features, row)

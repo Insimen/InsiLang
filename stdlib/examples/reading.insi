@@ -1,0 +1,6 @@
+fn reading_band(number: [byte]) -> text
+    let value = parse_ascii_int(number)
+    if value < 0
+        "below zero"
+    else
+        "zero or above"

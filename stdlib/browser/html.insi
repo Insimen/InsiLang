@@ -1,0 +1,392 @@
+// Absolute source offsets. Four scalar words per node grow up from
+// slot 8200. Two words per attribute grow down from slot 65536.
+// 8192 count, 8193 limit, 8194 open element, 8195 depth, 8196 attr top.
+fn html_pair(start, end)
+    start * 2147483648 + end
+
+fn html_offset(pair)
+    pair / 2147483648
+
+fn html_stop(pair)
+    pair - html_offset(pair) * 2147483648
+
+fn html_view(pair) -> [byte]
+    if pair <= 0
+        bytes(0,0)
+    else
+        let start = html_offset(pair)
+        bytes(start,html_stop(pair) - start)
+
+fn html_byte(pos)
+    if (pos < 0) + (pos >= get(8193))
+        -1
+    else
+        read(pos)
+
+fn html_space(c)
+    (c == 32) + (c == 9) + (c == 10) + (c == 12) + (c == 13)
+
+fn html_letter(c)
+    let lower = view_lower(c)
+    (lower >= 97) * (lower <= 122)
+
+fn html_slot(id)
+    if (id < 1) + (id > get(8192))
+        fail "Invalid HTML node."
+    else
+        8196 + 4 * id
+
+fn html_count(n)
+    get(8192)
+
+fn html_kind(id)
+    let pair = get(html_slot(id))
+    (pair > 0) + 2 * (pair < 0)
+
+fn html_name(id) -> [byte]
+    html_view(get(html_slot(id)))
+
+fn html_parent(id)
+    get(html_slot(id) + 1) / 65536
+
+fn html_last(id)
+    let info = get(html_slot(id) + 1)
+    info - info / 65536 * 65536
+
+fn html_first(id)
+    (id + 1) * (html_last(id) > id)
+
+fn html_next(id)
+    let parent = html_parent(id)
+    if parent == 0
+        0
+    else
+        let next = html_last(id) + 1
+        next * (next <= html_last(parent))
+
+fn html_add(pair, attr, flags)
+    let index = get(8192) + 1
+    let base = 8196 + 4 * index
+    if base + 4 > get(8196)
+        fail "HTML node and attribute capacity exceeded."
+    else
+        let kind = put(base,pair)
+        let parent = put(base + 1,get(8194) * 65536 + index)
+        let props = put(base + 2,attr)
+        let meta = put(base + 3,flags)
+        put(8192,index)
+
+fn html_prop(id, name: [byte])
+    let packed = get(html_slot(id) + 2)
+    let top = packed / 256
+    let count = packed - top * 256
+    for i in 0..count with pair = 0
+        html_match_prop(top - 2 * i - 2,name,pair)
+
+fn html_match_prop(pos, name: [byte], previous)
+    if previous
+        previous
+    else
+        if ascii_equal(html_view(get(pos)),name)
+            get(pos + 1)
+        else
+            0
+
+fn html_has(id, name: [byte])
+    html_prop(id,name) != 0
+
+fn html_attr(id, name: [byte]) -> [byte]
+    html_view(html_prop(id,name))
+
+fn html_attr_start(id, name: [byte])
+    let pair = html_prop(id,name)
+    html_offset(pair) - (pair == 0)
+
+// Short runs use folds. Bisect longer intervals for bounded stack depth.
+fn html_accept(c, mode)
+    if mode == 0
+        html_space(c)
+    else
+        if mode == 1
+            html_letter(c) + (c >= 48) * (c <= 57) + (c == 45) + (c == 58) + (c == 95)
+        else
+            if mode == 2
+                (html_space(c) + (c == 62) + (c == 47) + (c == 61) + (c == 60)) == 0
+            else
+                (html_space(c) + (c == 62)) == 0
+
+fn html_run(pos, end, mode)
+    if end - pos <= 16
+        for i in 0..end - pos with cursor = pos
+            cursor + (pos + i == cursor) * html_accept(read(pos + i),mode)
+    else
+        let mid = pos + (end - pos) / 2
+        let first = html_run(pos,mid,mode)
+        if first == mid
+            html_run(mid,end,mode)
+        else
+            first
+
+fn html_skip(pos)
+    if html_space(html_byte(pos))
+        html_run(pos,get(8193),0)
+    else
+        pos
+
+fn html_beyond(pos, c)
+    let end = get(8193)
+    if pos >= end
+        end
+    else
+        let mark = view_search(bytes(0,end),pos,end,c)
+        mark + (mark < end)
+
+fn html_attribute(start, end, a, b)
+    let slot = get(8196) - 2
+    if slot < 8200 + 4 * (get(8192) + 1)
+        fail "HTML attributes exceed available space."
+    else
+        let key = put(slot,html_pair(start,end))
+        let value = put(slot + 1,html_pair(a,b))
+        put(8196,slot)
+
+fn html_value(start, end, pos)
+    let c = html_byte(pos)
+    if (c == 34) + (c == 39)
+        let next = html_beyond(pos + 1,c)
+        let stop = next - (next > pos + 1) * (html_byte(next - 1) == c)
+        let quoted = html_attribute(start,end,pos + 1,stop)
+        next
+    else
+        let last = html_run(pos,get(8193),3)
+        let plain = html_attribute(start,end,pos,last)
+        last
+
+fn html_field(start, stop)
+    let pos = html_skip(stop)
+    if html_byte(pos) == 61
+        html_value(start,stop,html_skip(pos + 1))
+    else
+        let flag = html_attribute(start,stop,stop,stop)
+        pos
+
+fn html_attrs(pos, fields)
+    let start = html_skip(pos)
+    let c = html_byte(start)
+    if (c == -1) + (c == 62)
+        start + (c == 62)
+    else
+        if fields >= 128
+            fail "Too many attributes on an HTML tag."
+        else
+            let end = html_run(start,get(8193),2)
+            if start == end
+                html_attrs(start + 1,fields + 1)
+            else
+                html_attrs(html_field(start,end),fields + 1)
+
+fn html_void(tag: [byte])
+    let media = ascii_equal(tag,"img") + ascii_equal(tag,"br") + ascii_equal(tag,"hr") + ascii_equal(tag,"wbr")
+    let links = ascii_equal(tag,"area") + ascii_equal(tag,"base") + ascii_equal(tag,"link") + ascii_equal(tag,"meta")
+    let form = ascii_equal(tag,"input") + ascii_equal(tag,"embed") + ascii_equal(tag,"col")
+    media + links + form + ascii_equal(tag,"param") + ascii_equal(tag,"source") + ascii_equal(tag,"track")
+
+fn html_block(tag: [byte])
+    let groups = ascii_equal(tag,"div") + ascii_equal(tag,"p") + ascii_equal(tag,"article") + ascii_equal(tag,"section")
+    let lists = ascii_equal(tag,"li") + ascii_equal(tag,"ul") + ascii_equal(tag,"ol") + ascii_equal(tag,"dl")
+    let parts = ascii_equal(tag,"main") + ascii_equal(tag,"header") + ascii_equal(tag,"footer") + ascii_equal(tag,"nav")
+    let rows = ascii_equal(tag,"table") + ascii_equal(tag,"tr") + ascii_equal(tag,"td") + ascii_equal(tag,"th")
+    let other = ascii_equal(tag,"br") + ascii_equal(tag,"hr") + ascii_equal(tag,"pre") + ascii_equal(tag,"blockquote")
+    let head = ascii_equal(tag,"h1") + ascii_equal(tag,"h2") + ascii_equal(tag,"h3")
+    let sub = ascii_equal(tag,"h4") + ascii_equal(tag,"h5") + ascii_equal(tag,"h6")
+    let side = ascii_equal(tag,"aside") + ascii_equal(tag,"form") + ascii_equal(tag,"figure") + ascii_equal(tag,"address")
+    groups + lists + parts + rows + other + head + sub + side + ascii_equal(tag,"dt") + ascii_equal(tag,"dd")
+
+fn html_raw(tag: [byte])
+    let blind = ascii_equal(tag,"iframe") + ascii_equal(tag,"noembed") + ascii_equal(tag,"noframes")
+    let content = ascii_equal(tag,"title") + ascii_equal(tag,"textarea")
+    blind + ascii_equal(tag,"script") + ascii_equal(tag,"style") + 2 * content
+
+fn html_pop(id)
+    let parent = html_parent(id)
+    let end = put(html_slot(id) + 1,parent * 65536 + get(8192))
+    let current = put(8194,parent)
+    put(8195,get(8195) - 1)
+
+fn html_close(id)
+    if (id >= 1) * (get(8194) >= id)
+        let up = html_pop(get(8194))
+        html_close(id)
+    else
+        0
+
+fn html_ancestor(id, tag: [byte])
+    if id <= 1
+        0
+    else
+        if ascii_equal(html_name(id),tag)
+            id
+        else
+            html_ancestor(html_parent(id),tag)
+
+fn html_implied(tag: [byte], open: [byte], block)
+    let p = ascii_equal(open,"p") * block
+    let li = ascii_equal(open,"li") * ascii_equal(tag,"li")
+    let opt = ascii_equal(open,"option") * ascii_equal(tag,"option")
+    let def = (ascii_equal(open,"dt") + ascii_equal(open,"dd")) * (ascii_equal(tag,"dt") + ascii_equal(tag,"dd"))
+    let row = ascii_equal(open,"tr") * ascii_equal(tag,"tr")
+    let cell = (ascii_equal(open,"td") + ascii_equal(open,"th")) * (ascii_equal(tag,"td") + ascii_equal(tag,"th"))
+    let body = ascii_equal(open,"head") * ascii_equal(tag,"body")
+    if p + li + opt + def + row + cell + body
+        html_pop(get(8194))
+    else
+        0
+
+fn html_chars(start, end)
+    if start < end
+        let id = html_add(0 - html_pair(start,end),0,0)
+        end
+    else
+        end
+
+// Comments and raw text use a delimiter scan, never recursive markup.
+fn html_raw_end(pos, tag: [byte])
+    let end = pos + len(tag)
+    if end >= get(8193)
+        0
+    else
+        let c = read(end)
+        (html_space(c) + (c == 62) + (c == 47)) * ascii_equal(bytes(pos,len(tag)),tag)
+
+fn html_raw_test(pos, tag: [byte], prev)
+    if prev > -1
+        prev
+    else
+        if len(tag) == 0
+            if (read(pos) == 62) * (read(pos - 1) == 45) * (read(pos - 2) == 45)
+                pos + 1
+            else
+                -1
+        else
+            if (read(pos) == 60) * (html_byte(pos + 1) == 47)
+                if html_raw_end(pos + 2,tag)
+                    pos
+                else
+                    -1
+            else
+                -1
+
+fn html_raw_stop(pos, count, tag: [byte])
+    if count <= 64
+        for i in 0..count with stop = -1
+            html_raw_test(pos + i,tag,stop)
+    else
+        let half = count / 2
+        let first = html_raw_stop(pos,half,tag)
+        if first < 0
+            html_raw_stop(pos + half,count - half,tag)
+        else
+            first
+
+fn html_open(id, pos, tag: [byte], raw)
+    if html_void(tag)
+        pos
+    else
+        let current = put(8194,id)
+        let depth = put(8195,get(8195) + 1)
+        if depth > 128
+            fail "Too many nested HTML elements."
+        else
+            if raw
+                let close = html_raw_stop(pos,get(8193) - pos,tag)
+                if close < 0
+                    html_chars(pos,get(8193))
+                else
+                    html_chars(pos,close)
+            else
+                pos
+
+fn html_start(pos)
+    let end = html_run(pos,get(8193),1)
+    let tag = bytes(pos,end - pos)
+    let top = get(8196)
+    let next = html_attrs(end,0)
+    let count = (top - get(8196)) / 2
+    let block = html_block(tag)
+    let done = html_implied(tag,html_name(get(8194)),block)
+    let raw = html_raw(tag)
+    let skip = (raw == 1) + ascii_equal(tag,"head") + ascii_equal(tag,"template") + ascii_equal(tag,"title")
+    let id = html_add(html_pair(pos,end),top * 256 + count,block)
+    let hidden = html_has(id,"hidden")
+    let flags = put(html_slot(id) + 3,block + 2 * ((skip + hidden) > 0))
+    html_open(id,next,tag,raw)
+
+fn html_finish_tag(pos)
+    let end = html_run(pos,get(8193),1)
+    let match = html_ancestor(get(8194),bytes(pos,end - pos))
+    let close = html_close(match)
+    html_beyond(end,62)
+
+fn html_declaration(pos)
+    if (html_byte(pos) == 45) * (html_byte(pos + 1) == 45)
+        let end = html_raw_stop(pos + 2,get(8193) - pos - 2,"")
+        if end < 0
+            get(8193)
+        else
+            end
+    else
+        html_beyond(pos,62)
+
+fn html_plain(pos)
+    let end = get(8193)
+    let next = view_search(bytes(0,end),pos + 1,end,60)
+    html_chars(pos,next)
+
+fn html_token(pos)
+    if read(pos) != 60
+        html_plain(pos)
+    else
+        let next = html_byte(pos + 1)
+        if html_letter(next)
+            html_start(pos + 1)
+        else
+            if (next == 47) * html_letter(html_byte(pos + 2))
+                html_finish_tag(pos + 2)
+            else
+                if (next == 33) + (next == 63)
+                    html_declaration(pos + 2)
+                else
+                    html_plain(pos)
+
+fn html_step(i, cursor)
+    if i == cursor
+        html_token(i)
+    else
+        cursor
+
+fn html_walk(start, count, cursor)
+    if count <= 256
+        for i in 0..count with next = cursor
+            html_step(start + i,next)
+    else
+        let half = count / 2
+        let next = html_walk(start,half,cursor)
+        html_walk(start + half,count - half,next)
+
+fn html_parse(start, count)
+    if (start < 0) + (count < 0) + (count > 1048576) + (start > 1073741824 - count)
+        fail "Invalid HTML document range."
+    else
+        let data = bytes(start,count)
+        if (utf8_valid(data) == 0) + (view_search(data,0,count,0) < count)
+            fail "Expected UTF-8 HTML without NUL."
+        else
+            let clear = for i in 0..8 with done = 0
+                put(8192 + i,0)
+            let end = put(8193,start + count)
+            let top = put(8196,65536)
+            let doc = html_add(0,0,0)
+            let root = put(8194,doc)
+            let scanned = html_walk(start,count,start)
+            let closed = html_close(doc)
+            doc

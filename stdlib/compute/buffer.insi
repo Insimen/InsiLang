@@ -1,0 +1,20 @@
+// Split portable folds to respect the 256-iteration bound.
+fn events_scan(data: [byte], first, count, fine)
+    if count <= 256
+        if fine
+            for i in 0..count with bad = 0
+                bad + events_fine(data,(first + i) * 8)
+        else
+            for i in 0..count with bad = 0
+                bad + events_coarse(data,(first + i) * 8)
+    else
+        let half = count / 2
+        let bad = events_scan(data,first,half,fine)
+        bad + events_scan(data,first + half,count - half,fine)
+
+fn events_analyze(data: [byte], groups, workers, lo, hi, slow)
+    let rows = len(data) / 8
+    if rows * 8 != len(data)
+        -1
+    else
+        events_run(data,rows,groups,workers,lo,hi,slow)

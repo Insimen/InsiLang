@@ -1,0 +1,46 @@
+fn check_field(value)
+    if value * value > 999 * 999
+        fail "Each model field must be between -999 and 999."
+    else
+        0
+
+fn check_model(model: [int])
+    for lane in 0..len(model) with errors = (len(model) - 5) * (len(model) - 5)
+        errors + check_field(at(model, lane))
+
+fn unsigned_word(value)
+    if value < 0
+        value + 4294967296
+    else
+        value
+
+fn constant(model: [int], index)
+    if check_model(model) != 0
+        fail "Expected exactly five model fields."
+    else
+        unsigned_word(at(model, index))
+
+fn pair(low, high) -> i64le
+    low + 4294967296 * high
+
+fn compare(model: [int]) -> i64le
+    let other_arm = 88
+    let next = 70
+    let branch = 125 + 256 * (other_arm - next) - 65536 * 28570
+    constant(model, 0) + 4294967296 * branch
+
+fn product(model: [int], arm) -> i64le
+    let multiply = 12609864
+    let add_prefix = 1207959552
+    if arm * (arm - 1) != 0
+        fail "Expected arm 0 or 1."
+    else
+        multiply + 16777216 * constant(model, 1 + 2 * arm) + 4294967296 * add_prefix
+
+fn add_return(model: [int], arm) -> i64le
+    let return_byte = 195 * 1099511627776
+    let padding = -28570 * 281474976710656
+    if arm * (arm - 1) != 0
+        fail "Expected arm 0 or 1."
+    else
+        5 + 256 * constant(model, 2 + 2 * arm) + return_byte + padding * (1 - arm)

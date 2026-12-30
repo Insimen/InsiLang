@@ -1,0 +1,44 @@
+// Schema for two required URL query fields, no allocation or decoding.
+// Keys are literal and case-sensitive; callers separately validate each value.
+// Decoded/Unicode form submissions belong to the general query module instead.
+fn pair_key(data: [byte], start, end, name: [byte])
+    let eq = find8(data, start, end, 61)
+    eq > start && eq < end && same8(bytes(start, eq - start), name, 0)
+
+// Return 0 on success; 400 for missing, empty, duplicate or unknown fields,
+// more than two fields, or out-of-budget queries. No values are cached.
+fn pair_check(first: [byte], second: [byte])
+    let start = get(65523)
+    let stop = get(65524)
+    if stop - start > 256 || stop <= start || text_is(first, second)
+        400
+    else
+        let data = bytes(0, stop)
+        let split = find8(data, start, stop, 38)
+        if split == start || split + 1 >= stop
+            400
+        else
+            let tail = split + 1
+            let eq1 = find8(data, start, split, 61)
+            let eq2 = find8(data, tail, stop, 61)
+            let seen = (pair_key(data, start, split, first) && pair_key(data, tail, stop, second)) || (pair_key(data, start, split, second) && pair_key(data, tail, stop, first))
+            if seen && eq1 + 1 < split && eq2 + 1 < stop && find8(data, tail, stop, 38) == stop
+                0
+            else
+                400
+
+// Call only after pair_check. Uses bytes in the immutable request, not a copy.
+fn pair_value(name: [byte]) -> [byte]
+    let start = get(65523)
+    let stop = get(65524)
+    let data = bytes(0, stop)
+    let split = find8(data, start, stop, 38)
+    if pair_key(data, start, split, name)
+        let begin = find8(data, start, split, 61) + 1
+        bytes(begin, split - begin)
+    else
+        if split < stop && pair_key(data, split + 1, stop, name)
+            let begin = find8(data, split + 1, stop, 61) + 1
+            bytes(begin, stop - begin)
+        else
+            bytes(0, 0)

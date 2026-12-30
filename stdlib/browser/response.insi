@@ -1,0 +1,217 @@
+// One complete HTTP/1.1 200 response for a GET. The caller supplies the
+// exact wire length and handles transport closure. Scratch slots 6000..6003
+// hold the framing mode, content coding, connection mode and body cursor.
+fn browser_cap(n, limit)
+    if n < limit
+        n
+    else
+        limit
+
+fn browser_line(data: [byte], start, end)
+    if start + 2 > end
+        fail "Missing HTTP line."
+    else
+        let stop = view_search(data,start,end,13)
+        if stop + 2 > end
+            fail "Missing HTTP line ending or line too long."
+        else
+            if read(stop + 1) != 10
+                fail "Expected HTTP CRLF."
+            else
+                stop
+
+fn browser_space(c)
+    (c == 9) + (c == 32)
+
+fn browser_token(c)
+    let lower = view_lower(c)
+    if (lower >= 97) * (lower <= 122) + (c >= 48) * (c <= 57)
+        1
+    else
+        let symbols = "!#$%&'*+-.^_`|~"
+        view_search(symbols,0,len(symbols),c) < len(symbols)
+
+fn browser_invalid(c, name)
+    if name
+        browser_token(c) == 0
+    else
+        (c < 32) * (c != 9) + (c > 126)
+
+fn browser_bad(start, count, name)
+    let data = bytes(start,count)
+    if name == 0 && span8(data,0,count,32,126) == count
+        0
+    else
+        for i in 0..count with bad = 0
+            bad + browser_invalid(at(data,i),name)
+
+// Walk optional whitespace in bounded blocks from either edge.
+fn browser_trim(start, end, right)
+    let pos = start + right * (end - start)
+    let step = 1 - 2 * right
+    if start == end || browser_space(read(pos - right)) == 0
+        pos
+    else
+        if start + 1 == end || browser_space(read(pos + step - right)) == 0
+            pos + step
+        else
+            let size = browser_cap(end - start,256)
+            let next = for i in 2..size with cursor = pos + 2 * step
+                cursor + step * (cursor == pos + step * i) * browser_space(read(pos + step * i - right))
+            if (size < end - start) * (next == pos + step * size)
+                browser_trim(start + size * (1 - right),end - size * right,right)
+            else
+                next
+
+// Framing is -1 for close, -2 for chunked or a nonnegative byte count.
+// Reject duplicates even when the two values are identical.
+fn browser_framing(value: [byte], transfer)
+    if get(6000) != -1
+        fail "Conflicting or duplicate HTTP framing."
+    else
+        if transfer
+            if ascii_equal(value,"chunked")
+                put(6000,-2)
+            else
+                fail "Unsupported transfer coding."
+        else
+            let size = decimal_up_to(value,65536)
+            if size < 0
+                fail "Invalid response Content-Length."
+            else
+                put(6000,size)
+
+fn browser_connection(value: [byte])
+    let mode = ascii_equal(value,"close") + 2 * ascii_equal(value,"keep-alive")
+    if get(6002) + (mode == 0)
+        fail "Unsupported or duplicate Connection field."
+    else
+        put(6002,mode)
+
+fn browser_header(key: [byte], value: [byte])
+    if ascii_equal(key,"Content-Length")
+        browser_framing(value,0)
+    else
+        if ascii_equal(key,"Transfer-Encoding")
+            browser_framing(value,1)
+        else
+            if ascii_equal(key,"Content-Encoding")
+                if get(6001) + (ascii_equal(value,"identity") == 0)
+                    fail "Expected uncompressed response content."
+                else
+                    put(6001,1)
+            else
+                if ascii_equal(key,"Connection")
+                    browser_connection(value)
+                else
+                    if ascii_equal(key,"Trailer") + ascii_equal(key,"Upgrade") + ascii_equal(key,"Proxy-Connection") + ascii_equal(key,"Content-Range")
+                        fail "Unsupported response header."
+                    else
+                        0
+
+fn browser_field(data: [byte], start, end)
+    let colon = view_search(data,start,end,58)
+    if (colon == start) + (colon == end) + browser_bad(start,colon - start,1)
+        fail "Invalid HTTP header name."
+    else
+        if browser_bad(colon + 1,end - colon - 1,0)
+            fail "Invalid HTTP header value."
+        else
+            let a = browser_trim(colon + 1,end,0)
+            let b = browser_trim(a,end,1)
+            browser_header(bytes(start,colon - start),bytes(a,b - a))
+
+fn browser_fields(data: [byte], start, limit, count)
+    let end = browser_line(data,start,limit)
+    if start == end
+        end + 2
+    else
+        if count >= 64
+            fail "Too many response headers."
+        else
+            let field = browser_field(data,start,end)
+            browser_fields(data,end + 2,limit,count + 1)
+
+fn browser_hex(c)
+    let lower = view_lower(c)
+    if (c >= 48) * (c <= 57)
+        c - 48
+    else
+        if (lower >= 97) * (lower <= 102)
+            lower - 87
+        else
+            fail "Invalid chunk size or unsupported chunk extension."
+
+fn browser_hex_step(previous, c)
+    if previous > 4096
+        fail "Chunk size exceeds capacity."
+    else
+        previous * 16 + browser_hex(c)
+
+fn browser_chunk_data(data: [byte], start, count)
+    let end = start + count
+    if end + 2 > len(data)
+        fail "Truncated HTTP chunk."
+    else
+        if (read(end) != 13) + (read(end + 1) != 10)
+            fail "Missing chunk delimiter or unsupported trailer."
+        else
+            if count
+                let next = copy8(get(6003),bytes(start,count))
+                let cursor = put(6003,next)
+                end + 2
+            else
+                if end + 2 == len(data)
+                    0
+                else
+                    fail "Trailing bytes after final chunk."
+
+fn browser_chunk(data: [byte], start)
+    if start == 0
+        0
+    else
+        let end = browser_line(data,start,browser_cap(len(data),start + 18))
+        if end == start
+            fail "Missing HTTP chunk size."
+        else
+            let count = for i in 0..end - start with size = 0
+                browser_hex_step(size,read(start + i))
+            browser_chunk_data(data,end + 2,count)
+
+// Each nonempty chunk advances at least six bytes. Group calls to keep
+// stack use bounded even for a response made of single-byte chunks.
+fn browser_chunks(data: [byte], start)
+    let budget = browser_cap(1 + (len(data) - start) / 6,256)
+    let next = for i in 0..budget with cursor = start
+        browser_chunk(data,cursor)
+    if next
+        browser_chunks(data,next)
+    else
+        get(6003)
+
+fn browser_content(data: [byte], start)
+    let mode = get(6000)
+    if mode == -2
+        browser_chunks(data,start)
+    else
+        let size = len(data) - start
+        if (mode >= 0) * (size != mode) + (mode == -1) * (get(6002) == 2)
+            fail "Incomplete or ambiguous HTTP response."
+        else
+            copy8(0,bytes(start,size))
+
+fn browser_decode(n)
+    if (n < 17) + (n > 65536)
+        fail "Expected one HTTP response of at most 65536 bytes."
+    else
+        let data = bytes(0,n)
+        let end = browser_line(data,0,browser_cap(n,1024))
+        if (end < 13) + (text_is(bytes(0,13),"HTTP/1.1 200 ") == 0) + browser_bad(0,end,0)
+            fail "Expected an HTTP/1.1 200 status line."
+        else
+            let framing = put(6000,-1)
+            let encoding = put(6001,0)
+            let connection = put(6002,0)
+            let cursor = put(6003,0)
+            let body = browser_fields(data,end + 2,browser_cap(n,8192),0)
+            browser_content(data,body)

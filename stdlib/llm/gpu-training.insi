@@ -1,0 +1,337 @@
+// FP32 operations for transformer.insi. Use instead of backward.insi.
+// gpu_submit handles tensor math. The host handles constants, indexing,
+// permutations and checkpoint staging. Both inputs are consumed before
+// publishing a result, so in-place operations are safe.
+fn device_max(x, y)
+    if x > y
+        x
+    else
+        y
+
+// Factor workers only form dX. They never need a weight-sized slab.
+fn device_slab(t, d, dim)
+    if get(50) == 1
+        gpu_min(4194304,dim * t)
+    else
+        gpu_min(4194304,dim * device_max(t,d))
+
+// Generation maps once at the longest prefix. Keep this bound monotone
+// even when floor(4194304 / t) drops at a query strip boundary.
+fn device_workspace(t, d, h, dim)
+    let scores = gpu_min(t * t,4194304)
+    let activations = gpu_min(t * d,4194304)
+    if get(24)
+        let slab = put(42,device_slab(t,d,dim))
+        let attention = 7 * t * h + 3 * scores + t
+        let norm = 2 * activations + 2 * t
+        device_max(20 + t,device_max(attention,device_max(norm,2 * slab)))
+    else
+        device_max(3 * t + 2,device_max(4 * t * h + scores,activations + t))
+
+// Share scratch between attention, normalization and dense updates.
+fn lm_workspace(end)
+    let t = get(6)
+    let d = get(0)
+    let h = d / get(1)
+    let dim = device_max(d,device_max(get(2),get(5)))
+    let strip = gpu_min(t,4194304 / t)
+    if get(23) + (get(7) != 1) + (t * h > 4194304)
+        fail "GPU requires FP32, one worker and at most 4194304 lanes per head."
+    else
+        let scalar = put(40,end)
+        let base = put(41,end + 1)
+        let queries = put(43,strip)
+        base + device_workspace(t,d,h,dim)
+
+fn device_op(op, dst, a, b, m, k, n)
+    gpu_submit(dst,b,a,n,k + op * 4294967296,m)
+
+fn device_flat(op, dst, a, b, count)
+    let span = 4194304
+    let stride = span * ((op == 1) + (op == 2) + (op == 5) + (op == 6))
+    for i in 0..(count + span - 1) / span with done = 0
+        device_chunk(op,dst + span * i,a + span * i,b + stride * i,gpu_min(span,count - span * i))
+
+fn device_chunk(op, dst, a, b, count)
+    device_op(op,dst,a,b,1,count,count)
+
+fn device_scale(dst, src, scale, count)
+    let constant = st(get(40),scale)
+    device_flat(3,dst,src,get(40),count)
+
+fn device_shift(dst, src, delta, count)
+    let constant = st(get(40),delta)
+    device_flat(9,dst,src,get(40),count)
+
+fn lm_add(dst, src, count)
+    device_flat(1,dst,dst,src,count)
+
+fn lm_copy(dst, src, count)
+    for i in 0..count with done = 0
+        poke(dst + i,raw(src + i))
+
+fn lm_activate(x, count)
+    device_flat(4,x,x,get(40),count)
+
+fn lm_mask(f, df, count)
+    device_flat(5,df,f,df,count)
+
+fn lm_embed(t, d, x)
+    device_flat(1,x,1024 + get(128 + t) * d,1024 + (get(5) + t) * d,d)
+
+// Repeated token IDs accumulate in time order.
+fn lm_update_embedding(t, g, d)
+    if get(50) == 1
+        device_send(g,d)
+    else
+        let change = device_scale(g,g,get(8),d)
+        let token = lm_add(1024 + get(128 + t) * d,g,d)
+        lm_add(1024 + (get(5) + t) * d,g,d)
+
+fn device_mean(out, a, b, m, k)
+    let product = device_flat(2,get(41),a,b,m * k)
+    let sum = device_op(11,out,get(41),get(40),m,k,1)
+    device_scale(out,out,fdiv(real(1),real(k)),m)
+
+fn device_inverse(out, src, m, k)
+    let average = device_mean(out,src,src,m,k)
+    let epsilon = device_shift(out,out,fdiv(real(1),real(1000000)),m)
+    device_flat(8,out,out,get(40),m)
+
+fn device_normalize(dst, src, m, k)
+    let factor = get(41) + m * k
+    let norm = device_inverse(factor,src,m,k)
+    device_op(12,dst,src,factor,m,k,k)
+
+fn lm_normalize(dst, src, d)
+    let rows = 4194304 / d
+    for i in 0..(get(6) + rows - 1) / rows with done = 0
+        device_normalize(dst + i * rows * d,src + i * rows * d,gpu_min(rows,get(6) - rows * i),d)
+
+// dx += (dy - y * mean(y * dy)) * rsqrt(mean(x * x) + epsilon).
+fn device_residual(x, y, dy, dx, m, k)
+    let span = m * k
+    let tmp = get(41) + span
+    let inverse = tmp + span
+    let mean = inverse + m
+    let norm = device_inverse(inverse,x,m,k)
+    let dot = device_mean(mean,y,dy,m,k)
+    let projected = device_op(12,tmp,y,mean,m,k,k)
+    let residual = device_flat(6,tmp,dy,tmp,span)
+    let gradient = device_op(12,tmp,tmp,inverse,m,k,k)
+    lm_add(dx,tmp,span)
+
+fn lm_residual(x, y, dy, dx, d)
+    let rows = 4194304 / d
+    let span = rows * d
+    for i in 0..(get(6) + rows - 1) / rows with done = 0
+        device_residual(x + i * span,y + i * span,dy + i * span,dx + i * span,gpu_min(rows,get(6) - rows * i),d)
+
+// A target probability can round all the way to zero in FP32. Only on
+// those extreme rows, select a well-represented reference j and recover
+// log p_y = log p_j + (z_y - z_j). Reproject two classifier rows on
+// the device instead of retaining a second copy of all T x V logits.
+fn device_rare(i, v, row, label, labels, t)
+    let ref = for j in 0..v with best = 0
+        device_pick(row,j,best)
+    let prob = poke(labels + t + i,raw(row + ref))
+    let d = get(0)
+    let x = get(18) + i * d
+    let tmp = labels + 3 * t
+    let y = device_op(0,tmp,x,get(14) + label * d,1,d,1)
+    let other = device_op(0,tmp + 1,x,get(14) + ref * d,1,d,1)
+    let delta = device_flat(6,labels + 2 * t + i,tmp,tmp + 1,1)
+    1
+
+fn device_pick(row, j, best)
+    if raw(row + j) > raw(row + best)
+        j
+    else
+        best
+
+fn device_label(i, v, row, labels, t)
+    let label = get(129 + i)
+    let p = raw(row + label)
+    let original = poke(labels + i,p)
+    if p < 0x20000000
+        device_rare(i,v,row,label,labels,t)
+    else
+        let copy = poke(labels + t + i,p)
+        0
+
+fn device_correct(rare, logs, t)
+    if rare
+        lm_add(logs,logs + t,t)
+    else
+        0
+
+// Gather the selected lanes for negative log likelihood and scatter
+// p_label - 1. This avoids a second dense tensor of one-hot labels.
+fn device_labels(v, probs, labels, t)
+    let clean = fzero(labels + 2 * t,t)
+    let gather = for i in 0..t with rare = 0
+        rare + device_label(i,v,probs + v * i,labels,t)
+    let logged = device_flat(7,labels + t,labels + t,get(40),t)
+    let corrected = device_correct(gather,labels + t,t)
+    let gradient = device_shift(labels,labels,real(-1),t)
+    let scatter = for i in 0..t with done = 0
+        poke(probs + v * i + get(129 + i),raw(labels + i))
+    let sum = device_op(11,labels,labels + t,get(40),1,t,1)
+    let average = device_scale(labels,labels,fdiv(real(-1),real(t)),1)
+    ld(labels)
+
+fn lm_cross_entropy(v)
+    let rows = 4194304 / v
+    let t = get(6)
+    let softmax = for i in 0..(t + rows - 1) / rows with done = 0
+        device_op(10,get(20) + i * rows * v,get(20) + i * rows * v,get(40),gpu_min(rows,t - rows * i),v,v)
+    device_labels(v,get(20),get(41),t)
+
+// Pack rectangular views. Only the small activation tiles are transposed.
+fn device_copy(dst, src, m, k, dst_pitch, src_pitch)
+    for i in 0..m with done = 0
+        lm_copy(dst + i * dst_pitch,src + i * src_pitch,k)
+
+fn device_transpose(dst, src, m, k, pitch)
+    for j in 0..k with done = 0
+        device_column(dst + j * m,src + j,m,pitch)
+
+fn device_column(dst, src, count, pitch)
+    for i in 0..count with done = 0
+        poke(dst + i,raw(src + i * pitch))
+
+// dX += dY W, then W += (rate * transpose(dY)) X. Complete every
+// read of a strip of the old W before updating it. Each scratch slab
+// holds at most 4,194,304 lanes even on billion-parameter models.
+fn device_dx(w, dy, dx, m, r, width, pitch)
+    let temp = get(41)
+    let copied = device_copy(temp,dy,m,r,r,pitch)
+    let product = device_op(14,temp + get(42),temp,w,m,r,width)
+    lm_add(dx,temp + get(42),m * width)
+
+fn device_dw(w, dy, x, m, r, width, pitch)
+    let temp = get(41)
+    let transpose = device_transpose(temp,dy,m,r,pitch)
+    let scale = device_scale(temp,temp,get(8),m * r)
+    let product = device_op(14,temp + get(42),temp,x,r,m,width)
+    lm_add(w,temp + get(42),r * width)
+
+fn device_backward(w, x, dy, dx, pitch, width, r)
+    let rows = 4194304 / device_max(width,r)
+    let t = get(6)
+    let count = (t + rows - 1) / rows
+    let input = for i in 0..count * (get(50) != -1) with done = 0
+        device_dx(w,dy + i * rows * pitch,dx + i * rows * width,gpu_min(rows,t - i * rows),r,width,pitch)
+    for i in 0..count * (get(50) != 1) with done = 0
+        device_dw(w,dy + i * rows * pitch,x + i * rows * width,gpu_min(rows,t - i * rows),r,width,pitch)
+
+fn lm_back(w, x, dy, dx, rows, width)
+    let strip = 4194304 / width
+    let factors = device_factors(x,dy,rows,width)
+    for j in 0..(rows + strip - 1) / strip with done = 0
+        device_backward(w + j * strip * width,x,dy + j * strip,dx,rows,width,gpu_min(strip,rows - j * strip))
+
+// Slot 50 selects ordinary SGD (0), emit X and dY (+1) or consume
+// those factors (-1). Only the reducer materializes gradient tiles.
+fn device_factors(x, dy, rows, width)
+    if get(50) == 1
+        let input = device_send(x,width * get(6))
+        device_send(dy,rows * get(6))
+    else
+        0
+
+fn device_send(src, count)
+    let total = for i in 0..count with sum = get(51)
+        sum + raw(src + i)
+    let saved = put(51,total)
+    let length = put(52,get(52) + count)
+    dump(4,src,count)
+
+// Process one head and a strip of query rows. The score matrix is
+// recreated for the reverse pass instead of keeping a quadratic tape.
+// A finite FP32 sentinel suppresses all keys after the query position.
+fn device_mask(p, count)
+    for i in 0..count with done = 0
+        poke(p + i,-8388609)
+
+fn device_scores(q, p, first, count, t, h)
+    let scores = device_op(0,p,q + first * h,q + t * h,count,h,t)
+    let scaled = device_scale(p,p,get(22),count * t)
+    let mask = for i in 0..count with done = 0
+        device_mask(p + i * t + first + i + 1,t - first - i - 1)
+    device_op(10,p,p,get(40),count,t,t)
+
+// The shared head holds Q, K, V, dO, dK, dV and one temporary matrix.
+// Compute dV += P^T dO or dK += dS^T Q for this query strip.
+fn device_outer(dst, tmp, scores, other, transposed, m, t, h)
+    let packed = device_transpose(transposed,scores,m,t,t)
+    let product = device_op(14,tmp,transposed,other,t,m,h)
+    lm_add(dst,tmp,t * h)
+
+// dS = P * (dP - sum(P*dP)) / sqrt(head_width)
+fn device_score_grad(p, dp, tmp, sums, m, t)
+    let product = device_flat(2,tmp,p,dp,m * t)
+    let totals = device_op(11,sums,tmp,get(40),m,t,1)
+    let centered = device_op(13,dp,dp,sums,m,t,t)
+    let diff = device_flat(2,dp,p,dp,m * t)
+    device_scale(dp,dp,get(22),m * t)
+
+fn device_reverse_strip(q, p, dst, first, m, t, h, pitch)
+    let n = t * h
+    let g = q + 3 * n + first * h
+    let tmp = q + 6 * n
+    let dp = p + m * t
+    let aux = dp + m * t
+    let values = device_outer(q + 5 * n,tmp,p,g,aux,m,t,h)
+    let grad = device_op(0,dp,g,q + 2 * n,m,h,t)
+    let ds = device_score_grad(p,dp,aux,aux + m * t,m,t)
+    let keys = device_outer(q + 4 * n,tmp,dp,q + first * h,aux,m,t,h)
+    let query = device_op(14,tmp,dp,q + n,m,t,h)
+    device_copy(dst + first * pitch,tmp,m,h,pitch,h)
+
+fn device_strip(q, dst, first, m, t, h, pitch, reverse)
+    let p = q + (4 + 3 * reverse) * h * t
+    let probs = device_scores(q,p,first,m,t,h)
+    if reverse
+        device_reverse_strip(q,p,dst,first,m,t,h,pitch)
+    else
+        let attention = device_op(14,q + 3 * h * t + first * h,p,q + 2 * h * t,m,t,h)
+        0
+
+fn device_collect(q, dst, d, td, h, t, reverse)
+    if reverse
+        let keys = device_copy(dst + td,q + 4 * t * h,t,h,d,h)
+        device_copy(dst + 2 * td,q + 5 * t * h,t,h,d,h)
+    else
+        device_copy(dst + 3 * td,q + 3 * t * h,t,h,d,h)
+
+fn device_gather(q, src, dst, d, td, h, t, reverse)
+    let pack = for i in 0..3 with done = 0
+        device_copy(q + i * t * h,src + i * td,t,h,h,d)
+    if reverse
+        let clean = fzero(q + 4 * t * h,2 * t * h)
+        device_copy(q + 3 * t * h,dst + 3 * td,t,h,h,d)
+    else
+        0
+
+fn device_head(src, dst, d, td, h, reverse)
+    let q = get(41)
+    let t = get(6)
+    let step = get(43)
+    let packed = device_gather(q,src,dst,d,td,h,t,reverse)
+    let strips = for i in 0..(t + step - 1) / step with done = 0
+        device_strip(q,dst,i * step,gpu_min(step,t - i * step),t,h,d,reverse)
+    device_collect(q,dst,d,td,h,t,reverse)
+
+fn lm_attention(q, d, td, heads)
+    let h = d / heads
+    for i in 0..heads with done = 0
+        device_head(q + i * h,q + i * h,d,td,h,0)
+
+fn lm_attention_grad(q, dq, d, td, heads)
+    let h = d / heads
+    for i in 0..heads with done = 0
+        device_head(q + i * h,dq + i * h,d,td,h,1)
+
+fn lm_clear(dst, count)
+    fzero(dst,count)

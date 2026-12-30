@@ -1,0 +1,193 @@
+// Scalar zero means missing. A valid null has kind 1 and its own node.
+fn json_raw(node) -> [byte]
+    if node
+        bytes(json_start(node), json_end(node) - json_start(node))
+    else
+        bytes(0, 0)
+
+fn json_first(parent)
+    if json_kind(parent) < 6
+        0
+    else
+        let first = parent + 1
+        first * (first < json_after(parent))
+
+// Direct children are array elements or object keys. Each object value
+// immediately follows its key. Step over the value's entire subtree.
+fn json_next(parent, child)
+    if (child <= parent) + (json_kind(parent) < 6)
+        0
+    else
+        let value = child + (json_kind(parent) == 7)
+        let stop = json_after(parent)
+        if value >= stop
+            0
+        else
+            let next = json_after(value)
+            next * (next < stop)
+
+fn json_nth(parent, first, remaining)
+    if (first == 0) + (remaining == 0)
+        first
+    else
+        let count = json_batch(remaining)
+        let next = for i in 0..count with child = first
+            json_next(parent, child)
+        json_nth(parent, next, remaining - count)
+
+fn json_at(parent, index)
+    if (json_kind(parent) != 6) + (index < 0) + (index >= 65536)
+        0
+    else
+        json_nth(parent, json_first(parent), index)
+
+fn json_count_step(parent, state)
+    if state < 65536
+        state
+    else
+        let item = state / 65536
+        let count = state - item * 65536
+        json_next(parent, item) * 65536 + count + 1
+
+fn json_count_batch(parent, state)
+    if state < 65536
+        state
+    else
+        let limit = json_batch(json_after(parent) - state / 65536)
+        let next = for i in 0..limit with pair = state
+            json_count_step(parent, pair)
+        json_count_batch(parent, next)
+
+fn json_count(parent)
+    json_count_batch(parent, json_first(parent) * 65536)
+
+// Compare a decoded scalar to a UTF-8 key or write it to output.
+// Source offset and destination offset share a single loop accumulator.
+fn json_copy_unit(source: [byte], key: [byte], write, state)
+    if state < 0
+        -1
+    else
+        let pos = state / 2097152
+        if pos == len(source) - 1
+            state
+        else
+            let dest = state - pos * 2097152
+            let unit = json_unit(source, pos, at(source, pos))
+            let width = unit / 2097152
+            let scalar = unit - width * 2097152
+            let offset = (pos + width) * 2097152
+            if write
+                offset + write_utf8_scalar(dest, scalar)
+            else
+                if utf8_try_decode(key, dest) == scalar
+                    offset + dest + utf8_width(scalar)
+                else
+                    -1
+
+fn json_copy(source: [byte], key: [byte], write, state, size)
+    let next = for i in 0..size with pair = state
+        json_copy_unit(source, key, write, pair)
+    if next < 0
+        -1
+    else
+        let pos = next / 2097152
+        if pos == len(source) - 1
+            next - pos * 2097152
+        else
+            json_copy(source, key, write, next, 256)
+
+fn json_equals(node, key: [byte])
+    if json_kind(node) != 5
+        0
+    else
+        let raw = json_raw(node)
+        let size = len(raw) - 2
+        if (size < len(key)) + (size > 6 * len(key))
+            0
+        else
+            json_copy(raw, key, 0, 2097152, json_batch(size)) == len(key)
+
+fn write_json_text(index, node)
+    if (json_kind(node) != 5) + (index < 0) + (index > 1048576)
+        fail "Expected a JSON string and output offset."
+    else
+        let raw = json_raw(node)
+        let size = len(raw) - 2
+        json_copy(raw, "", 1, 2097152 + index, json_batch(size))
+
+// Pack the next key and the one matching value into 16 bits each.
+// A duplicate decoded key is ambiguous. Never silently select a value.
+fn json_match_key(parent, key: [byte], state)
+    if state < 65536
+        state
+    else
+        let child = state / 65536
+        let found = state - child * 65536
+        let next = json_next(parent, child) * 65536
+        if json_equals(child, key)
+            if found
+                -1
+            else
+                next + child + 1
+        else
+            next + found
+
+fn json_lookup(parent, key: [byte], state)
+    let slots = json_after(parent) - state / 65536
+    let count = json_batch(slots)
+    let next = for i in 0..count with pair = state
+        json_match_key(parent, key, pair)
+    if next >= 65536
+        json_lookup(parent, key, next)
+    else
+        next * (next > 0)
+
+fn json_key(parent, key: [byte])
+    if json_kind(parent) != 7
+        0
+    else
+        let first = json_first(parent)
+        if first
+            json_lookup(parent, key, first * 65536)
+        else
+            0
+
+// Negative accumulation represents INT64_MIN. Positive 1 means invalid.
+fn json_int_digit(value, digit, negative)
+    if (value > 0) + (digit < 0) + (digit > 9) + (value < -922337203685477580) + (value == -922337203685477580) * (digit > 7 + negative)
+        1
+    else
+        value * 10 - digit
+
+fn json_negative(raw: [byte], negative)
+    if len(raw) > 19 + negative
+        1
+    else
+        for i in negative..len(raw) with n = 0
+            json_int_digit(n, at(raw, i) - 48, negative)
+
+fn json_is_integer(node)
+    if json_kind(node) == 4
+        let raw = json_raw(node)
+        json_negative(raw, at(raw, 0) == 45) <= 0
+    else
+        0
+
+fn json_integer(node, fallback)
+    if json_kind(node) != 4
+        fallback
+    else
+        let raw = json_raw(node)
+        let negative = at(raw, 0) == 45
+        let value = json_negative(raw, negative)
+        if value > 0
+            fallback
+        else
+            value * (2 * negative - 1)
+
+fn json_boolean(node, fallback)
+    let kind = json_kind(node)
+    if (kind == 2) + (kind == 3)
+        kind - 2
+    else
+        fallback

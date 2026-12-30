@@ -1,0 +1,60 @@
+// Pure view operations. Bisect long ranges to keep scalar loops portable.
+fn view_lower(byte)
+    byte + 32 * (byte >= 65) * (byte <= 90)
+
+fn view_mismatch(a: [byte], b: [byte], start, count, fold)
+    if count <= 256
+        for i in 0..count with different = 0
+            different + view_diff(at(a, start + i), at(b, start + i), fold)
+    else
+        let half = count / 2
+        if view_mismatch(a, b, start, half, fold)
+            1
+        else
+            view_mismatch(a, b, start + half, count - half, fold)
+
+fn view_diff(a, b, fold)
+    if fold
+        view_lower(a) != view_lower(b)
+    else
+        a != b
+
+fn text_is(a: [byte], b: [byte])
+    if len(a) == len(b)
+        view_mismatch(a, b, 0, len(a), 0) == 0
+    else
+        0
+
+fn ascii_equal(a: [byte], b: [byte])
+    if len(a) == len(b)
+        view_mismatch(a, b, 0, len(a), 1) == 0
+    else
+        0
+
+// Return the first match or the exclusive upper bound.
+// Keep the public diagnostic. Both paths use the compiler's checked scanner.
+fn view_find(data: [byte], start, end, byte)
+    if (start < 0) + (end < start) + (end > len(data))
+        fail "Invalid search range."
+    else
+        view_search(data, start, end, byte)
+
+fn view_search(data: [byte], start, end, byte)
+    find8(data, start, end, byte)
+
+// Parse a decimal up to a caller-supplied bound, with no overflow trap.
+// A negative result distinguishes a missing or invalid value from zero.
+fn decimal_up_to(data: [byte], maximum)
+    if (maximum < 0) + (len(data) == 0) + (len(data) > 19)
+        -1
+    else
+        let limit = maximum / 10
+        let last = maximum - 10 * limit
+        for i in 0..len(data) with value = 0
+            view_digit(value, at(data, i) - 48, limit, last)
+
+fn view_digit(value, digit, limit, last)
+    if (digit < 0) + (digit > 9) + (value < 0) + (value > limit) + (value == limit) * (digit > last)
+        -1
+    else
+        10 * value + digit

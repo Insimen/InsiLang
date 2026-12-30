@@ -1,0 +1,14 @@
+// Deterministic byte fixture. The one-byte input sets width minus one.
+fn sample_row(row)
+    for col in 0..256 with done = 0
+        sample_byte(row,col)
+
+fn sample_byte(row, col)
+    let value = 17 * col + 13 * row + 3 * col * row + row * col / 7 + col * col
+    send(row * 256 + col,value - value / 256 * 256)
+
+fn main(n)
+    let rows = for row in 0..256 with done = 0
+        sample_row(row)
+    let width = send(0,read(0))
+    65536

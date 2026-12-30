@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head>
+    <meta name=description content="A > B">
+    <TITLE>Insi &amp; Friends</TITLE>
+    <style>p { color: red }</style>
+</head><body>
+<!-- <a href="/absent">not a link</a> -->
+<script>const nope = '<a href="/script">inert</a>'</ScRiPt>
+<main ID="Root" class="page public">
+    <h1>R&amp;D &#x1F680;</h1>
+    <div hidden><a href="/hidden">Skipped</a></div>
+    <ul><li>One<li>Two</ul>
+    <p>A <a class="oldNews active news" HREF='/p?q=1&amp;x=2' href=ignored>link<img alt=" icon" src=x></a>.</p>
+    <template><a href="/template">Also hidden</a></template>
+    <p>Unicode café &#8364; &nbsp; &#xD800; &unknown;</p>
+    <a href=#next>Next</a> <area href=../map alt="Map">
+</main></body></html>

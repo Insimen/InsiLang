@@ -1,0 +1,110 @@
+name: Native record generator
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/records.yml'
+      - 'compiler/records/**'
+      - 'compiler/tests/records-*'
+      - 'compiler/seeds/**'
+      - 'compiler/tools/trim.insi'
+      - 'compiler/core.insi'
+      - 'compiler/targets/**'
+      - 'examples/records/**'
+      - 'stdlib/native/io.insi'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  records:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Generate checked record functions and run native programs
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          tr a-f A-F < "compiler/seeds/$seed.hex" | basenc --base16 --decode > "$seed"
+          grep -F "  $seed" compiler/seeds/SHA256SUMS | sha256sum --check
+          chmod 700 "$seed"
+          ic="./$seed"
+          cat stdlib/native/io.insi compiler/records/records.insi > generator.insi
+          "$ic" < generator.insi > records
+          cat stdlib/native/io.insi compiler/tools/trim.insi | "$ic" > trim
+          chmod 700 records trim
+          ./records < examples/records/inventory.records > generated.insi
+          cat stdlib/native/io.insi generated.insi examples/records/inventory.insi > inventory.insi
+          "$ic" < inventory.insi > inventory
+          ./trim < inventory.insi | "$ic" > small
+          chmod 700 inventory small
+          printf '101\t3\t375\t27\n202\t2\t840\t10\n' > receipt
+          printf '\003\002' | ./inventory | cmp - receipt
+          printf '\003\002' | ./small | cmp - receipt
+          test "$(wc -c < small)" -lt "$(wc -c < inventory)"
+          wc -c records inventory small
+          ./records < compiler/tests/records-layout.records > layout.insi
+          cat layout.insi compiler/tests/records-layout.insi | "$ic" > layout
+          cat layout.insi compiler/tests/records-errors.insi | "$ic" > errors
+          chmod 700 layout errors
+          ./layout < /dev/null | grep -Fx OK
+          reject() {
+            status=0
+            "./$1" > unexpected 2> diagnostic || status=$?
+            test "$status" = 2
+            test ! -s unexpected
+            grep -qF "$2" diagnostic
+          }
+          printf '\001\015' | reject inventory 'Insufficient stock.'
+          for code in {a..d}; do printf %s "$code" | reject errors 'Invalid record region.'; done
+          for code in {e..g}; do printf %s "$code" | reject errors 'Record index out of bounds.'; done
+          for code in h i; do printf %s "$code" | reject errors 'Invalid record count.'; done
+          for code in {j..n}; do printf %s "$code" | reject errors 'Invalid record slot or field value.'; done
+          for code in {o..s}; do printf %s "$code" | reject errors 'Invalid field value.'; done
+          for code in t u; do printf %s "$code" | reject errors 'Record exceeds scratch storage.'; done
+          for schema in '' '// only' 'rec A(a)' 'record A()' 'record B(x,x)' 'record X(a) record X(b)'             'record A(4x)' 'record _A(x)' 'record A_B(x)' 'record A(x: float)' 'record A(a b)'             'record X(a,b,c,d,e,f,g,h)' 'record A(a,)' 'record A(a' 'record A(x) fn main(n)'             'record A(abcdefghijklmnopqrstuvwxyz0123456789abcdefg)'; do
+            printf %s "$schema" | reject records 'Record schema at byte'
+          done
+          for i in {1..43}; do echo "record A$i(x)"; done | reject records 'Too many generated functions.'
+          printf 'record X(a)' | ./records > single.insi
+          { printf '//'; head -c 65521 /dev/zero; printf '\r\nrecord X(a)'; } | ./records | cmp - single.insi
+          printf 'record\tX(// fields\r\na: int)\n' | ./records | cmp - single.insi
+          printf 'record X(a)\000' | reject records 'Record schema at byte'
+      - name: Cross-compile the generator and generated program
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) seed=insic-linux-x64 ;;
+            aarch64) seed=insic-arm64 ;;
+            *) exit 1 ;;
+          esac
+          cross_compile() {
+            cat compiler/core.insi "$@" | "./$seed" > cross
+            chmod 700 cross
+            ./cross < generator.insi > gen.bin
+            ./cross < inventory.insi > app.bin
+            test -s gen.bin && test -s app.bin
+          }
+          cross_compile compiler/targets/{x64,elf-x64,linux-x64}.insi
+          cross_compile compiler/targets/{x64,windows}.insi
+          cross_compile compiler/targets/{arm64,elf-arm64,linux-android}.insi
+          cross_compile compiler/targets/{arm64,android-lib}.insi
+          cross_compile compiler/targets/{arm64,apple,macos}.insi
+          cross_compile compiler/targets/{arm64,apple,ios}.insi
+          cross_compile compiler/targets/wasm.insi

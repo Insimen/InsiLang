@@ -1,0 +1,80 @@
+// Recover the derivative from a unit SGD step. Only this small test
+// saves a second weight image. Include a repeated input token.
+fn restore_lane(i, spare)
+    let initial = ld(spare + i)
+    let change = st(spare + i,fsub(initial,ld(i)))
+    st(i,initial)
+
+fn magnitude(x)
+    if fgt(real(0),x)
+        fsub(real(0),x)
+    else
+        x
+
+fn stronger(i, j)
+    if fgt(magnitude(ld(i)),magnitude(ld(j)))
+        i
+    else
+        j
+
+// Probe the largest derivative in each tensor, using the exact distance
+// between the two rounded FP32 argument values.
+fn probe(start, count, spare)
+    let largest = for j in 1..count with best = spare + start
+        stronger(best,spare + start + j)
+    let i = largest - spare
+    let reference = ld(largest)
+    let x = ld(i)
+    let delta = fdiv(real(1),real(1024))
+    let plus = st(i,fadd(x,delta))
+    let hi = ld(i)
+    let above = lm_loss(8,5)
+    let minus = st(i,fsub(x,delta))
+    let lo = ld(i)
+    let below = lm_loss(8,5)
+    let restored = st(i,x)
+    let measured = fdiv(fsub(above,below),fsub(hi,lo))
+    let tolerance = fadd(fdiv(real(1),real(5000)),fdiv(magnitude(reference),real(50)))
+    if fgt(magnitude(fsub(reference,measured)),tolerance) + (reference == real(0))
+        fail "Finite difference check failed."
+    else
+        1
+
+fn block_probes(w, spare)
+    let attention = for i in 0..4 with checks = 0
+        checks + probe(w + i * 64,64,spare)
+    attention + probe(w + 256,96,spare) + probe(w + 352,96,spare)
+
+fn verify_probes(spare)
+    let embeddings = probe(1024,40,spare) + probe(1064,32,spare)
+    let blocks = for i in 0..2 with checks = 0
+        checks + block_probes(get(12) + i * get(13),spare)
+    if embeddings + blocks + probe(get(14),40,spare) == 15
+        write_lf(write_bytes(0,"15 gradient checks passed"))
+    else
+        fail "Missing gradient check."
+
+fn test_allocate(spare, count)
+    // Force a short final query strip and cross-strip dK/dV accumulation
+    // on GPU. CPU builds do not use this slot.
+    let strips = put(43,2)
+    arena(spare + count)
+
+fn main(n)
+    let dims = [8,2,12,2,4,5]
+    let config = for i in 0..6 with done = 0
+        put(i,at(dims,i))
+    let count = lm_config(0)
+    let tape = put(24,1)
+    let spare = count + lm_layout(3,1)
+    let memory = test_allocate(spare,count)
+    let random = randf(1024,get(14) + 40 - 1024,42,fsqrt(fdiv(real(3),real(8))))
+    let copy = axpy(spare,0,count,real(1))
+    let ids = [1,2,1,4]
+    let input = for i in 0..4 with done = 0
+        put(128 + i,at(ids,i))
+    let rate = put(8,fdiv(real(-1),real(3)))
+    let loss = lm_step(8,5)
+    let restored = for i in 1024..count with value = 0
+        restore_lane(i,spare)
+    verify_probes(spare)

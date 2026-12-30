@@ -1,0 +1,2 @@
+// Reject: 16777217 is not exactly representable as f32.
+dot([16777217], [1])

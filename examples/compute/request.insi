@@ -1,0 +1,16 @@
+// The eight-byte query header is followed by zero or more event rows.
+// Its worker byte specifies a ceiling. Tiny requests stay in one process.
+fn metrics_request(start, n)
+    if (n < 8) + (n / 8 * 8 != n)
+        -1
+    else
+        let header = bytes(start,8)
+        let budget = at(header,0)
+        let groups = at(header,1)
+        if (budget < 1) + (budget > compute_limit(0)) + (groups < 1) + (groups > 64)
+            -1
+        else
+            let team = compute_team(n / 8 - 1,budget,8192)
+            let storage = compute_reserve(events_words(groups,team))
+            let data = bytes(start + 8,n - 8)
+            events_analyze(data,groups,team,events_u16(header,2),events_u16(header,4),events_u16(header,6))

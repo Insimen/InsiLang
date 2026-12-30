@@ -1,0 +1,158 @@
+// CPU tensor operations for the shared Transformer and backward pass.
+fn lm_workspace(end)
+    end
+
+fn lm_add(dst, src, count)
+    axpy(dst,src,count,real(1))
+
+fn lm_copy(dst, src, count)
+    let clear = fzero(dst,count)
+    lm_add(dst,src,count)
+
+fn lm_activate(x, count)
+    for i in 0..count with done = 0
+        lm_relu(x + i)
+
+fn lm_attention(q, d, td, heads)
+    for i in 0..get(6) * heads with done = 0
+        lm_attend(q,i,d,td,d / heads,heads)
+
+fn lm_rms(src, d)
+    let square = fdiv(fdot(src,src,d),real(d))
+    fdiv(real(1),fsqrt(fadd(square,fdiv(real(1),real(1000000)))))
+
+fn lm_norm(dst, src, d)
+    let clear = fzero(dst,d)
+    axpy(dst,src,d,lm_rms(src,d))
+
+fn lm_normalize(dst, src, d)
+    for t in 0..get(6) with done = 0
+        lm_norm(dst + t * d,src + t * d,d)
+
+fn lm_softmax(start, count, maximum)
+    let sum = for i in 0..count with total = real(0)
+        fadd(total,st(start + i,fexp(fsub(ld(start + i),maximum))))
+    let norm = fdiv(real(1),sum)
+    let scaled = for i in 0..count with left = 0
+        st(start + i,fmul(ld(start + i),norm))
+    sum
+
+// Recompute probabilities in reverse mode instead of storing T by T.
+fn lm_probs(q, k, count, width, d, row)
+    let scores = for j in 0..count with value = 0
+        st(row + j,fmul(fdot(q,k + j * d,width),get(22)))
+    lm_softmax(row,count,ld(lm_winner(row,count)))
+
+fn lm_head(q, k, v, out, count, width, d)
+    let row = get(21)
+    let probabilities = lm_probs(q,k,count,width,d,row)
+    let clear = fzero(out,width)
+    for j in 0..count with done = 0
+        axpy(out,v + j * d,width,ld(row + j))
+
+fn lm_attend(q, index, d, td, width, heads)
+    let t = index / heads
+    let h = (index - t * heads) * width
+    let i = t * d + h
+    lm_head(q + i,q + td + h,q + 2 * td + h,q + 3 * td + i,t + 1,width,d)
+
+fn lm_relu(i)
+    if fgt(ld(i),real(0))
+        0
+    else
+        st(i,real(0))
+
+fn lm_embed(t, d, x)
+    let pos = 1024 + (get(5) + t) * d
+    let clear = fzero(x,d)
+    let token = axpy(x,1024 + get(128 + t) * d,d,real(1))
+    axpy(x,pos,d,real(1))
+
+// Stable negative log likelihood and the unscaled cross-entropy gradient.
+fn lm_target(row, vocab, label)
+    let highest = ld(lm_winner(row,vocab))
+    let score = ld(row + label)
+    let sum = lm_softmax(row,vocab,highest)
+    let grad = st(row + label,fsub(ld(row + label),real(1)))
+    fadd(flog(sum),fsub(highest,score))
+
+fn lm_cross_entropy(v)
+    let loss = for t in 0..get(6) with total = real(0)
+        fadd(total,lm_target(get(20) + t * v,v,get(129 + t)))
+    fdiv(loss,real(get(6)))
+
+// Compute all input derivatives from a row before SGD updates it.
+// No model-sized gradient copy is needed.
+fn lm_back_row(w, x, dy, dx, rows, width, span)
+    let project = for t in 0..get(6) with done = 0
+        axpy(dx + t * width,w,span,ld(dy + t * rows))
+    for t in 0..get(6) with done = 0
+        axpy(w,x + t * width,span,fmul(get(8),ld(dy + t * rows)))
+
+// Split columns so each worker owns both its weight updates and its
+// input derivatives. The order of the FP32 additions stays identical.
+fn lm_columns(w, x, dy, dx, rows, width, first, end)
+    for i in 0..rows with done = 0
+        lm_back_row(w + i * width + first,x + first,dy + i,dx + first,rows,width,end - first)
+
+fn lm_back(w, x, dy, dx, rows, width)
+    let workers = get(7)
+    if (workers == 1) + (rows * width < 262144) + (width < workers * 16)
+        lm_columns(w,x,dy,dx,rows,width,0,width)
+    else
+        let id = launch(workers)
+        let first = width * id / workers
+        let last = width * (id + 1) / workers
+        let updated = lm_columns(w,x,dy,dx,rows,width,first,last)
+        join(id)
+
+fn lm_norm_gradient(x, y, dy, dx, d)
+    let inverse = lm_rms(x,d)
+    let factor = fdiv(fdot(y,dy,d),real(d))
+    let direct = axpy(dx,dy,d,inverse)
+    axpy(dx,y,d,fmul(fsub(real(0),factor),inverse))
+
+fn lm_residual(x, y, dy, dx, d)
+    for t in 0..get(6) with done = 0
+        lm_norm_gradient(x + t * d,y + t * d,dy + t * d,dx + t * d,d)
+
+fn lm_gate(value, gradient)
+    if fgt(ld(value),real(0))
+        0
+    else
+        st(gradient,real(0))
+
+// Softmax gradient: p_j * dot(dA, V_j - A).
+fn lm_pair_grad(q, dq, i, j, width, td, p, mean)
+    let da = dq + 3 * td + i
+    let diff = fsub(fdot(da,q + 2 * td + j,width),mean)
+    let ds = fmul(fmul(diff,p),get(22))
+    let values = axpy(dq + 2 * td + j,da,width,p)
+    let keys = axpy(dq + td + j,q + i,width,ds)
+    axpy(dq + i,q + td + j,width,ds)
+
+fn lm_reverse_head(q, dq, index, d, td, width, heads)
+    let t = index / heads
+    let h = (index - t * heads) * width
+    let i = t * d + h
+    let row = get(21)
+    let probs = lm_probs(q + i,q + td + h,t + 1,width,d,row)
+    let mean = fdot(dq + 3 * td + i,q + 3 * td + i,width)
+    for j in 0..t + 1 with done = 0
+        lm_pair_grad(q,dq,i,h + j * d,width,td,ld(row + j),mean)
+
+fn lm_update_embedding(t, g, d)
+    let id = get(128 + t)
+    let token = axpy(1024 + id * d,g,d,get(8))
+    axpy(1024 + (get(5) + t) * d,g,d,get(8))
+
+fn lm_mask(f, df, count)
+    for i in 0..count with done = 0
+        lm_gate(f + i,df + i)
+
+fn lm_attention_grad(q, dq, d, td, heads)
+    for i in 0..get(6) * heads with done = 0
+        lm_reverse_head(q,dq,i,d,td,d / heads,heads)
+
+fn lm_clear(dst, count)
+    fzero(dst,count)

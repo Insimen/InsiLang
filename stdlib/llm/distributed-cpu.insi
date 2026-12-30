@@ -1,0 +1,4 @@
+// Reference reducer. The coefficients have already been rounded to FP32.
+fn dist_mean(output, pairs, coeff, span)
+    for i in 0..span with done = 0
+        st(output + i,fdot(pairs + 2 * i,coeff,2))

@@ -1,0 +1,79 @@
+fn web_hex_pair(index, byte)
+    let digits = "0123456789ABCDEF"
+    let high = byte / 16
+    let next = write_byte(index, at(digits, high))
+    write_byte(next, at(digits, byte - 16 * high))
+
+fn web_html_byte(index, byte)
+    if byte == 0
+        fail "HTML text cannot contain NUL."
+    else
+        if byte == 38
+            write_bytes(index, "&amp;")
+        else
+            if byte == 60
+                write_bytes(index, "&lt;")
+            else
+                if byte == 62
+                    write_bytes(index, "&gt;")
+                else
+                    if byte == 34
+                        write_bytes(index, "&quot;")
+                    else
+                        if byte == 39
+                            write_bytes(index, "&#39;")
+                        else
+                            write_byte(index, byte)
+
+fn web_json_byte(index, byte)
+    if byte < 32
+        web_hex_pair(write_bytes(index, "\u00"), byte)
+    else
+        if (byte == 34) + (byte == 92)
+            write_byte(write_byte(index, 92), byte)
+        else
+            write_byte(index, byte)
+
+fn web_between(byte, first, last)
+    (byte >= first) * (byte <= last)
+
+fn web_url_byte(index, byte)
+    let letters = web_between(byte, 65, 90) + web_between(byte, 97, 122)
+    let symbols = (byte == 45) + (byte == 46) + (byte == 95) + (byte == 126)
+    if letters + symbols + web_between(byte, 48, 57)
+        write_byte(index, byte)
+    else
+        web_hex_pair(write_byte(index, 37), byte)
+
+fn web_byte(index, byte, mode)
+    if mode == 0
+        web_html_byte(index, byte)
+    else
+        if mode == 1
+            web_json_byte(index, byte)
+        else
+            web_url_byte(index, byte)
+
+// Validate complete text first. Splitting a multibyte sequence between
+// two output chunks is safe because each writer preserves byte order.
+fn web_range(index, source: [byte], start, count, mode)
+    if count <= 256
+        for lane in 0..count with cursor = index
+            web_byte(cursor, at(source, start + lane), mode)
+    else
+        let half = count / 2
+        let middle = web_range(index, source, start, half, mode)
+        web_range(middle, source, start + half, count - half, mode)
+
+fn write_html(index, source: [byte])
+    let checked = utf8_count(source)
+    web_range(index, source, 0, len(source), 0)
+
+fn write_json_string(index, source: [byte])
+    let checked = utf8_count(source)
+    let start = write_byte(index, 34)
+    let end = web_range(start, source, 0, len(source), 1)
+    write_byte(end, 34)
+
+fn write_url_component(index, source: [byte])
+    web_range(index, source, 0, len(source), 2)

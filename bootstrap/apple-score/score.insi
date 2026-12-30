@@ -1,0 +1,42 @@
+fn pair(lo, hi)
+    if hi > 2147483647
+        lo + 4294967296 * (hi - 4294967296)
+    else
+        lo + 4294967296 * hi
+
+fn checked_lower(value)
+    if value < -4096
+        fail "Score weight and bias must be between -4096 and 4096."
+    else
+        value
+
+fn checked_parameter(value)
+    let low = checked_lower(value)
+    if low > 4096
+        fail "Score weight and bias must be between -4096 and 4096."
+    else
+        low
+
+fn mov_x9(value)
+    if value < 0
+        2457862144 + 32 * (0 - value - 1) + 9
+    else
+        3531603968 + 32 * value + 9
+
+fn entry_word(weight) -> i64le
+    let signed_i32 = 2470476800
+    pair(signed_i32, mov_x9(checked_parameter(weight)))
+
+fn affine_word(bias) -> i64le
+    let multiply = 2601090048
+    pair(multiply, mov_x9(checked_parameter(bias)))
+
+fn denominator_word(slot) -> i64le
+    let add = 2332622848
+    let divisor = 100
+    pair(add, mov_x9(divisor))
+
+fn exit_word(slot) -> i64le
+    let divide = 2596867072
+    let return_op = 3596551104
+    pair(divide, return_op)

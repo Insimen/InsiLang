@@ -1,0 +1,127 @@
+module stats
+use format
+
+// 0 group count, 1 sample count, 2 input line (app-owned).
+// Group metadata: 32 groups * six words at 16..207 (name, count, errors,
+// sum, max, head). A group's name points at the original input, not a copy.
+// Histograms use 256..511, reused by every route. Samples use 513..2560.
+// Every sample packs latency_ms and its prior node into one word (base 4096).
+fn stride(group)
+    16 + group * 6
+
+fn key_view(key) -> [byte]
+    bytes(key / 64, key % 64)
+
+fn test_group(group, key, found)
+    let slot = stride(group)
+    let original = get(slot)
+    if found < 0 && original % 64 == key % 64 && same8(key_view(original), key_view(key), 0)
+        slot
+    else
+        found
+
+fn group_for(key, line)
+    let size = get(0)
+    let found = for group in 0..size with selected = -1
+        test_group(group, key, selected)
+    if found >= 0
+        found
+    else
+        if size == 32
+            format.diagnostic(21, line)
+        else
+            let slot = stride(size)
+            let name = put(slot, key)
+            let created = put(0, size + 1)
+            slot
+
+fn peak(a, b)
+    if a > b
+        a
+    else
+        b
+
+export fn add(first, width, status, ms, line)
+    let seq = get(1)
+    if seq == 2048
+        format.diagnostic(20, line)
+    else
+        let slot = group_for(first * 64 + width, line)
+        let old = get(slot + 5)
+        let id = seq + 1
+        let sample = put(512 + id, ms * 4096 + old)
+        let head = put(slot + 5, id)
+        let count = put(slot + 1, get(slot + 1) + 1)
+        let errors = put(slot + 2, get(slot + 2) + (status >= 500))
+        let sum = put(slot + 3, get(slot + 3) + ms)
+        let max = put(slot + 4, peak(get(slot + 4), ms))
+        put(1, id)
+
+fn bucket_add(node, prefix)
+    let record = get(512 + node)
+    let value = record / 4096
+    let high = value / 256
+    let next = record % 4096
+    if prefix < 0 || prefix == high
+        let bucket = 256 + high + (prefix >= 0) * (value % 256 - high)
+        let used = put(bucket, get(bucket) + 1)
+        next
+    else
+        next
+
+fn hist(slot, prefix)
+    let cleared = for i in 256..512 with total = 0
+        put(i, 0)
+    for i in 0..get(slot + 1) with node = get(slot + 5)
+        bucket_add(node, prefix)
+
+fn select_bucket(i, left)
+    let count = get(256 + i)
+    if left <= 0
+        left
+    else
+        if left <= count
+            0 - i * 4096 - left
+        else
+            left - count
+
+fn bucket_at(rank)
+    let state = for i in 0..256 with left = rank
+        select_bucket(i, left)
+    0 - state
+
+fn rank(slot, percent)
+    (get(slot + 1) * percent + 99) / 100
+
+fn prime(slot, prefix, previous)
+    if prefix == previous
+        0
+    else
+        hist(slot, prefix)
+
+fn exact(slot, chosen, previous)
+    let prefix = chosen / 4096
+    let filled = prime(slot, prefix, previous)
+    let low = bucket_at(chosen % 4096) / 4096
+    prefix * 256 + low
+
+fn report_group(pos, slot)
+    let count = get(slot + 1)
+    let errors = get(slot + 2)
+    let high = hist(slot, -1)
+    let median = bucket_at(rank(slot, 50))
+    let p95 = bucket_at(rank(slot, 95))
+    let p99 = bucket_at(rank(slot, 99))
+    let name = copy8(pos, key_view(get(slot)))
+    let total = format.field(name, count)
+    let failed = format.field(total, errors)
+    let rate = format.field(failed, errors * 10000 / count)
+    let mean = format.field(rate, get(slot + 3) / count)
+    let a = format.field(mean, exact(slot, median, -1))
+    let b = format.field(a, exact(slot, p95, median / 4096))
+    let c = format.field(b, exact(slot, p99, p95 / 4096))
+    format.byte(format.field(c, get(slot + 4)), 10)
+
+export fn report(pos)
+    for i in 0..get(0) with next = pos
+        report_group(next, stride(i))

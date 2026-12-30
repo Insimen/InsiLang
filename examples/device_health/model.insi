@@ -1,0 +1,37 @@
+fn squared_gap(reading, center)
+    let difference = reading - center
+    if reading * (reading - 100) > 0
+        fail "Each sensor reading must be between 0 and 100."
+    else
+        difference * difference
+
+fn normal_distance(readings: [int])
+    squared_gap(at(readings, 0), 22) + squared_gap(at(readings, 1), 18) + squared_gap(at(readings, 2), 80) + squared_gap(at(readings, 3), 24)
+
+fn cooling_distance(readings: [int])
+    squared_gap(at(readings, 0), 76) + squared_gap(at(readings, 1), 24) + squared_gap(at(readings, 2), 22) + squared_gap(at(readings, 3), 36)
+
+fn load_distance(readings: [int])
+    squared_gap(at(readings, 0), 45) + squared_gap(at(readings, 1), 77) + squared_gap(at(readings, 2), 68) + squared_gap(at(readings, 3), 81)
+
+fn fault_distance(readings: [int], index)
+    if index == 1
+        cooling_distance(readings)
+    else
+        load_distance(readings)
+
+fn pattern_distance(readings: [int], index)
+    if index == 0
+        normal_distance(readings)
+    else
+        fault_distance(readings, index)
+
+fn pattern_count(width)
+    if width != 4
+        fail "Provide exactly four sensor readings."
+    else
+        3
+
+fn score(readings: [int]) -> [int]
+    for pattern in 0..pattern_count(len(readings))
+        pattern_distance(readings, pattern)

@@ -1,0 +1,11 @@
+fn main(n)
+    let order = json_parse(0, n, 0, 1024)
+    let customer = json_key(order, "customer")
+    let name = json_key(customer, "name")
+    let item = json_at(json_key(order, "items"), 0)
+    let units = json_integer(json_key(item, "units"), -1)
+    if (json_kind(name) != 5) + (units < 0)
+        fail "Expected a customer name and a nonnegative quantity."
+    else
+        let next = write_json_text(0, name)
+        write_lf(write_int(write_byte(next, 9), units))

@@ -1,0 +1,6 @@
+module app
+use number
+
+fn main(n)
+    let written = send(0, number.answer(n))
+    1

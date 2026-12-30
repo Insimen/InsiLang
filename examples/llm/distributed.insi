@@ -1,0 +1,46 @@
+fn dist_train(n)
+    let run = dist_number(0,0,32)
+    let round = dist_number(0,0,32)
+    let rank = dist_number(0,0,32)
+    let world = dist_number(0,0,32)
+    let rate = dist_number(0,0,32)
+    let tokens = dist_number(0,0,10)
+    let header = lm_header(0)
+    let width = 1 + 3 * (get(5) > 256)
+    if get(23) + (tokens > get(4)) + (n != get(30) + (tokens + 1) * width)
+        fail "Expected one full distributed FP32 window."
+    else
+        let ids = for i in 0..tokens + 1 with done = 0
+            dist_input(i,width)
+        let loss = dist_step(run,round,rank,world,rate,tokens)
+        write_lf(write_int(0,trunc(fmul(real(1000000),loss))))
+
+fn dist_status(n)
+    let size = dist_open(0,0)
+    let rank = write_int(0,raw(18))
+    let tile = write_int(write_byte(rank,32),raw(19))
+    write_lf(write_int(write_byte(tile,32),dist_tiles(size)))
+
+fn main(n)
+    let cursor = put(30,2)
+    let code = read(0)
+    if (code == 114) * (read(1) == 10)
+        if dist_reduce(n)
+            write_lf(write_bytes(0,"complete"))
+        else
+            write_lf(write_bytes(0,"partial"))
+    else
+        if (code == 113) * (n == 2) * (read(1) == 10)
+            dist_status(n)
+        else
+            if (code == 116) * (read(1) == 32)
+                dist_train(n)
+            else
+                if (code == 112) * (read(1) == 32)
+                    let tile = dist_number(0,0,10)
+                    if get(30) != n
+                        fail "Unexpected packet request payload."
+                    else
+                        write_lf(write_int(0,dist_packet(tile)))
+                else
+                    fail "Expected t, p, r or q."

@@ -1,0 +1,24 @@
+// First declaration of a trusted service controller, replaced at link time.
+// id zero calls the portable handler, positive IDs select system imports.
+fn platform(id,a,b,c,d,e,f)
+    fail "Missing InsiLang service adapter."
+
+fn abi(id,a,b,c)
+    platform(id,a,b,c,0,0,0)
+
+fn cint(value)
+    value - 4294967296 * (value > 2147483647)
+
+fn call(id,a,b,c)
+    cint(abi(id,a,b,c))
+
+fn slots(index)
+    0x620000 + 8 * index
+
+fn time_ms(n)
+    let tick = call(24,1,slots(14),0)
+    get(14) * 1000 + get(15) / 1000000
+
+fn host_exit(n)
+    let written = abi(29,2,0x3FE120,72)
+    2

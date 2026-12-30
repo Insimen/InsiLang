@@ -1,0 +1,11 @@
+// Supply the base URL, LF and a reference. No trailing whitespace.
+fn main(n)
+    let split = view_find(bytes(0,n),0,n,10)
+    if split == n
+        fail "Expected a base and a relative reference."
+    else
+        let out = url_resolve(0,0,split,split + 1,n - split - 1)
+        if out == 0
+            fail "Unsupported or invalid navigation."
+        else
+            write_lf(write_int(write_lf(out),url_same_origin(0)))
