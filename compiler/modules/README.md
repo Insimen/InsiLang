@@ -204,11 +204,14 @@ arguments or higher-order generic parameters are implemented here.
 
 ### Explicit local nominal specialization
 
-A private unary enum or struct template can also be instantiated with a
-previously declared local nominal type using a top-level `specialize`
+A private enum or struct template with one or two parameters can also be
+instantiated with previously declared local nominal types using a top-level `specialize`
 directive. Declare the concrete type and template first, then specialize
 before referring to the instance. No extra scalar instances are introduced
-by this directive.
+by this directive. For a two-parameter template, either or both arguments
+may be nominal: `specialize Result[Point,int]` or
+`specialize Result[Point,Failure]`. Explicit scalar-only instances are rejected
+because the scalar variants already exist.
 
 ```insi
 module app
@@ -229,7 +232,7 @@ independently from scalar instances and from other nominal arguments. It
 consumes one of the existing 32 enum or 28 struct slots and uses the same
 immutable arena as other native nominal types. The build rejects duplicates,
 unknown or forward types, qualified arguments, generated identifiers, and
-two-argument nominal specialization. Exporting the specialized type in a
+incorrect argument arity or scalar-only duplication. Exporting the specialized type in a
 public signature is not supported. Scalar generic functions and exported
 scalar templates retain their previous behavior; nominal function
 specializations, cross-module generic arguments and recursive expansion

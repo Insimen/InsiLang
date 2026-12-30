@@ -41,6 +41,25 @@ specialize Box[Points]
 specialize Box[State]
 specialize Option[Point]
 specialize Option[Outcome]
+struct Pair[T,E]
+    left: T
+    right: E
+enum Result[T,E]
+    ok(T)
+    err(E)
+specialize Pair[Point,Points]
+specialize Pair[Points,Point]
+specialize Pair[Point,bool]
+specialize Pair[int,Point]
+specialize Result[Point,Points]
+specialize Result[Point,int]
+specialize Result[bool,Point]
+fn result(v: Result[Point,Points])
+    match v
+        case ok(p)
+            p.x
+        case err(p)
+            p.x+1
 fn val(v: Option[Outcome])
     match v
         case some(o)
@@ -63,7 +82,16 @@ fn main(n)
     let c = Box[State](State.ready)
     let r = Option[Outcome].some(Outcome.good(a.value))
     let s = Option[Point].some(a.value)
-    if bool(val(r)==65) && bool(unwrap(s)==65) && bool(local.value(65)==65) && bool(b.value.x==9) && c.value==State.ready && bool(Box[int](65).value==65) && Box[bool](true).value
+    let pair = Pair[Point,Points](Point(65),Points(8))
+    let reverse = Pair[Points,Point](Points(7),Point(65))
+    let flag = Pair[Point,bool](Point(65),true)
+    let number = Pair[int,Point](65,Point(65))
+    let good = Result[Point,Points].ok(pair.left)
+    let bad = Result[Point,Points].err(pair.right)
+    let scalar = Result[Point,int].err(number.left)
+    let logical = Result[bool,Point].ok(flag.right)
+    let both = bool(result(good)==65) && bool(result(bad)==9) && bool(reverse.right.x==65) && bool(scalar.err==65) && logical.ok && bool(number.right.x==65)
+    if both && bool(val(r)==65) && bool(unwrap(s)==65) && bool(local.value(65)==65) && bool(b.value.x==9) && c.value==State.ready && bool(Box[int](65).value==65) && Box[bool](true).value
         let sent = send(0,a.value.x)
         1
     else
@@ -120,12 +148,23 @@ bad "${prefix}specialize Box[Point]\nfn main(n)\n    Box[Point](Other(n)).v.x\n"
 bad "${prefix}specialize Box[Point]\nfn main(n)\n    Box[Point](n).v.x\n" 'compiler error E8'
 bad "${prefix}specialize Box[Point]\nfn main(n)\n    __IGn00_Box(Point(n)).v.x\n" 'generic error 30'
 bad "${prefix}specialize Box[Point]\nexport fn leak(n) -> Box[Point]\n    Box[Point](Point(n))\nfn main(n)\n    n\n" 'module error 34'
-bad "${prefix}specialize Box[Point,Other]\nfn main(n)\n    n\n" 'generic error 11'
+bad "${prefix}specialize Box[Point,Other]\nfn main(n)\n    n\n" 'generic error 12'
 bad "${prefix}specialize Box[int]\nfn main(n)\n    n\n" 'generic error 12'
 bad "${prefix}specialize Box[Missing]\nstruct Missing\n    v: int\nfn main(n)\n    n\n" 'generic error 12'
 bad 'module app\nstruct Point\n    x: int\nexport struct Box[T]\n    x: T\nspecialize Box[Point]\nfn main(n)\n    n\n' 'generic error 12'
 bad 'module app\nstruct Point\n    x: int\nstruct Pair[T,E]\n    a: T\n    b: E\nspecialize Pair[Point]\nfn main(n)\n    n\n' 'generic error 12'
 bad 'module app\nstruct Point\n    x: int\nfn ident[T](v: T) -> T\n    v\nspecialize ident[Point]\nfn main(n)\n    n\n' 'generic error 12'
+pairprefix='module app\nstruct Point\n    x: int\nstruct Other\n    x: int\nstruct Pair[T,E]\n    a: T\n    b: E\n'
+bad "${pairprefix}specialize Pair[Point,Other]\nspecialize Pair[Point,Other]\nfn main(n)\n    n\n" 'generic error 20'
+bad "${pairprefix}specialize Pair[Point,Other]\nfn main(n)\n    Pair[Point,Other](Other(n),Point(n)).a.x\n" 'compiler error E8'
+bad "${pairprefix}specialize Pair[Point,Other]\nfn main(n)\n    Pair[Other,Point](Other(n),Point(n)).a.x\n" 'generic error 12'
+bad "${pairprefix}specialize Pair[int,Point]\nfn main(n)\n    Pair[int,Point](true,Point(n)).a\n" 'compiler error E8'
+bad "${pairprefix}specialize Pair[Point,bool]\nfn main(n)\n    Pair[Point,int](Point(n),n).b\n" 'generic error 12'
+bad "${pairprefix}specialize Pair[int,bool]\nfn main(n)\n    n\n" 'generic error 12'
+bad "${pairprefix}specialize Pair[Point,Missing]\nstruct Missing\n    x: int\nfn main(n)\n    n\n" 'generic error 12'
+bad "${pairprefix}specialize Pair[Point,Other]\nexport fn leak(n) -> Pair[Point,Other]\n    Pair[Point,Other](Point(n),Other(n))\nfn main(n)\n    n\n" 'module error 34'
+bad "${pairprefix}specialize Pair[Point,Other]\nfn main(n)\n    __IGn00_Pair(Point(n),Other(n)).a.x\n" 'generic error 30'
+bad "${pairprefix}specialize Pair[Point,Other,bool]\nfn main(n)\n    n\n" 'generic error 11'
 printf '%b' 'module app\nuse local\nstruct Point\n    x: int\nfn main(n)\n    local.Box[Point](Point(n)).value.x\n' > foreign.insi
 reject 'generic error 12' local.insi foreign.insi
 printf '%b' 'module app\nuse local\nstruct Point\n    x: int\nstruct Box[T]\n    value: T\nfn main(n)\n    Box[Point](Point(n)).value.x\n' > missing.insi
@@ -134,6 +173,15 @@ printf '%b' 'module app\nuse local\nstruct Box[T]\n    value: T\nspecialize Box[
 reject 'generic error 12' local.insi private.insi
 printf '%b' 'module app\nuse local\nfn main(n)\n    local.__IGn00_Box(1).value.x\n' > forged.insi
 reject 'generic error 30' local.insi forged.insi
+# Two-parameter specializations retain ordered argument identity and cannot
+# be requested through a qualified reference, even if a local instance exists.
+printf '%b' "${pairprefix}specialize Pair[Point,Other]\nuse local\nfn main(n)\n    local.Pair[Point,Other](Point(n),Other(n)).a.x\n" > foreign-pair.insi
+reject 'generic error 12' local.insi foreign-pair.insi
+{ printf 'module app\n'; for ((i=0;i<24;i++)); do printf 'struct S%d\n    x: int\n' "$i"; done; printf 'struct Pair[T,E]\n    x: T\n    y: E\nspecialize Pair[S0,bool]\nfn main(n)\n    n\n'; } > overflow-pair.insi
+reject 'module error 22' overflow-pair.insi
+{ printf 'module app\n'; for ((i=0;i<23;i++)); do printf 'struct S%d\n    x: int\n' "$i"; done; printf 'struct Pair[T,E]\n    x: T\n    y: E\nspecialize Pair[S0,bool]\nfn main(n)\n    let sent = send(0,Pair[S0,bool](S0(65),true).x.x)\n    1\n'; } > maximum-pair.insi
+"$build" -o maximum-pair maximum-pair.insi
+./maximum-pair </dev/null | cmp - <(printf A)
 # 26 ordinary struct kinds plus 2 generated scalar kinds reach limit; extra
 # explicitly specialized type is rejected by actual native/module kind quota.
 { printf 'module app\n'; for ((i=0;i<26;i++)); do printf 'struct S%d\n    x: int\n' "$i"; done; printf 'struct Box[T]\n    x: T\nspecialize Box[S0]\nfn main(n)\n    n\n'; } > overflow.insi
