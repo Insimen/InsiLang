@@ -109,9 +109,9 @@ or type information. Keep regions disjoint, initialize each row before
 use and avoid direct writes that would bypass the field checks. Invalid
 regions, indices, values and spans terminate the program with status 2.
 
-The portable compiler accepts 65,536 bytes and 256 functions per complete
+The portable compiler accepts 65,536 bytes and 512 top-level declarations per complete
 program. Each record generates four functions plus two per field. The
-generator reserves one function for `main` and rejects output over the
-portable source limit. Leave additional space for other functions and
+generator retains its own conservative 256-function bound, reserves one function for
+`main`, and rejects output over the portable source limit. Leave additional space for other functions and
 libraries. [Layout tests](../tests/records-layout.insi) exercise signed
 extremes, the last usable slot, adjacent rows and all field types.
