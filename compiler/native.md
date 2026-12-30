@@ -245,10 +245,13 @@ recursive calls and terminal branches retain the same rule. The cursor is
 restored without clearing the whole arena; every reused vector initializes
 its length and lanes before it becomes a value. Runtime failure still aborts.
 
-This first region-lifetime contract is portable-profile only: the extended
-server profiles reject `scoped` until their external calls and shared-arena
-effects have a separate lifetime contract. Ordinary unscoped functions keep
-invocation-wide allocation. This is not a general borrow checker, arbitrary
+The extended server profiles also support `scoped`, with a stricter call
+contract: every user function called from a scoped body must itself be
+previously declared scoped (or the current recursive function). All server
+extensions are rejected inside scoped bodies, including shared tensor
+mapping, numeric kernels and worker creation. Ordinary unscoped functions
+keep invocation-wide allocation and access to those extensions. The
+restriction applies transitively, including calls in argument expressions. This is not a general borrow checker, arbitrary
 deallocation, mutable borrowing, or cross-thread transfer guarantee.
 
 ### Borrowed results from a scoped function
@@ -302,7 +305,9 @@ as an origin path because enum construction takes precedence.
 
 This compile-time proof introduces no runtime copies, ownership transfer,
 mutable borrowing, cross-thread transfer or general lifetime inference.
-Extended server profiles still reject scoped functions.
+Server scoped calls enforce the additional transitive extension restriction
+above; their caller-owned immutable result contract is unchanged. This is
+not a general effect system or a promise of thread safety.
 
 See [core compiler internals](core-layout.md) for the provenance metadata
 and source parser invariants.

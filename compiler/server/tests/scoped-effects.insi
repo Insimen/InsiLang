@@ -1,0 +1,28 @@
+struct Point
+    x: int
+fn inner(n) -> int scoped
+    let a = for i in 0..256
+        n+i
+    at(a,255)
+fn recur(p: Point,n) -> Point scoped p
+    let scratch = for i in 0..256
+        n+i
+    if n
+        recur(p,n-1)
+    else
+        p
+fn keep(a: Point,p: Point) -> Point scoped p
+    recur(p,2)
+fn nested(p: Point,n) -> int scoped
+    let a = keep(Point(n),p)
+    let b = inner(n)
+    a.x+b
+fn main(n)
+    let keep = Point(65)
+    let sum = for i in 0..6000 with total=0
+        total+nested(keep,i)
+    if bool(sum==19917000) && bool(keep.x==65)
+        let sent=send(0,keep.x)
+        1
+    else
+        fail "scoped server reuse"

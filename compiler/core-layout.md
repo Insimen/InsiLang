@@ -5,7 +5,7 @@ Slots 0..9 hold input size, cursor, code size, symbol end, relocation end,
 entry address, parameter count, bound names, extension count and result type.
 Names/kinds 16..38 and 48..70; scoped flag 71, borrowed origin 87; proven caller-owned locals 88..110; current expression provenance 111.
 Target kernel slots 72..86; functions start at 128.
-Function records 128..1663, buckets 1664..1919, result-kind plus 64 times the scoped origin parameter index at slot+2560, links at slot+2561.
+Function records 128..1663, buckets 1664..1919, result-kind plus 64 times the scoped origin parameter index plus 1024 times the scoped declaration flag at slot+2560, links at slot+2561.
 Extension records 1920..2047; kinds and links end at 4222.
 Enum count 4299, 32 records of 32 words at 4300..5323.
 Payload flags 5324..5355, member kinds plus one 5356..6315.
@@ -41,3 +41,15 @@ compiler output is published. A local whose name is also an enum cannot
 establish provenance through enum construction. Each binding, including
 hidden slots, clears its provenance before reuse. This is a conservative
 immutable origin rule, not a general ownership or effects system.
+
+Server scopes allow only declared scoped callees (including recursion) and
+checked core primitives/view operations; registered extensions are rejected.
+The declaration flag is recorded before the body, and typed return origin
+decoding excludes that flag. No pending forward call can supply a scope
+contract. The server vector cursor is independent of the shared tensor
+region: x64 private vectors occupy 0x6a0000..0x700000 (output begins at
+0x700000, scalar slots at 0x620000); ARM64 private vectors occupy workspace
++0xa0000..+0x100000 (output begins at +0x100000, slots at +0x20000).
+The ARM64 embedding ABI requires disjoint host buffers. Mark/restore uses
+the hidden stack slot; checked typed vectors cannot be cast or stored as
+scalar pointers. Checked scalar I/O and scratch slots are not purity claims.

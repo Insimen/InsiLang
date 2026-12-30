@@ -501,14 +501,14 @@ fn primitive(code)
     let slot = 418 * (code == 7628135) + 448 * (code == 7632240)
     io + slot + 528 * (code == 491496043109)
 
-fn declare(pos, signature, kind)
+fn declare(pos, signature, kind, scoped)
     let code = keyword(pos)
     let free = require((primitive(code) == 0) * (code != 1819242338) * (code != 7630441), 5)
     let available = require(view_op(code) + extension(code, get(8)) + nominal_kind(pos) == 0, 5)
     let slot = function_slot(pos, signature, kind)
     let fresh = require(get(slot + 2) == 0, 5)
     let address = put(slot + 2, function_start(slot, signature))
-    let result_type = put(slot + 2560, kind+64*get(87))
+    let result_type = put(slot + 2560, kind+64*get(87)+1024*scoped)
     let active = put(9, kind)
     let recorded = record_entry(code, signature, kind, address)
     slot
@@ -539,6 +539,7 @@ fn external_or_user(pos, signature, address)
     if address == 0
         pending(function_slot(pos, signature, 0), signature)
     else
+        let safe = require(get(71)==0,16)
         let count = address / 1048576
         let check = require(signature == count * 281474976710656, 8)
         scalar(patch_call_at(user_call(0, signature), address - count * 1048576))
@@ -554,6 +555,7 @@ fn normal_call(pos, signature, code)
             reject(8)
 
 fn pending(slot, signature)
+    let safe = require((get(8)*get(71)==0)+get(slot+2560)/1024,16)
     let site = user_call(slot, signature)
     let address = get(slot + 2)
     if address
@@ -802,7 +804,8 @@ fn call_origin(pos)
     if get(87)
         let slot = find_function(pos,get(symbol_bucket(pos,0)))
         if slot
-            get(slot+2560)/64
+            let contract = get(slot+2560)
+            contract/64-16*(contract/1024)
         else
             0
     else
@@ -855,7 +858,7 @@ fn declaration(pos)
     let kind = return_type(peek(0))
     let scoped = scope_kind(kind)
     let line = end_line(get(1))
-    let slot = declare(start, signature, kind)
+    let slot = declare(start, signature, kind, scoped)
     let region = scope_begin(scoped)
     let code = body(4)
     function_end(slot)
@@ -864,7 +867,6 @@ fn scope_kind(kind)
     let reset = put(87,0)
     if keyword(get(1)) == 110386840822643
         let word = identifier(get(1))
-        let portable = require(get(8)==0,16)
         if letter(peek(0))
             scope_borrow(kind,name(get(1)))
         else
