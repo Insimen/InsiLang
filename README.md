@@ -107,6 +107,9 @@ a pull request. Report security concerns through the [security policy](SECURITY.
 
 ## License
 
+Founded and created by Samuel Berrit Olam. Copyright © 2026 PT Implementasi
+Sistem Manajemen (Insimen).
+
 InsiLang's original code and documentation are available under either the
 [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE), at your option
 (`MIT OR Apache-2.0`).
