@@ -6,6 +6,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { WASI } = require("node:wasi");
+const { spawnSync } = require("node:child_process");
+const nativeCompiler = process.argv[3] && path.resolve(process.argv[3]);
 const compiler = new WebAssembly.Module(fs.readFileSync(process.argv[2]));
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "insi-wasm-memory-"));
 let serial = 0;
@@ -74,6 +76,126 @@ try {
   refuse("write-over-ceiling", "fn main(n)\n    let a=send(1048576,65)\n    1\n", none, 3, "");
   refuse("scratch-over-ceiling", "fn main(n)\n    let a=put(read(0)+65535,10)\n    1\n", Buffer.from([1]), 3, "");
   refuse("error-pool-and-withheld-output", 'fn main(n)\n    let a=send(0,65)\n    fail "refused"\n', none, 4, "refused\n");
+  // Independent exact-integer oracle. The left value passes through a user
+  // call; the right is alternately a literal, a parenthesized expression,
+  // a variable, and another user call. A run must either produce the exact
+  // result or exit through the bounded error path without releasing output.
+  const min = -(1n<<63n), maxInt = (1n<<63n)-1n;
+  const divisors = [0n,1n,-1n,2n,-2n,3n,7n,31n,256n,2147483647n,maxInt,min];
+  function nativeCheck(src, input, expected, label) {
+    if (!nativeCompiler) return;
+    const native = spawnSync(nativeCompiler,[],{input:Buffer.from(src),timeout:5000});
+    assert.equal(native.status,0,label+" native compiler: "+native.stderr);
+    const file=path.join(temp,"native");
+    fs.writeFileSync(file,native.stdout,{mode:0o700});
+    const result=spawnSync(file,[],{input,timeout:5000});
+    assert.equal(result.status,expected.exit,label+" native exit: "+result.stderr);
+    assert.deepEqual(result.stdout,expected.output,label+" native stdout");
+    assert.deepEqual(result.stderr,expected.error,label+" native stderr");
+  }
+  let arithmeticCases = 0;
+  function arithmeticCase(left, right, op, form) {
+    const b = right.toString();
+    const rhs = form===0 ? b : form===1 ? "(" + b + ")" :
+      form===2 ? "id(" + b + ")" : "x";
+    let expected = null;
+    if (op==="*" || right!==0n) {
+      const value = op==="*" ? left*right : op==="/" ? left/right : left%right;
+      if (value>=min && value<=maxInt) expected=value;
+    }
+    const src = "fn id(n)\n    n\nfn main(n)\n    let buffered=send(0,65)\n"+
+      "    let x=id("+b+")\n    let a=id("+left+") "+op+" "+rhs+"\n"+
+      (expected===null ? "    1\n" :
+       "    if a=="+expected+"\n        1\n    else\n        fail \"arithmetic mismatch\"\n");
+    const r=invoke(compile(src),none);
+    const label=left+" "+op+" "+right+" form "+form;
+    assert.equal(r.exit,expected===null ? 2 : 0,label+": "+r.error);
+    assert.deepEqual(r.output,expected===null ? none : Buffer.from("A"),label);
+    assert.equal(r.error.length,0,label);
+    nativeCheck(src,none,r,label);
+    arithmeticCases++;
+  }
+  for (const b of divisors) {
+    const values=new Set([min,min+1n,-257n,-1n,0n,1n,257n,maxInt-1n,maxInt]);
+    if (b>0n) {
+      for (const edge of [min/b,maxInt/b]) {
+        for (const v of [edge-1n,edge,edge+1n]) {
+          if (v>=min && v<=maxInt) values.add(v);
+        }
+      }
+    }
+    for (const a of values) {
+      for (const op of ["/","%","*"]) {
+        for (const form of [0,1,2,3]) arithmeticCase(a,b,op,form);
+      }
+    }
+  }
+  // Computed divisors and calling a function with a literal argument must
+  // not accidentally inherit the argument's constant proof.
+  const computedCases = [
+    ["1-1",2],["id(1)-1",2],["read(0)",2],
+    ["id(1)+read(0)",0],["at([0,1],read(0))",2],
+    ["int(true)",0]
+  ];
+  for (const [rhs, exit] of computedCases) {
+    const src="fn id(n)\n    n\nfn main(n)\n    let a=send(0,65)\n"+
+      "    let b=10/("+rhs+")\n    if b==10\n        1\n    else\n        fail \"unexpected quotient\"\n";
+    const r=invoke(compile(src),Buffer.from([0]));
+    assert.equal(r.exit,exit,rhs);
+    assert.deepEqual(r.output,exit===0 ? Buffer.from("A"):none,rhs);
+    nativeCheck(src,Buffer.from([0]),r,rhs);
+    arithmeticCases++;
+  }
+  console.log("PASS exact signed arithmetic and error withholding:", arithmeticCases, "cases;", nativeCompiler ? "native + WASI" : "WASI only");
+  // Mutate small portable sources without executing the resulting programs.
+  // Both compilers should either accept a valid program or reject without
+  // emitting even a partial executable. This corpus is deterministic.
+  const seeds=[
+    "fn twice(v)\n    v*2\nfn main(n)\n    let a=twice(n)\n    a%3\n",
+    "fn main(n)\n    let v=[1,2,3]\n    let a=at(v,1)\n    if a==2\n        0\n    else\n        1\n",
+    "fn main(n)\n    let a=bytes(0,n)\n    copy8(0,a)\n",
+    "fn main(n)\n    let s=for i in 0..n with sum=0\n        sum+i\n    s\n"
+  ];
+  let random=0xc109feac;
+  function draw() {
+    random=(Math.imul(random,1664525)+1013904223)>>>0;
+    return random>>>8;
+  }
+  let accepted=0,rejected=0;
+  for (let i=0;i<256;i++) {
+    const sample=Array.from(Buffer.from(seeds[i%seeds.length]));
+    if (i%8===0) sample.push(...Buffer.from("// accepted mutation "+draw()+"\n"));
+    for (let j=0;i%8!==0 && j<(i%4)+1;j++) {
+      const at=draw()%sample.length;
+      const op=draw()%3;
+      const value=draw()%256;
+      if (op===0) sample.splice(at,1);
+      else if (op===1) sample.splice(at,0,value);
+      else sample[at]=value;
+    }
+    const input=Buffer.from(sample);
+    const r=invoke(compiler,input);
+    const label="source mutation "+i+" "+input.toString("hex");
+    assert.ok(r.exit===0 || r.exit===2,label);
+    if (r.exit===0) {
+      assert.ok(WebAssembly.validate(r.output),label);
+      assert.equal(r.error.length,0,label);
+      accepted++;
+    } else {
+      assert.equal(r.output.length,0,label);
+      assert.match(r.error.toString(),/^Insi E[0-9]+ at byte [0-9]+/);
+      rejected++;
+    }
+    if (nativeCompiler) {
+      const n=spawnSync(nativeCompiler,[],{input,timeout:5000});
+      assert.equal(n.status,r.exit,label+" native status");
+      assert.deepEqual(n.stderr,r.error,label+" native diagnostic");
+      if (n.status===0) assert.deepEqual(n.stdout.subarray(0,4),Buffer.from([127,69,76,70]),label);
+      else assert.equal(n.stdout.length,0,label+" native output withholding");
+    }
+  }
+  assert.ok(accepted>0 && rejected>0);
+  console.log("PASS deterministic parser mutations:",accepted,"accepted,",rejected,"rejected");
   // The compact prefix must reserve user declarations plus all optional kernels.
   const funcs = Array.from({length: 511}, (_, i) => "fn f"+i+"(n)\r\n    n\r\n").join("");
   const max = "// fn not_a_declaration\r\n"+funcs+
