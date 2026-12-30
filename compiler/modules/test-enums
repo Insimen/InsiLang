@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Namespace isolation, deterministic native/WASI lowering, and mapped errors.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+build=$root/compiler/modules/build
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+cp "$root/examples/modules/enums/"{light,app}.insi .
+"$build" -o app light.insi app.insi
+./app < /dev/null | cmp - <(printf A)
+"$build" -o app_again light.insi app.insi
+cmp app app_again
+"$build" --target wasi -o app.wasm light.insi app.insi
+wasi_run() {
+    node --no-warnings -e '
+const { WASI }=require("node:wasi"),fs=require("node:fs");
+(async()=>{const w=new WASI({version:"preview1",returnOnExit:true});
+const m=await WebAssembly.compile(fs.readFileSync(process.argv[1]));
+const i=await WebAssembly.instantiate(m,{wasi_snapshot_preview1:w.wasiImport});
+process.exitCode=w.start(i);})().catch(e=>{console.error(e);process.exitCode=1;});' "$1"
+}
+wasi_run app.wasm < /dev/null | cmp - <(printf A)
+# The resolver itself must lower the same bytes on native Linux and WASI.
+tr a-f A-F < "$root/compiler/seeds/insic-linux-x64.hex" | basenc --base16 --decode > seed
+grep -F '  insic-linux-x64' "$root/compiler/seeds/SHA256SUMS" | sed 's/  insic-linux-x64$/  seed/' | sha256sum -c
+chmod 700 seed
+cat "$root/stdlib/native/io.insi" "$root/compiler/modules/modules.insi" > resolver.insi
+./seed < resolver.insi > resolve
+chmod 700 resolve
+cat "$root/compiler/core.insi" "$root/compiler/targets/wasm.insi" | ./seed > cross
+chmod 700 cross
+./cross < resolver.insi > resolve.wasm
+cat light.insi app.insi | ./resolve > flat.insi
+cat light.insi app.insi | wasi_run resolve.wasm | cmp - flat.insi
+grep -Fx 'enum M01_State' flat.insi
+grep -Fx 'enum M02_State' flat.insi
+# CRLF, comments, and whitespace in annotations must survive lowering.
+sed 's/$/\r/' light.insi > light-crlf.insi
+sed 's/ -> light.State/ - > light.State/;s/$/\r/' app.insi > app-crlf.insi
+"$build" -o app_crlf light-crlf.insi app-crlf.insi
+cmp app app_crlf
+reject() {
+    local token=$1 rc=0; shift
+    "$build" -o none "$@" >stdout 2>stderr || rc=$?
+    [[ $rc -eq 2 && ! -s stdout && ! -e none ]]
+    grep -Fq -- "$token" stderr
+}
+badapp() {
+    printf '%b' "$1" > bad-app.insi
+    reject "$2" light.insi bad-app.insi
+}
+badapp 'module app\nfn main(n)\n    int(light.State.on)\n' 'module error 30'
+badapp 'module app\nuse light\nfn main(n)\n    int(light.Private.visible)\n' 'module error 31'
+badapp 'module app\nuse light\nfn hidden(v: light.Private)\n    int(v)\nfn main(n)\n    n\n' 'module error 31'
+badapp 'module app\nuse light\nfn hidden(v: M01_Private)\n    int(v)\nfn main(n)\n    n\n' 'module error 33'
+badapp 'module app\nuse light\nfn main(n)\n    int(M01_Private.visible)\n' 'module error 33'
+badapp 'module app\nuse light\nfn main(n)\n    int(light.State.missing)\n' 'bad-app.insi:4: compiler error E6'
+badapp 'module app\nuse light\nenum State\n    off\n    on\nfn main(n)\n    int(light.State.on == State.on)\n' 'bad-app.insi:7: compiler error E16'
+badapp 'module app\nuse light\nenum State\n    off\n    on\nfn main(n)\n    int(light.is_on(State.on))\n' 'bad-app.insi:7: compiler error E8'
+badapp 'module app\nenum State\n    on\nfn State(n)\n    n\nfn main(n)\n    n\n' 'module error 22'
+badapp 'module app\nfn State(n)\n    n\nenum State\n    on\nfn main(n)\n    n\n' 'module error 22'
+badapp 'module app\nenum Hidden\n    x\nexport fn illegal(n) -> Hidden\n    Hidden.x\nfn main(n)\n    n\n' 'module error 34'
+badapp 'module app\nenum Hidden\n    x\nexport fn illegal(n: Hidden)\n    int(n)\nfn main(n)\n    n\n' 'module error 34'
+badapp 'module app\nenum State\n    on\n    on\nfn main(n)\n    n\n' 'bad-app.insi:4: compiler error E5'
+badapp 'module app\nenum State\n    on\nuse light\nfn main(n)\n    n\n' 'module error 21'
+# A direct use of a bridge does not permit access to its imported types.
+printf '%b' 'module bridge\nuse light\nexport fn value(n) -> light.State\n    light.choose(true)\n' > bridge.insi
+printf '%b' 'module app\nuse bridge\nfn main(n)\n    int(light.State.on)\n' > transitive.insi
+reject 'module error 30' light.insi bridge.insi transitive.insi
+# Limits are aggregate across modules, not per file.
+{ printf 'module app\n'; for ((i=0;i<16;i++)); do printf 'enum E%d\n    x\n' "$i"; done; printf 'fn main(n)\n    let a = send(0,int(E15.x))\n    1\n'; } > maximum.insi
+"$build" -o max_enum maximum.insi
+./max_enum < /dev/null | cmp - <(printf '\000')
+{ printf 'module app\n'; for ((i=0;i<17;i++)); do printf 'enum E%d\n    x\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > excessive.insi
+reject 'module error 22' excessive.insi
+printf '%s\n' 'PASS: enum modules, deterministic native/WASI builds, visibility, isolation, limits, mapped diagnostics.'

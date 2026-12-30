@@ -1,6 +1,8 @@
 // Optional two-pass, build-time resolver. The resulting program has no module runtime.
 // 0 input length, 1 module count, 2 function count, 3 active module, 4 app id,
 // 5 main seen, 6 emission cursor, 7 definitions started, 8 pass (0 index / 1 emit).
+// 9 enum count, 10 current declaration is enum, 11 public signature flag.
+// Enum records at 1100+3*i.
 // Module names at 32+id, imports at 64+16*(id-1)+(dep-1), functions at 320+3*i.
 fn stop(code, pos)
     let a = write_int(copy8(0, "MOD "), code)
@@ -64,6 +66,16 @@ fn function_slot(m, key)
     for i in 0..get(2) with found = 0
         lookup_fn(i, m, key, found)
 
+fn lookup_enum(i, m, key, found)
+    if found != 0 || get(1100 + 3 * i) != m || same8(name_view(get(1101 + 3 * i)), name_view(key), 0) == 0
+        found
+    else
+        1100 + 3 * i
+
+fn enum_slot(m, key)
+    for i in 0..get(9) with found = 0
+        lookup_enum(i, m, key, found)
+
 fn import_slot(m, dep)
     64 + 16 * (m - 1) + dep - 1
 
@@ -81,6 +93,7 @@ fn set_module(key)
     let p = key / 64
     let found = module_id(key)
     let reset = put(7, 0)
+    let enum_reset = put(10, 0)
     if get(8)
         put(3, found)
     else
@@ -153,7 +166,7 @@ fn declare(key, exposed)
     if m == 0 || key % 64 > 44 || reserve(key) || primitive(key)
         stop(22, p)
     else
-        if function_slot(m, key) != 0 || get(2) >= 256
+        if function_slot(m, key) != 0 || enum_slot(m, key) != 0 || get(2) >= 256
             stop(22, p)
         else
             let loc = 320 + 3 * get(2)
@@ -169,10 +182,122 @@ fn declare(key, exposed)
             else
                 0
 
+fn declare_enum(key, exposed)
+    let m = get(3)
+    let p = key / 64
+    let seen = put(7, 1)
+    if m == 0 || key % 64 > 44 || reserve(key) || primitive(key) || eq(key, "text") || eq(key, "main")
+        stop(22, p)
+    else
+        if enum_slot(m, key) != 0 || function_slot(m, key) != 0 || get(9) >= 16
+            stop(22, p)
+        else
+            let loc = 1100 + 3 * get(9)
+            let owner = put(loc, m)
+            let nm = put(loc + 1, key)
+            let pub = put(loc + 2, exposed)
+            put(9, get(9) + 1)
+
+fn enum_definition(p, end, width, exposed)
+    let i = gap(p + width, end)
+    let key = name_key(i)
+    let j = i + key % 64
+    let active = put(10, 1)
+    if tail_ok(j, end) == 0
+        stop(11, j)
+    else
+        if get(8)
+            let defined = put(7, 1)
+            let intro = append("enum ")
+            let emitted = emit_name(get(3), key)
+            append(bytes(j, end - j))
+        else
+            declare_enum(key, exposed)
+
+fn imported_module(first)
+    let mod = module_id(first)
+    if mod == 0 || mod == get(3) || get(import_slot(get(3), mod)) == 0
+        stop(30, first / 64)
+    else
+        mod
+
+fn qualified_enum(first, second)
+    let mod = imported_module(first)
+    let slot = enum_slot(mod, second)
+    if slot == 0 || get(slot + 2) == 0
+        stop(31, second / 64)
+    else
+        emit_name(mod, second)
+
+fn local_enum(key)
+    let slot = enum_slot(get(3), key)
+    if slot == 0
+        stop(33, key / 64)
+    else
+        if get(11) && get(slot + 2) == 0
+            stop(34, key / 64)
+        else
+            emit_name(get(3), key)
+
+fn type_token(i, end)
+    if ch(i) == 91
+        let copied = append_byte(91)
+        i + 1
+    else
+        let first = name_key(i)
+        let j = i + first % 64
+        if ch(j) == 46 && ch(j + 1) != 46
+            let second = name_key(j + 1)
+            let emitted = qualified_enum(first, second)
+            j + 1 + second % 64
+        else
+            if eq(first, "int") || eq(first, "bool") || eq(first, "text")
+                let copied = append(name_view(first))
+                j
+            else
+                let emitted = local_enum(first)
+                j
+
+fn header_type(i, p, end)
+    let start = gap(p, end)
+    let copied = append(bytes(i, start - i))
+    type_token(start, end)
+
+fn header_token(i, end)
+    let c = ch(i)
+    if c == 47 && ch(i + 1) == 47
+        let copied = append(bytes(i, end - i))
+        end
+    else
+        if c == 58
+            header_type(i, i + 1, end)
+        else
+            if c == 45
+                let arrow = gap(i + 1, end)
+                if ch(arrow) == 62
+                    header_type(i, arrow + 1, end)
+                else
+                    let copied = append_byte(c)
+                    i + 1
+            else
+                let copied = append_byte(c)
+                i + 1
+
+fn header_step(i, end, next)
+    if i == next
+        header_token(i, end)
+    else
+        next
+
+fn header(p, end)
+    for i in p..end with next = p
+        header_step(i, end, next)
+
 fn definition(p, end, width, exposed)
     let i = gap(p + width, end)
     let key = name_key(i)
     let j = i + key % 64
+    let active = put(10, 0)
     if ch(gap(j, end)) != 40
         stop(11, j)
     else
@@ -180,20 +305,19 @@ fn definition(p, end, width, exposed)
             let defined = put(7, 1)
             let intro = append("fn ")
             let fname = emit_name(get(3), key)
-            append(bytes(j, end - j))
+            let public = put(11, exposed)
+            let tail = header(j, end)
+            put(11, 0)
         else
             declare(key, exposed)
 
 fn qualified(first, second)
-    let mod = module_id(first)
-    if mod == 0 || mod == get(3) || get(import_slot(get(3), mod)) == 0
-        stop(30, first / 64)
+    let mod = imported_module(first)
+    let slot = function_slot(mod, second)
+    if slot == 0 || get(slot + 2) == 0
+        stop(31, second / 64)
     else
-        let slot = function_slot(mod, second)
-        if slot == 0 || get(slot + 2) == 0
-            stop(31, second / 64)
-        else
-            emit_name(mod, second)
+        emit_name(mod, second)
 
 fn bare(key)
     if reserve(key) || primitive(key)
@@ -210,11 +334,21 @@ fn identifier(i, end)
     if ch(j) == 46 && ch(j + 1) != 46
         let second = name_key(j + 1)
         let k = j + 1 + second % 64
-        if ch(gap(k, end)) != 40
-            stop(11, k)
-        else
+        if ch(gap(k, end)) == 40
             let resolved = qualified(first, second)
             k
+        else
+            if ch(k) == 46 && ch(k + 1) != 46
+                let member = name_key(k + 1)
+                let resolved = qualified_enum(first, second)
+                let dot = append_byte(46)
+                let copied = append(name_view(member))
+                k + 1 + member % 64
+            else
+                let resolved = local_enum(first)
+                let dot = append_byte(46)
+                let copied = append(name_view(second))
+                k
     else
         let call = ch(gap(j, end)) == 40
         if call
@@ -264,7 +398,10 @@ fn row(p, end)
                 stop(11, p)
             else
                 if get(8)
-                    body(p, end)
+                    if get(10)
+                        append(bytes(p, end - p))
+                    else
+                        body(p, end)
                 else
                     0
         else
@@ -280,7 +417,13 @@ fn row(p, end)
                         if match_at(p, end, "export fn ")
                             definition(p, end, 10, 1)
                         else
-                            stop(11, p)
+                            if match_at(p, end, "enum ")
+                                enum_definition(p, end, 5, 0)
+                            else
+                                if match_at(p, end, "export enum ")
+                                    enum_definition(p, end, 12, 1)
+                                else
+                                    stop(11, p)
 
 fn line_at(p)
     let e = find8(bytes(0, get(0)), p, get(0), 10)
@@ -304,6 +447,8 @@ fn scan(pass)
     let mode = put(8, pass)
     let start = put(3, 0)
     let reset = put(7, 0)
+    let enum_reset = put(10, 0)
+    let signature_reset = put(11, 0)
     for i in 0..get(0) with next = 0
         line_step(i, next)
 
