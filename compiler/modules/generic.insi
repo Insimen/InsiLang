@@ -1,0 +1,442 @@
+// Bounded compile-time specialization of scalar enum and struct templates.
+// Build driver supplies mode(n): 0 emits source, 1 emits original line offsets.
+// 0=input length, 1=logical output, 2=map output, 3=mode,
+// 4=generated nominal count, 5=type declaration context, 6=original row.
+fn gen_error(code,pos)
+    let a = write_int(copy8(0,"GEN "),code)
+    let b = write_int(write_byte(a,32),pos)
+    error(write_lf(b))
+
+fn gen_ch(p)
+    if p < 0 || p >= get(0)
+        -1
+    else
+        read(p)
+
+fn gen_head(c)
+    c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+
+fn gen_word(c)
+    gen_head(c) || (c >= 48 && c <= 57)
+
+fn gen_name_end(p,i)
+    if gen_word(gen_ch(i))
+        if i-p == 48
+            gen_error(10,p)
+        else
+            gen_name_end(p,i+1)
+    else
+        i
+
+fn gen_key(p)
+    if gen_head(gen_ch(p))
+        p*64 + gen_name_end(p,p+1)-p
+    else
+        gen_error(10,p)
+
+fn gen_view(key) -> [byte]
+    bytes(key/64,key%64)
+
+fn gen_eq(key,t: [byte])
+    same8(gen_view(key),t,0)
+
+fn gen_at(p,end,t: [byte])
+    len(t) <= end-p && same8(bytes(p,len(t)),t,0)
+
+fn gen_gap(p,end)
+    span8(bytes(0,get(0)),p,end,32,32)
+
+fn gen_line_end(p)
+    find8(bytes(0,get(0)),p,get(0),10)
+
+fn gen_limit(p,e)
+    e-(e>p && gen_ch(e-1)==13)
+
+fn gen_append(t: [byte])
+    let at = get(1)
+    if len(t)>65536-at
+        gen_error(40,get(6))
+    else
+        if get(3)==0
+            let sent = copy8(at,t)
+            put(1,at+len(t))
+        else
+            put(1,at+len(t))
+
+fn gen_byte(b)
+    let at = get(1)
+    if at==65536
+        gen_error(40,get(6))
+    else
+        if get(3)==0
+            let sent = send(at,b)
+            put(1,at+1)
+        else
+            put(1,at+1)
+
+fn gen_map(p)
+    let row = put(6,p)
+    if get(3)
+        let i = get(2)
+        let a = send(i,p%256)
+        let b = send(i+1,p/256%256)
+        let c = send(i+2,p/65536)
+        let d = send(i+3,0)
+        put(2,i+4)
+    else
+        0
+
+fn gen_guard(key)
+    if gen_at(key/64,key/64+key%64,"__IG")
+        gen_error(30,key/64)
+    else
+        key
+
+// Code 1=int, 2=bool, 3..6=two scalar arguments ii, ib, bi, bb.
+fn gen_scalar(key)
+    if gen_eq(key,"int")
+        1
+    else
+        if gen_eq(key,"bool")
+            2
+        else
+            gen_error(12,key/64)
+
+fn gen_suffix(code)
+    if code==1
+        gen_append("i")
+    else
+        if code==2
+            gen_append("b")
+        else
+            let a = gen_byte(105-7*((code-3)/2))
+            gen_byte(105-7*((code-3)%2))
+
+fn gen_mangled(key)
+    let p = key/64
+    key%64>=4 && gen_ch(p)==77 && gen_ch(p+1)>=48 && gen_ch(p+1)<=57 && gen_ch(p+2)>=48 && gen_ch(p+2)<=57 && gen_ch(p+3)==95
+
+fn gen_special(key,code)
+    if gen_mangled(key)
+        gen_error(30,key/64)
+    else
+        if key%64>37
+            gen_error(10,key/64)
+        else
+            let p = gen_append("__IG")
+            let s = gen_suffix(code)
+            let sep = gen_byte(95)
+            gen_append(gen_view(key))
+
+fn gen_scalar_text(bit)
+    if bit
+        gen_append("bool")
+    else
+        gen_append("int")
+
+fn gen_type_arg(p,end)
+    let q = gen_gap(p,end)
+    let key = gen_key(q)
+    let code = gen_scalar(key)
+    let close = gen_gap(q+key%64,end)
+    if close>=end
+        gen_error(11,close)
+    else
+        if gen_ch(close)==93
+            code*1048576+close+1
+        else
+            if gen_ch(close)==44
+                gen_second_arg(code,close+1,end)
+            else
+                gen_error(11,close)
+
+fn gen_second_arg(first,p,end)
+    let q = gen_gap(p,end)
+    let key = gen_key(q)
+    let second = gen_scalar(key)
+    let close = gen_gap(q+key%64,end)
+    if close>=end || gen_ch(close)!=93
+        gen_error(11,close)
+    else
+        (3+(first-1)*2+second-1)*1048576+close+1
+
+fn gen_before(p,first)
+    gen_before_bounded(p,first,128)
+
+fn gen_before_bounded(p,first,left)
+    if p<=first || gen_ch(p-1)!=32
+        p-1
+    else
+        if left==0
+            gen_error(10,p)
+        else
+            gen_before_bounded(p-1,first,left-1)
+
+fn gen_back_word(p,first)
+    gen_back_bounded(p,first,49)
+
+fn gen_back_bounded(p,first,left)
+    if p<first || gen_word(gen_ch(p))==0
+        p
+    else
+        if left==0
+            gen_error(10,p)
+        else
+            gen_back_bounded(p-1,first,left-1)
+
+fn gen_type_context(pos,first)
+    let prior = gen_before(pos,first)
+    if gen_ch(prior)==46
+        let before = gen_back_word(prior-1,first)
+        gen_type_delimiter(gen_before(before+1,first))
+    else
+        gen_type_delimiter(prior)
+
+fn gen_type_delimiter(p)
+    gen_ch(p)==58 || gen_ch(p)==62 || gen_ch(p)==40
+
+fn gen_reference(key,next,end,first,code)
+    let pos = key/64
+    let q = gen_gap(next,end)
+    let c = gen_ch(q)
+    let header = gen_at(first,end,"case ") && gen_head(gen_ch(gen_gap(first+5,end)))
+    if header || (get(5) || code>0) && pos==first
+        gen_error(11,pos)
+    else
+        if c==40 || c==46
+            0
+        else
+            if (q==end || c==41 || c==44 || gen_at(q,end,"//")) && gen_type_context(pos,first)
+                0
+            else
+                gen_error(11,pos)
+
+fn gen_token(key,end,code,first)
+    let j = key/64+key%64
+    let safe = gen_guard(key)
+    if gen_ch(j)==91
+        let spec = gen_type_arg(j+1,end)
+        let next = spec%1048576
+        let valid = gen_reference(key,next,end,first,code)
+        let emitted = gen_special(key,spec/1048576)
+        next
+    else
+        if code>0 && key/64!=first && gen_eq(key,"T")
+            let b = gen_scalar_text((code==2)||(code>=5))
+            j
+        else
+            if code>=3 && key/64!=first && gen_eq(key,"E")
+                let b = gen_scalar_text((code-3)%2)
+                j
+            else
+                let copied = gen_append(gen_view(key))
+                j
+
+fn gen_text_token(i,end,code,first)
+    let c = gen_ch(i)
+    if c==34
+        let q = find8(bytes(0,get(0)),i+1,end,34)
+        if q==end
+            gen_error(11,i)
+        else
+            let copied = gen_append(bytes(i,q-i+1))
+            q+1
+    else
+        if c==47 && gen_ch(i+1)==47
+            let copied = gen_append(bytes(i,end-i))
+            end
+        else
+            if gen_head(c)
+                gen_token(gen_key(i),end,code,first)
+            else
+                if c>=48 && c<=57
+                    let j = gen_name_end(i,i+1)
+                    let copied = gen_append(bytes(i,j-i))
+                    j
+                else
+                    let copied = gen_byte(c)
+                    i+1
+
+fn gen_text_step(i,end,code,first,next)
+    if i==next
+        gen_text_token(i,end,code,first)
+    else
+        next
+
+fn gen_text(p,end,code,first)
+    for i in p..end with next=p
+        gen_text_step(i,end,code,first,next)
+
+fn gen_emit_line(p,e,code)
+    let mapped = gen_map(p)
+    let end = gen_limit(p,e)
+    let first = gen_gap(p,end)
+    let copied = gen_text(p,end,code,first)
+    let cr = gen_append(bytes(end,e-end))
+    if e<get(0) || code>0
+        gen_byte(10)
+    else
+        0
+
+fn gen_decl(p,end)
+    if gen_at(p,end,"enum ")
+        p+5
+    else
+        if gen_at(p,end,"struct ")
+            p+7
+        else
+            if gen_at(p,end,"export enum ")
+                p+12
+            else
+                if gen_at(p,end,"export struct ")
+                    p+14
+                else
+                    0
+
+fn gen_header_arity(p,end)
+    if gen_at(p,end,"[T]")
+        if gen_tail(p+3,end)
+            1
+        else
+            gen_error(11,p)
+    else
+        if gen_at(p,end,"[T,E]")
+            if gen_tail(p+5,end)
+                2
+            else
+                gen_error(11,p)
+        else
+            gen_error(12,p)
+
+fn gen_tail(p,end)
+    let q = gen_gap(p,end)
+    q==end || gen_at(q,end,"//")
+
+fn gen_block_step(i,state)
+    if i==state
+        let e = gen_line_end(i)
+        let end = gen_limit(i,e)
+        let q = gen_gap(i,end)
+        if q==i && q!=end && gen_at(q,end,"//")==0
+            0-i-1
+        else
+            e+(e<get(0))
+    else
+        state
+
+fn gen_block(p)
+    let result = for i in p..get(0) with state=p
+        gen_block_step(i,state)
+    if result<0
+        0-result-1
+    else
+        get(0)
+
+fn gen_template_line(i,end,code,next)
+    if i==next
+        let e = gen_line_end(i)
+        let emitted = gen_emit_line(i,e,code)
+        e+(e<end)
+    else
+        next
+
+fn gen_template_body(p,end,code)
+    for i in p..end with next=p
+        gen_template_line(i,end,code,next)
+
+fn gen_instance(p,key,j,header_end,body_start,block_end,arity,code)
+    let mapped = gen_map(p)
+    let a = gen_append(bytes(p,key/64-p))
+    let b = gen_special(key,code)
+    let c = gen_append(bytes(j+3+2*(arity==2),header_end-j-3-2*(arity==2)))
+    let lf = gen_byte(10)
+    gen_template_body(body_start,block_end,code)
+
+fn gen_admit(total,p)
+    if total>28
+        gen_error(20,p)
+    else
+        put(4,total)
+
+fn gen_expand(p,key,j,e,arity)
+    let body = e+(e<get(0))
+    let end = gen_block(body)
+    let header = gen_limit(p,e)
+    let start = 1+2*(arity==2)
+    let stop = 3+4*(arity==2)
+    let total = get(4)+stop-start
+    let bounded = gen_admit(total,p)
+    let expanded = for code in start..stop with count=0
+        gen_instance(p,key,j,header,body,end,arity,code) * 0 + count+1
+    end
+
+fn gen_other_decl(p,end)
+    if gen_at(p,end,"fn ")
+        p+3
+    else
+        if gen_at(p,end,"export fn ")
+            p+10
+        else
+            if gen_at(p,end,"module ")
+                p+7
+            else
+                if gen_at(p,end,"use ")
+                    p+4
+                else
+                    0
+
+fn gen_ordinary(p,e,end)
+    let start = gen_other_decl(p,end)
+    let checked = gen_ordinary_name(start,end)
+    let copied = gen_emit_line(p,e,0)
+    e+(e<get(0))
+
+fn gen_ordinary_name(start,end)
+    if start
+        let q = gen_gap(start,end)
+        let key = gen_key(q)
+        if gen_ch(q+key%64)==91
+            gen_error(12,q)
+        else
+            0
+    else
+        0
+
+fn gen_context(p,end,intro)
+    if gen_gap(p,end)==p && p!=end && gen_at(p,end,"//")==0
+        put(5,intro!=0)
+    else
+        0
+
+fn gen_row(p)
+    let e = gen_line_end(p)
+    let end = gen_limit(p,e)
+    let intro = gen_decl(p,end)
+    let context = gen_context(p,end,intro)
+    if intro
+        let start = gen_gap(intro,end)
+        let key = gen_guard(gen_key(start))
+        let j = start+key%64
+        if gen_ch(j)==91
+            gen_expand(p,key,j,e,gen_header_arity(j,end))
+        else
+            let copied = gen_emit_line(p,e,0)
+            e+(e<get(0))
+    else
+        gen_ordinary(p,e,end)
+
+fn gen_step(i,next)
+    if i==next
+        gen_row(i)
+    else
+        next
+
+fn main(n)
+    let length = put(0,n)
+    let mode = put(3,map_mode(0))
+    let scanned = for i in 0..n with next=0
+        gen_step(i,next)
+    if get(3)
+        get(2)
+    else
+        get(1)

@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Bounded scalar generic type specialization, namespace safety and source maps.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+build=$root/compiler/modules/build
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+cp "$root/examples/modules/generics/"{types,app}.insi .
+"$build" -o app types.insi app.insi
+./app </dev/null | cmp - <(printf A)
+"$build" -o again types.insi app.insi
+cmp app again
+"$build" --target wasi -o app.wasm types.insi app.insi
+wasi_run() {
+    node --no-warnings -e '
+const {WASI}=require("node:wasi"),fs=require("node:fs");
+(async()=>{const w=new WASI({version:"preview1",returnOnExit:true});
+const m=await WebAssembly.compile(fs.readFileSync(process.argv[1]));
+const i=await WebAssembly.instantiate(m,{wasi_snapshot_preview1:w.wasiImport});
+process.exitCode=w.start(i);})().catch(e=>{console.error(e);process.exitCode=1;});' "$1"
+}
+wasi_run app.wasm </dev/null | cmp - <(printf A)
+tr a-f A-F < "$root/compiler/seeds/insic-linux-x64.hex" | basenc --base16 --decode > seed
+grep -F '  insic-linux-x64' "$root/compiler/seeds/SHA256SUMS" | sed 's/  insic-linux-x64$/  seed/' | sha256sum -c
+chmod 700 seed
+cat "$root/compiler/core.insi" "$root/compiler/targets/wasm.insi" | ./seed > cross; chmod 700 cross
+for mode in 0 1; do
+    { cat "$root/stdlib/native/io.insi" "$root/compiler/modules/generic.insi"; printf '\nfn map_mode(n)\n    %s\n' "$mode"; } > gen"$mode".insi
+    ./seed < gen"$mode".insi > gen"$mode"
+    chmod 700 gen"$mode"
+    ./cross < gen"$mode".insi > gen"$mode".wasm
+    cat types.insi app.insi | ./gen"$mode" > out"$mode"
+    cat types.insi app.insi | wasi_run gen"$mode".wasm | cmp - out"$mode"
+done
+grep -Fx 'export enum __IGi_Option' out0
+grep -Fx 'export enum __IGbb_Result' out0
+grep -Fx 'export struct __IGb_Box' out0
+grep -Fx 'export struct __IGib_Pair' out0
+# Every emitted line has its source offset, duplicated specializations retain the original location.
+test "$(wc -c < out1)" -eq "$((4 * $(wc -l < out0)))"
+row_i=$(grep -n '^export enum __IGi_Option$' out0 | cut -d: -f1)
+row_b=$(grep -n '^export enum __IGb_Option$' out0 | cut -d: -f1)
+test "$(od -An -tu4 -N4 -j "$((4*(row_i-1)))" out1)" = "$(od -An -tu4 -N4 -j "$((4*(row_b-1)))" out1)"
+# A source without specializations is byte-identical, including CRLF and no final LF.
+printf 'module app\r\nfn main(n)\r\n    n' > plain
+./gen0 < plain | cmp - plain
+sed 's/$/\r/' types.insi > types-crlf.insi
+"$build" -o crlf types-crlf.insi app.insi
+cmp app crlf
+# Literals and comments never become generated identifiers.
+printf '%s\n' 'module app' 'fn main(n)' '    let s = "Option[int] __IGi_Foo" // Option[int] __IGi_Foo' '    copy8(0,s)' > literal
+./gen0 < literal | cmp - literal
+reject() {
+    local token=$1 rc=0; shift
+    "$build" -o none "$@" >stdout 2>stderr || rc=$?
+    [[ $rc -eq 2 && ! -s stdout && ! -e none ]]
+    grep -Fq -- "$token" stderr
+}
+badapp() {
+    printf '%b' "$1" > bad.insi
+    reject "$2" types.insi bad.insi
+}
+badapp 'module app\nuse types\nfn main(n)\n    int(types.Option[int].some(true))\n' 'bad.insi:4: compiler error E16'
+badapp 'module app\nuse types\nfn f(x: types.Option[int])\n    int(x)\nfn main(n)\n    f(types.Option[bool].some(true))\n' 'compiler error E8'
+badapp 'module app\nuse types\nfn main(n)\n    int(types.Hidden[int].some(1))\n' 'bad.insi:4: module error 31'
+badapp 'module app\nfn main(n)\n    int(types.Option[int].some(1))\n' 'module error 30'
+badapp 'module app\nuse types\nfn main(n)\n    int(types.__IGi_Hidden.some(1))\n' 'generic error 30'
+badapp 'module app\nuse types\nfn main(n)\n    int(types.Option[text].some("a"))\n' 'generic error 12'
+badapp 'module app\nuse types\nfn main(n)\n    int(types.Result[int,bool,int].ok(1))\n' 'generic error 11'
+badapp 'module app\nuse types\nfn main(n)\n    int(types.Option[int,int].some(1))\n' 'module error 31'
+badapp 'module app\nfn identity[T](n: T) -> T\n    n\nfn main(n)\n    n\n' 'generic error 12'
+badapp 'module app\nfn fake[int](n)\n    n\nfn main(n)\n    n\n' 'generic error 12'
+badapp 'module app\nfn main(n)\n    let x[int] = 1\n    n\n' 'generic error 11'
+badapp 'module app\nenum Fake[T]\n    x[int](T)\nfn main(n)\n    n\n' 'generic error 11'
+badapp 'module app\nuse types\nfn main(n)\n    match types.Option[int].some(1)\n        case some(v[int])\n            1\n        case none\n            0\n' 'generic error 11'
+badapp 'module app\nenum M01_Hidden[T]\n    x(T)\nfn main(n)\n    n\n' 'generic error 30'
+badapp 'module app\nenum Wrong[T]\n    v(T)\n    v(T)\nfn main(n)\n    n\n' 'bad.insi:4: compiler error E5'
+badapp 'module app\nenum Hidden\n    yes\nexport enum Wrong[T]\n    v(Hidden)\nfn main(n)\n    n\n' 'bad.insi:5: module error 34'
+badapp 'module app\nenum Wrong[T]\n    v(T)\nenum Wrong[T]\n    v(T)\nfn main(n)\n    n\n' 'module error 22'
+badapp 'module app\nuse types\nfn main(n)\n    types.Pair[bool,int](65,true).right\n' 'compiler error E8'
+badapp 'module app\nenum Hidden[T]\n    v(T)\nexport fn leak(n) -> Hidden[int]\n    Hidden[int].v(n)\nfn main(n)\n    n\n' 'bad.insi:4: module error 34'
+# Concrete instances consume the existing nominal kind limits.
+{ printf 'module app\n'; for ((i=0;i<8;i++)); do printf 'enum E%d[T]\n    x(T)\n' "$i"; done; printf 'fn main(n)\n    let sent = send(0,E7[int].x(65).x)\n    1\n'; } > enum-max.insi
+"$build" -o enum-max enum-max.insi
+./enum-max </dev/null | cmp - <(printf A)
+{ printf 'module app\n'; for ((i=0;i<9;i++)); do printf 'enum E%d[T]\n    x(T)\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > enum-over.insi
+reject 'module error 22' enum-over.insi
+{ printf 'module app\n'; for ((i=0;i<6;i++)); do printf 'struct S%d[T]\n    x: T\n' "$i"; done; printf 'fn main(n)\n    let sent = send(0,S5[int](65).x)\n    1\n'; } > struct-max.insi
+"$build" -o struct-max struct-max.insi
+./struct-max </dev/null | cmp - <(printf A)
+{ printf 'module app\n'; for ((i=0;i<7;i++)); do printf 'struct S%d[T]\n    x: T\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > struct-over.insi
+reject 'module error 22' struct-over.insi
+cat > library.insi <<'INSI'
+module app
+use option
+use typed_result
+fn recover(r: typed_result.Result[int,bool])
+    match r
+        case ok(value)
+            value
+        case err(active)
+            int(active)
+fn main(n)
+    let x = option.Option[int].some(65)
+    let a = recover(typed_result.Result[int,bool].ok(x.some))
+    let s = send(0,a)
+    1
+INSI
+"$build" -o library "$root/compiler/modules/option.insi" "$root/compiler/modules/typed_result.insi" library.insi
+./library </dev/null | cmp - <(printf A)
+"$build" --target wasi -o library.wasm "$root/compiler/modules/option.insi" "$root/compiler/modules/typed_result.insi" library.insi
+wasi_run library.wasm </dev/null | cmp - <(printf A)
+# Expansion is bounded independently of source input.
+{ printf 'module app\nenum TooBig[T]\n    v(T) //'; printf '%040000d\n' 0; printf 'fn main(n)\n    n\n'; } > oversized.insi
+reject 'generic error 40' oversized.insi
+{ printf 'module app\n'; for ((i=0;i<15;i++)); do printf 'enum E%d[T]\n    x(T)\n' "$i"; done; printf 'fn main(n)\n    n\n'; } > excessive.insi
+reject 'generic error 20' excessive.insi
+printf '%s\n' 'PASS: scalar generic enum/struct specialization, native/WASI identity, typed isolation, mapped diagnostics and bounded expansion.'

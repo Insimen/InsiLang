@@ -79,3 +79,5 @@ reject 'module error 22' excessive.insi
 printf '%s\n' 'PASS: enum modules, deterministic native/WASI builds, visibility, isolation, limits, mapped diagnostics.'
 
 bash "$root/compiler/modules/test-payloads"
+
+bash "$root/compiler/modules/test-generics"

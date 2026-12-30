@@ -55,12 +55,15 @@ reject 'lock does not match' --package "$package" --locked moved.lock -o none
 
 # Fail before publishing on effective toolchain changes with identical package.
 mkdir -p other/{compiler/modules,compiler/seeds,stdlib/native}
-cp "$build" "$root/compiler/modules/"{modules,package,locations}.insi other/compiler/modules/
+cp "$build" "$root/compiler/modules/"{modules,package,locations,generic}.insi other/compiler/modules/
 cp "$root/compiler/seeds/"{SHA256SUMS,insic-linux-x64.hex} other/compiler/seeds/
 cp "$root/stdlib/native/io.insi" other/stdlib/native/
 printf '// changed resolver recipe\n' >> other/compiler/modules/modules.insi
 original=$build
 build=$work/other/compiler/modules/build
+reject 'lock does not match' --package "$package" --locked inu.lock -o none
+cp "$root/compiler/modules/modules.insi" other/compiler/modules/modules.insi
+printf '// changed specialization recipe\n' >> other/compiler/modules/generic.insi
 reject 'lock does not match' --package "$package" --locked inu.lock -o none
 build=$original
 

@@ -1,0 +1,4 @@
+module option
+export enum Option[T]
+    some(T)
+    none

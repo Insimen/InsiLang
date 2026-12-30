@@ -1,0 +1,28 @@
+module app
+use types
+fn get_value(x: types.Option[int])
+    match x
+        case some(value)
+            value
+        case none
+            0
+fn get_flag(x: types.Option[bool]) -> bool
+    match x
+        case some(value)
+            value
+        case none
+            false
+fn main(n)
+    let a = types.Option[int].some(65)
+    let b = types.Result[bool,int].err(65)
+    let x = types.Box[bool](true)
+    let n0 = types.Result[int,int].ok(65)
+    let n1 = types.Result[int,bool].err(false)
+    let n2 = types.Result[bool,bool].ok(true)
+    let box = types.Box[int](65)
+    let pair = types.Pair[int,bool](65,true)
+    if pair.right && bool(pair.left == 65) && x.value && bool(b.err == get_value(a)) && bool(n0.ok == box.value) && n1.err == false && n2.ok && get_flag(types.Option[bool].some(true)) && get_flag(types.Option[bool].none) == false
+        let s = send(0,get_value(a))
+        1
+    else
+        fail "generic"
