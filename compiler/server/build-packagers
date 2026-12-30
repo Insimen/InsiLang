@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Bootstrap large-input ARM64 packagers using the host's native InsiLang server.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+die() { printf 'ARM64 packagers: %s\n' "$*" >&2; exit 2; }
+[[ $# == 2 && -x $1 && -f $1 && -d $2 ]] || die 'usage: build-packagers VERIFIED_HOST_COMPILER OUTPUT_DIRECTORY'
+ic=$1
+case $ic in /*) ;; *) ic=$PWD/$ic;; esac
+out=$(cd "$2" && pwd -P)
+[[ ! -e $out/host && ! -e $out/shared-host ]] || die 'output files already exist'
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+work=$(mktemp -d "$out/.packagers.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) target=linux-x64; kind=l ;;
+    Linux-aarch64) target=arm64; kind=l ;;
+    Darwin-arm64) target=arm64; kind=m
+        sdk=$(xcrun --sdk macosx --show-sdk-path)
+        version=$(xcrun --sdk macosx --show-sdk-version) ;;
+    *) die 'unsupported host' ;;
+esac
+link_command() {
+    if [[ $kind == m ]]; then
+        xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" -e _start "$1" -lSystem -o "$2"
+    else
+        mv "$1" "$2"
+    fi
+    chmod 700 "$2"
+}
+bash "$root/compiler/server/build-source" "$target" "$ic" > "$work/compiler.insi"
+"$ic" < "$work/compiler.insi" > "$work/compiler.build"
+link_command "$work/compiler.build" "$work/compiler"
+cat "$root"/stdlib/native/{binary,io}.insi "$root"/compiler/targets/{elf-arm64,apple}.insi "$root"/compiler/server/arm-{cli,host}.insi > "$work/host.insi"
+cat "$root"/stdlib/native/{binary,io}.insi "$root"/compiler/targets/android-lib.insi "$root"/compiler/server/arm-android.insi > "$work/shared-host.insi"
+if [[ $target == arm64 ]]; then
+    "$ic" < "$work/host.insi" > "$work/bootstrap.build"
+    link_command "$work/bootstrap.build" "$work/bootstrap"
+fi
+for program in host shared-host; do
+    "$work/compiler" < "$work/$program.insi" > "$work/$program.raw"
+    test -s "$work/$program.raw" || die 'empty native packager'
+    if [[ $target == arm64 ]]; then
+        # The portable bootstrap only wraps the small packager itself.
+        [[ $(wc -c < "$work/$program.raw") -lt 65536 ]] || die 'bootstrap packager body exceeds portable input bound'
+        { printf '%s' "$kind"; cat "$work/$program.raw"; } | "$work/bootstrap" > "$work/$program.build"
+    else
+        mv "$work/$program.raw" "$work/$program.build"
+    fi
+    link_command "$work/$program.build" "$work/$program"
+done
+# Verify both outputs before publishing either; refuse clobbering concurrent builds.
+ln "$work/host" "$out/host" 2>/dev/null || die 'could not publish host without clobbering'
+if ! ln "$work/shared-host" "$out/shared-host" 2>/dev/null; then
+    rm -f "$out/host"
+    die 'could not publish shared-host without clobbering'
+fi
