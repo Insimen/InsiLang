@@ -7,7 +7,7 @@ security response SLA has been announced. Reports for the current
 ## Report a vulnerability privately
 
 When GitHub private vulnerability reporting is available, use
-[Security advisories](https://github.com/Insimen/InsiLang-Open/security/advisories)
+[Security advisories](https://github.com/Insimen/InsiLang/security/advisories)
 and select **Report a vulnerability**. Do not post exploit details,
 credentials or affected user data in a public issue or pull request.
 

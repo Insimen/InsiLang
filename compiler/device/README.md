@@ -13,7 +13,7 @@ running the checks below. Use only trusted inputs and a development
 device authorized for testing. Keep signing credentials local.
 
 Download **InsiLang-devices** from the artifacts of a successful
-[native workflow run](https://github.com/Insimen/InsiLang-Open/actions/workflows/native.yml).
+[native workflow run](https://github.com/Insimen/InsiLang/actions/workflows/native.yml).
 Extract it and work from the directory containing `REVISION`. Verify
 the files with `shasum -a 256 -c SHA256SUMS` on macOS or
 `sha256sum --check SHA256SUMS` on Linux. The kit contains the Xcode

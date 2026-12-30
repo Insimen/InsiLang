@@ -103,7 +103,7 @@ Contributions to the compiler, libraries, examples, tests and documentation
 are welcome. Read the [contribution guide](CONTRIBUTING.md) before opening
 a pull request. Report security concerns through the [security policy](SECURITY.md).
 
-[Report an issue](https://github.com/Insimen/InsiLang-Open/issues)
+[Report an issue](https://github.com/Insimen/InsiLang/issues)
 
 ## License
 
