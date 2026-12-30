@@ -110,17 +110,27 @@ on first use, sharing one body per operation. Complete groups use
 64-bit loads and the remaining bytes use bounded scalar loops. The
 helpers require no SIMD extension, bulk-memory extension or new imports.
 
-Linear memory is fixed at 33 WebAssembly pages of 64 KiB each.
-Host overhead and call stack limits depend on the engine.
+Linear memory starts at three WebAssembly pages (192 KiB) and grows on demand,
+up to the original limit of 33 pages of 64 KiB each. Small programs writing
+output can use four pages (256 KiB). The compiler checks the exclusive byte
+endpoint and the logical region limit before growth; an unsuccessful grow
+terminates without publishing buffered output. Unwritten output and newly grown
+scratch memory remain zero-filled. The available scratch, vector arena, input
+and output capacities have not changed. Large programs may still require all
+33 pages. Host overhead and call stack limits depend on the engine.
 
 | Pages, inclusive | Contents |
 | --- | --- |
 | 0 | One WASI I/O vector and the completed byte count |
 | 1 | Input |
-| 2–9 | 65,536 signed 64-bit scratch slots |
-| 10–15 | Integer vector arena, including lengths |
-| 16–31 | Output |
-| 32 | Literal text and failure messages |
+| 2 | Literal text and failure messages |
+| 3–18 | Output (up to 1 MiB) |
+| 19–26 | 65,536 signed 64-bit scratch slots |
+| 27–32 | Integer vector arena, including lengths |
+
+Run `node compiler/tests/test-wasm-memory.cjs PATH_TO_VERIFIED_WASM_COMPILER`
+to verify initial and high-water pages, full-capacity sparse output, scratch and
+arena boundaries, and output withholding.
 
 The backend reserves a small custom section before code to allow function
 types to be filled in declaration order. Three-byte padded unsigned LEB128
