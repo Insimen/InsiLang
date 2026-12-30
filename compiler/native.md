@@ -115,7 +115,7 @@ up to 16 enum types, 30 members per type and 512 total top-level declarations.
 The [optional namespace resolver](modules/README.md#namespaced-enums) supports
 private and exported enums, qualified imported types and members. Declare enums
 before functions that use them, and use direct imports. Payload-bearing enums are currently a flat-source feature described below.
-Pattern matching is not yet supported.
+Terminal exhaustive enum matching is supported as described below.
 
 ### Scalar enum payloads
 
@@ -159,9 +159,38 @@ enum representation and operations are unchanged. Payload-bearing enums use
 the same checked allocation arena as records. The compiler's fixed scratch
 allocation stays the same; payload flags and member type metadata are bounded.
 This provides an explicitly tagged and checked recoverable value pattern;
-there is not yet exhaustive pattern matching, generic Option/Result,
-automatic error propagation or unwinding. The [module resolver](modules/README.md#scalar-payloads-across-modules)
+there is not yet generic Option/Result, automatic error propagation or unwinding. The [module resolver](modules/README.md#scalar-payloads-across-modules)
 supports scalar payload declarations and constructors across explicit direct imports.
+
+### Exhaustive enum matching
+
+In a terminal function body, `match value` evaluates a nominal enum
+expression once and dispatches to exactly one case. Each member must occur
+exactly once; order is arbitrary. Case bodies are indented by four spaces
+more than their headers and return the surrounding function's declared type.
+Payload projections still perform runtime active-variant checks.
+
+```insi
+fn recover(r: Outcome)
+    match r
+        case ok
+            r.ok
+        case err
+            r.err
+        case pending
+            0
+```
+
+This syntax also works for plain enums and namespaced enum values. Duplicate,
+missing, extra or unknown cases produce E22. A case can contain local
+bindings, terminal conditionals or another match; case-local bindings do not
+escape. The scrutinee consumes one hidden local slot and is not copied into
+a mutable variable. An invalid runtime tag fails closed. This is terminal
+matching, not a general expression initializer; there are no case bindings,
+wildcards, guards or general destructuring yet. Use explicit payload
+projection. `match` is contextual: existing identifiers remain legal,
+ordinary `match(...)` calls keep their meaning, and a match scrutinee must
+not start with an opening parenthesis.
 
 ### Nominal scalar-field structs (flat source)
 
