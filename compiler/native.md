@@ -111,7 +111,7 @@ returns the zero-based declaration ordinal; no inverse cast or implicit
 integer-to-enum conversion exists. A value is represented by one scalar
 word, so existing native calling conventions are unchanged. Enum-returning
 functions must be declared before use. The bounded flat compiler accepts
-up to 16 enum types, 30 members per type and 256 total top-level declarations.
+up to 16 enum types, 30 members per type and 512 total top-level declarations.
 The optional namespace resolver currently supports functions, not enum
 declarations; use one flat source unit or concatenate enum declarations
 before their functions. Payload variants and pattern matching are not
@@ -139,7 +139,7 @@ checked accessors before compilation. See the
   Blank lines and `//` comments are allowed. Identifiers use ASCII letters,
   digits and underscores, begin with a letter or underscore and contain
   at most 48 bytes.
-- Declare up to 256 top-level functions or enums, including exactly one `fn main(n)` taking
+- Declare up to 512 top-level functions or enums, including exactly one `fn main(n)` taking
   a scalar and returning a scalar. The parameter name can vary. Each
   function takes 1–8 parameters. Scalars are signed 64-bit integers.
   Use `data: [byte]` or `values: [int]` for an immutable view. A result
@@ -221,17 +221,19 @@ scratch slots are separate from the address space of a compiled program.
 | --- | --- |
 | 0–9 | Input length, cursor, output position, symbol end, patch end, entry address, parameter count, active name count, spare, result kind |
 | 16–38, 48–70 | Name offsets and kinds for parameters and locals |
-| 128–895 | Three slots per function for name, signature and executable offset |
-| 1152–1919 | Result kinds at the corresponding symbol offset plus 1,024 |
+| 128–1663 | Three slots per function for name, signature and executable offset |
+| 1664–1919 | Symbol hash buckets |
+| 1920–2047 | Extension names and packed arity/address |
 | 2048 | Enum count |
 | 2049–2560 | Sixteen 32-word enum records (type, member count, member source offsets) |
-| 2600–47999 | Packed unresolved call fixups |
+| 2688–4222 | Result kinds and bucket links at symbol offset plus 2,560 and 2,561 |
+| 4300–47999 | Packed unresolved call fixups |
 | 48000–65535 | Reserved for WASI literal spans |
 
-The modular frontend uses slot 8 for its extension count. Slots 896–1151
-hold symbol buckets, 1152–1919 hold result kinds and bucket links, and
+The modular frontend uses slot 8 for its extension count. Slots 1664–1919
+hold symbol buckets, 2688–4222 hold result kinds and bucket links, and
 1920–2047 hold up to 64 primitive names and packed arity/address records.
-It packs each unresolved call into a single slot starting at 2600 and rejects overflow before it could overlap the WASI literal pool.
+It packs each unresolved call into a single slot starting at 4300 and rejects overflow before it could overlap the WASI literal pool.
 
 The low 40 bits of a modular signature encode up to eight five-bit argument kinds.
 The high bits encode arity. Kind 0 means integer, 1 means byte view,

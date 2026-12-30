@@ -96,7 +96,7 @@ fn wasm_exports(n)
     let cmd = two(0, 3)
     wasm_close(exports)
 
-// Reserve space for all 256 declaration types. Place remaining padding in
+// Reserve space for up to 512 declaration types. Place remaining padding in
 // a custom section so the following machine code never needs to be moved.
 fn wasm_preamble(count)
     let first = get(12)
@@ -106,6 +106,7 @@ fn wasm_preamble(count)
     let exported = wasm_exports(count)
     let pad = wasm_section(0)
     let name = wasm_string("InsiLang")
+    let room = require(pad <= 1024, 7)
     let length = wasm_patch(pad - 3, 1024 - pad)
     wasm_patch(1028, count)
 

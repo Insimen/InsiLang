@@ -76,7 +76,7 @@ the seed itself from the earlier single-file InsiLang compiler.
 | Loop bounds | Scalar folds can end at 2,147,483,647. Materialized vectors still hold 1–256 elements. |
 | Standard buffered output | Up to 1 MiB, including compiler output. Use `dump` for large tensor streams. |
 | CPU team size | 1–16 processes including the caller. |
-| Functions and scratch | 256 functions and 65,536 scalar scratch slots, separate from tensors. |
+| Functions and scratch | 512 top-level declarations and 65,536 scalar scratch slots, separate from tensors. |
 
 The general [native language rules](../native.md) still apply except
 where listed here. The server profile retains stack checks and drops the

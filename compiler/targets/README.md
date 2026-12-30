@@ -22,13 +22,13 @@ compares complete objects before the system linker adds its own metadata.
 
 | Output | Current bytes | Platform test coverage across revisions |
 | --- | ---: | --- |
-| Linux x86-64 ELF | 36,397 | Two native rebuilds and [benchmarks](../performance.md) |
+| Linux x86-64 ELF | 36,480 | Two native rebuilds and [benchmarks](../performance.md) |
 | [Windows x64 PE32+](windows.md) | 44,544 | Windows Server 2025 console, language, library and binary I/O checks |
-| [Linux and Android ARM64 CLI](arm64.md) | 51,748 | Two native Linux ARM64 rebuilds, language and library checks |
-| [Android ARM64 shared library](arm64.md) | 52,708 | Two native rebuilds through the Linux ARM64 loader |
-| [macOS ARM64 object](apple.md) | 53,984 | macOS 15 on Apple Silicon, language, library and binary I/O checks |
-| [iOS ARM64 device object](apple.md) | 51,600 | Full object reproduced by the ARM64 function on a Mac. Unsigned app built with the iPhoneOS SDK |
-| [WebAssembly wasm32-wasip1](wasm.md) | 28,850 | Two rebuilds in WasmEdge 0.14.1, WABT validation, library and web checks |
+| [Linux and Android ARM64 CLI](arm64.md) | 51,852 | Two native Linux ARM64 rebuilds, language and library checks |
+| [Android ARM64 shared library](arm64.md) | 52,812 | Two native rebuilds through the Linux ARM64 loader |
+| [macOS ARM64 object](apple.md) | 54,088 | macOS 15 on Apple Silicon, language, library and binary I/O checks |
+| [iOS ARM64 device object](apple.md) | 51,704 | Full object reproduced by the ARM64 function on a Mac. Unsigned app built with the iPhoneOS SDK |
+| [WebAssembly wasm32-wasip1](wasm.md) | 28,940 | Two rebuilds in WasmEdge 0.14.1, WABT validation, library and web checks |
 
 The [device tests](../device/README.md) cover Android's system loader
 and a development-signed iOS app. Both still need physical devices. A
