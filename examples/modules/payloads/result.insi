@@ -1,0 +1,9 @@
+module result
+use status
+export enum Outcome
+    ok(int)
+    err(status.Code)
+    pending
+    ready(bool)
+export fn make(n) -> Outcome
+    Outcome.ok(n)

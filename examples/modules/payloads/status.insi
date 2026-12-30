@@ -1,0 +1,7 @@
+module status
+export enum Code
+    yes
+    no
+
+enum Hidden
+    secret
