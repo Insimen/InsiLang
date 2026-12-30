@@ -10,15 +10,15 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 "$ic" < "$root/compiler/tools/shorten.insi" > "$work/shorten"
 chmod 700 "$work/shorten"
-# Every entry must have a distinct spelling and expected two-digit alias.
+# Every entry must have a distinct spelling and expected four-character alias.
 grep -Eo '[0-9]+ \* same8\(t,"[A-Za-z_][A-Za-z0-9_]*",0\)' "$root/compiler/tools/shorten.insi" |
     sed -E 's/^([0-9]+) \* same8\(t,"([^"]+)",0\)$/\1 \2/' > "$work/table"
 awk '
-    $1 != NR || $1 > 99 || length($2) <= 4 || seen[$2]++ {exit 1}
+    $1 != NR || $1 > 359 || length($2) <= 4 || seen[$2]++ {exit 1}
     END {if (NR < 1) exit 1}
 ' "$work/table"
 awk '{print $2}' "$work/table" > "$work/words"
-awk '{printf "QZ%02d\n",$1}' "$work/table" > "$work/aliases"
+awk '{if ($1<100) printf "QZ%02d\n",$1; else printf "QZ%c%d\n",65+int(($1-100)/10),$1%10}' "$work/table" > "$work/aliases"
 "$work/shorten" < "$work/words" | cmp - "$work/aliases"
 cat > "$work/source" <<'INSI'
 fn x64_bytes(value)

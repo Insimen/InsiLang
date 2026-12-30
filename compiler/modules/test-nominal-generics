@@ -108,8 +108,11 @@ fn unwrap(v: Option[Point])
             p.x
         case none
             0
+fn borrowed_point(p: Point) -> Point scoped p
+    let t = Point(9)
+    p
 fn check_functions(n) -> bool scoped
-    let f = identity[Point](Point(65))
+    let f = borrowed_point(identity[Point](Point(65)))
     let h = repeat[Point](4,f)
     let m = from_result[Point,Points](forward_result[Point,Points](Result[Point,Points].ok(h)),h)
     let k = from_result[Point,Points](forward_result[Point,Points](Result[Point,Points].err(Points(9))),h)

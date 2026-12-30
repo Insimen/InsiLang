@@ -235,13 +235,12 @@ fn main(n)
         total + temporary(i)
 ```
 
-Only integer, boolean and plain (non-payload) enum return types are permitted.
-Views, structs and payload enum results are rejected even when they refer to
-caller-owned values. The existing exact type rules prevent storing a view
-or nominal pointer in integer scratch slots or passing one as an integer
-argument. Scoped functions may consume borrowed immutable parameters and
-call functions that return arena values, but those values must not escape as
-results. The hidden cursor counts against the 15-local budget. Normal
+Without an origin parameter, only integer, boolean and plain (non-payload)
+enum return types are permitted. Views, structs and payload enum results
+require the explicit borrowed result form below. The existing exact type rules prevent storing a view or nominal pointer in
+integer scratch slots or passing one as an integer argument. Scoped
+functions may consume borrowed immutable parameters and call functions that
+return arena values, but newly allocated values must not escape as results. The hidden cursor counts against the 15-local budget. Normal
 recursive calls and terminal branches retain the same rule. The cursor is
 restored without clearing the whole arena; every reused vector initializes
 its length and lanes before it becomes a value. Runtime failure still aborts.
@@ -251,6 +250,29 @@ server profiles reject `scoped` until their external calls and shared-arena
 effects have a separate lifetime contract. Ordinary unscoped functions keep
 invocation-wide allocation. This is not a general borrow checker, arbitrary
 deallocation, mutable borrowing, or cross-thread transfer guarantee.
+
+### Borrowed results from a scoped function
+
+An explicit origin parameter permits returning caller-owned immutable data
+while reclaiming temporary arena allocations:
+
+```insi
+fn preserve(values: [int], n) -> [int] scoped values
+    let temporary = for i in 0..256
+        n + i
+    values
+```
+
+The origin must be a declared parameter of the **exact** reference-bearing
+return type: a byte/int view, struct or payload enum. Every successful
+terminal path must return that parameter as a bare identifier. Terminal
+conditionals and exhaustive matches are checked in each branch. Local
+bindings (even aliases), calls, fresh vectors or records, projections,
+terminal vector loops and error propagation via `try` in such functions are
+rejected. A failure may still abort the invocation. This conservative rule
+proves that returned data predates the arena mark. No runtime copying,
+ownership transfer, mutable borrowing or generalized lifetime inference is
+introduced. Extended server profiles still reject scoped functions.
 
 ### Nominal scalar-field structs (flat source)
 

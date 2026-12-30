@@ -7,7 +7,6 @@ fn wasm_lane(value)
     let a = low(value)
     a - 128 * (a / 128)
 
-// Reserve three unsigned LEB128 bytes for each patch within the 1 MiB file.
 fn wasm_patch(site, value)
     let lowbits = 128 + wasm_lane(value)
     let middle = 128 + wasm_lane(value / 128)
@@ -138,7 +137,6 @@ fn wasm_abort(n)
     let exit = four(65, 2, 16, 2)
     byte(0)
 
-// Consume an i32 condition. Abort with status 2 when it is true.
 fn wasm_guard(n)
     let test = two(4, 64)
     let exit = wasm_abort(n)
@@ -374,7 +372,6 @@ fn origin(n)
     let next = put(14, 21)
     get(2)
 
-// WebAssembly arguments already occupy the operand stack in source order.
 fn push_value(kind)
     get(2)
 
@@ -495,7 +492,6 @@ fn wasm_compare(op)
                     else
                         89
 
-// Pop the three evaluated arguments into compiler-owned temporary locals.
 fn slice_call(op)
     let used = wasm_use(30)
     let args = four(33, 29, 33, 28)
@@ -530,7 +526,6 @@ fn binary(op)
                     else
                         two(wasm_compare(op), 173)
 
-// A typed if yields the boolean RHS or the known value of the LHS.
 fn logic_start(op)
     let zero = byte(80)
     if op == 38
@@ -760,7 +755,6 @@ fn wasm_unpack(index)
     let ptr = four(32, index, 66, 32)
     three(136, 33, index)
 
-// Check unsigned start <= end <= len(data) before unpacking the view.
 fn wasm_scan_head(locals)
     let head = wasm_begin(locals)
     let range = four(32, 1, 32, 2)
@@ -814,7 +808,6 @@ fn wasm_find_next(n)
     let last = wasm_ops([32,6,33,1,12,0,11,11])
     wasm_scan_tail(n)
 
-// A failed group falls back to the byte loop to find the exact index.
 fn wasm_byte_span(n)
     let head = wasm_scan_head(4)
     let order = wasm_guard(wasm_ops([32,3,32,4,86]))

@@ -1,7 +1,8 @@
 // InsiLang native compiler. One process compiles one source buffer.
 // Slots 0..9 hold input size, cursor, code size, symbol end, relocation end,
 // entry address, parameter count, bound names, extension count and result type.
-// Names and kinds use 16..38 and 48..70. Function records start at 128.
+// Names/kinds 16..38 and 48..70; scoped flag 71, borrowed origin 87.
+// Target kernel slots 72..86; functions start at 128.
 // Function records 128..1663, buckets 1664..1919, kinds/links at slot+2560/+2561.
 // Extension records 1920..2047; kinds and links end at 4222.
 // Enum count 4299, 32 records of 32 words at 4300..5323.
@@ -859,11 +860,22 @@ fn declaration(pos)
     function_end(slot)
 
 fn scope_kind(kind)
+    let reset = put(87,0)
     if keyword(get(1)) == 110386840822643
         let word = identifier(get(1))
-        require((kind==0)+(kind==3)+(kind>=4)*(kind<36)*(payload_flag(kind)==0),16) * require(get(8)==0,16)
+        let portable = require(get(8)==0,16)
+        if letter(peek(0))
+            scope_borrow(kind,name(get(1)))
+        else
+            require((kind==0)+(kind==3)+(kind>=4)*(kind<36)*(payload_flag(kind)==0),16)
     else
         0
+
+fn scope_borrow(kind,pos)
+    let supported = require((kind==1)+(kind==2)+(kind>=36)+payload_flag(kind),16)
+    let origin = require(find_local(pos,get(6)),16)
+    let exact = require(get(47+origin)==kind,16)
+    1+0*put(87,origin)
 
 fn scope_begin(scoped)
     let active = put(71,scoped)
@@ -887,21 +899,32 @@ fn body(width)
                 failure(identifier(pos))
             else
                 if code == 7499622
+                    let checked = require(get(87)==0,16)
                     result(loop(width, identifier(pos)))
                 else
                     if code == 448345170285
                         if (char(pos + 5) == 32) * (char(skip(pos + 5)) != 40) * (find_local(pos,get(7)) == 0)
                             match_body(width,identifier(pos))
                         else
-                            result(expression(1,0))
+                            body_result(pos)
                     else
-                        result(expression(1, 0))
+                        body_result(pos)
+
+fn body_result(pos)
+    if get(87)
+        let origin = require(find_local(pos,get(6))==get(87),16)
+        let mark = identifier(pos)
+        let end = require((peek(0)==10)+(peek(0)==13)+(peek(0)<0),16)
+        result(variable(mark))
+    else
+        result(expression(1,0))
 
 fn binding(width, start)
     let room = require((get(7) - get(6)) < 15, 12)
     let pos = name(get(1))
     let equals = expect(61)
     if try_start(get(1))
+        let borrowed = require(get(87)==0,16)
         let mark = identifier(get(1))
         try_binding(width,pos,initialized(expression(1,0)))
     else
@@ -1287,7 +1310,7 @@ fn fold_initial(mark)
 fn loop_scope(index, accumulator, width)
     let line = end_line(get(1))
     let a = bind(index, 0)
-    let b = bind(get(0), 0)
+    let b = hide_slot(get(7))
     let c = bind_accumulator(accumulator)
     indent(width + 4)
 

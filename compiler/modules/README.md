@@ -281,8 +281,9 @@ calls and local variables named `try` are unchanged.
 A function header may also use the portable `scoped` lifetime suffix
 when its concrete result is an integer, boolean, or plain enum. The
 [scoped temporary arena contract](../native.md#scoped-temporary-arena)
-applies after module lowering; nominal pointer-bearing result types remain
-ineligible.
+applies after module lowering; reference-bearing results require a named
+same-type origin parameter (for example `-> Point scoped p`) and every
+successful path must return that parameter directly.
 
 ## Namespaced scalar-field structs
 

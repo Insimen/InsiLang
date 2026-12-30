@@ -110,6 +110,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-nested-nominal.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-try-result.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-scoped-arena.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-borrowed-arena.sh" "$work/bundle/$target"
         printf 'RAN %s self-rebuild and native language check\n' "$target"
     elif [[ $target == insic.wasm && -n $runner ]]; then
         "$runner" "$work/bundle/$target" < "$work/unit" > "$work/self.wasm"
@@ -126,6 +127,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-nested-nominal.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-try-result.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-scoped-arena.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-borrowed-arena.sh" "$runner" "$work/bundle/$target"
         printf 'RAN WASI Preview 1 self-rebuild and guest language check\n'
     fi
 done

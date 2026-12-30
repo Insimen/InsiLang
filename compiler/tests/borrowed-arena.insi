@@ -1,0 +1,49 @@
+struct Point
+    x: int
+enum Result
+    ok(Point)
+    err(int)
+fn preserve(v: [int], n) -> [int] scoped v
+    let a = for i in 0..256
+        n+i
+    if at(a,0)==n
+        v
+    else
+        v
+fn keep_point(p: Point, n) -> Point scoped p
+    let o = Point(n)
+    if o.x==n
+        p
+    else
+        p
+fn keep_result(r: Result) -> Result scoped r
+    let temporary = Result.ok(Point(5))
+    match temporary
+        case ok(p)
+            r
+        case err(e)
+            r
+fn keep_bytes(b: [byte]) -> [byte] scoped b
+    let a = [1,2,3]
+    b
+fn local_view(n) -> int scoped
+    let a = [n,n+1]
+    let b = preserve(a,n)
+    at(b,1)
+fn read_keep(v: [int], n)
+    let a = preserve(v,n)
+    at(a,0)
+fn main(n)
+    let keep = [65,66]
+    let p = Point(67)
+    let r = Result.ok(p)
+    let total = for i in 0..2000 with sum = 0
+        sum+read_keep(keep,i)
+    let kept = keep_point(p,0)
+    let outcome = keep_result(r)
+    let b = keep_bytes("AB")
+    if bool(total==130000) && bool(at(keep,0)==65) && bool(kept.x==67) && bool(outcome.ok.x==67) && bool(at(b,1)==66) && bool(local_view(65)==66)
+        let s = send(0,at(keep,0))
+        1
+    else
+        fail "borrow"
