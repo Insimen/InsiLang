@@ -57,7 +57,7 @@ badapp 'module app\nuse status\nexport enum Bad\n    err(M01_Hidden)\nfn main(n)
 badapp 'module app\nuse status\nfn main(n)\n    int(M01_Hidden . secret)\n' 'module error 33'
 badapp 'module app\nuse result\nfn main(n)\n    int(result.Outcome.ok(true))\n' 'compiler error E16'
 badapp 'module app\nfn main(n)\n    int(result.Outcome.ok(1))\n' 'module error 30'
-badapp 'module app\nuse result\nenum Nested\n    wrap(result.Outcome)\nfn main(n)\n    n\n' 'compiler error E16'
+badapp 'module app\nuse result\nenum Nested\n    wrap(result.Outcome)\nfn main(n)\n    int(Nested.wrap(1))\n' 'compiler error E16'
 badapp 'module app\nuse result\nfn main(n)\n    result.Outcome.ready(true).pending\n' 'compiler error E16'
 badapp 'module app\nenum Wrong\n    value(int, bool)\nfn main(n)\n    n\n' 'module error 11'
 badapp 'module app\nenum Wrong\n    value(int\nfn main(n)\n    n\n' 'module error 11'
@@ -84,6 +84,68 @@ INSI
 printf '%b' 'module app\nuse private\nfn main(n)\n    let a = send(0,private.test(65))\n    1\n' > private-app.insi
 "$build" -o private-app private.insi private-app.insi
 ./private-app </dev/null | cmp - <(printf A)
+# Nested nominal payloads/fields cross direct imports, retaining checked identity.
+cat > point.insi <<'INSI'
+module point
+export struct Point
+    x: int
+    active: bool
+struct Hidden
+    x: int
+INSI
+cat > envelope.insi <<'INSI'
+module envelope
+use point
+export enum Outcome
+    ok(point.Point)
+    empty
+export struct Box
+    point: Outcome
+export enum Reply
+    data(Box)
+    empty
+export fn make(n) -> Reply
+    Reply.data(Box(Outcome.ok(point.Point(n,true))))
+INSI
+cat > nested-app.insi <<'INSI'
+module app
+use envelope
+use point
+fn unwrap(r: envelope.Reply) -> point.Point
+    match r
+        case data(b)
+            match b.point
+                case ok(p)
+                    p
+                case empty
+                    point.Point(0,false)
+        case empty
+            point.Point(0,false)
+fn main(n)
+    let reply = envelope.make(65)
+    let value = unwrap(reply)
+    if value.active && bool(value.x == reply.data.point.ok.x) && bool(envelope.make(65).data.point.ok.x == 65)
+        let sent = send(0,value.x)
+        1
+    else
+        fail "nested module"
+INSI
+"$build" -o nested point.insi envelope.insi nested-app.insi
+./nested </dev/null | cmp - <(printf A)
+"$build" --target wasi -o nested.wasm point.insi envelope.insi nested-app.insi
+wasi_run nested.wasm </dev/null | cmp - <(printf A)
+cat point.insi envelope.insi nested-app.insi | ./resolve > nested-flat.insi
+cat point.insi envelope.insi nested-app.insi | wasi_run resolve.wasm | cmp - nested-flat.insi
+printf '%b' 'module app\nuse point\nexport struct Leaked\n    value: point.Hidden\nfn main(n)\n    n\n' > hidden-field.insi
+reject 'module error 31' point.insi hidden-field.insi
+printf '%b' 'module app\nstruct Hidden\n    x: int\nexport enum Leaked\n    value(Hidden)\nfn main(n)\n    n\n' > hidden-payload.insi
+reject 'module error 34' hidden-payload.insi
+printf '%b' 'module app\nuse envelope\nexport struct MissingImport\n    value: point.Point\nfn main(n)\n    n\n' > hidden-import.insi
+reject 'module error 30' point.insi envelope.insi hidden-import.insi
+printf '%b' 'module app\nuse envelope\nfn main(n)\n    envelope.make(n).data.M01_Hidden.x\n' > forged.insi
+reject 'module error 33' point.insi envelope.insi forged.insi
+printf '%b' 'module app\nuse envelope\nfn main(n)\n    let r = envelope.make(n)\n    r.data.M01_Hidden.x\n' > forged-local.insi
+reject 'module error 33' point.insi envelope.insi forged-local.insi
 # Runtime traps must suppress output on both targets.
 printf '%b' 'module app\nuse result\nfn main(n)\n    let sent = send(0,65)\n    result.Outcome.ready(true).ok\n' > wrong.insi
 "$build" -o wrong status.insi result.insi wrong.insi

@@ -387,6 +387,20 @@ fn qualified_call_or_member(first, second)
     else
         qualified(first, second)
 
+// A postfix projection is not a module-qualified symbol. Validate every
+// field spelling (including reserved generated names), then copy it as-is.
+fn projection_tail(i, count)
+    if ch(i) == 46 && ishead(ch(i + 1))
+        if count == 64
+            stop(11, i)
+        else
+            let field = name_key(i + 1)
+            let j = i + 1 + field % 64
+            let copied = append(bytes(i, j - i))
+            projection_tail(j, count + 1)
+    else
+        i
+
 fn identifier(i, end)
     let first = name_key(i)
     let j = i + first % 64
@@ -398,11 +412,19 @@ fn identifier(i, end)
             k
         else
             if ch(k) == 46 && ch(k + 1) != 46
-                let member = name_key(k + 1)
-                let resolved = qualified_enum(first, second)
-                let dot = append_byte(46)
-                let copied = append(name_view(member))
-                k + 1 + member % 64
+                if module_id(first)
+                    let member = name_key(k + 1)
+                    let resolved = qualified_enum(first, second)
+                    let dot = append_byte(46)
+                    let copied = append(name_view(member))
+                    projection_tail(k + 1 + member % 64, 0)
+                else
+                    if enum_slot(get(3), first)
+                        let resolved = local_enum_member(first, second)
+                        projection_tail(k, 0)
+                    else
+                        let copied = append(bytes(i, k - i))
+                        projection_tail(k, 0)
             else
                 if enum_slot(get(3), first)
                     let resolved = local_enum_member(first, second)
@@ -441,7 +463,10 @@ fn body_token(i, end)
 
 fn body_step(i, end, next)
     if i == next
-        body_token(i, end)
+        if ch(i) == 46 && ch(i - 1) != 46 && ishead(ch(i + 1))
+            projection_tail(i, 0)
+        else
+            body_token(i, end)
     else
         next
 

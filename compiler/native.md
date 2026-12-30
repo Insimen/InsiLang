@@ -119,9 +119,9 @@ Terminal exhaustive enum matching is supported as described below.
 
 ### Scalar enum payloads
 
-A variant may contain one scalar value, declared with a type in parentheses.
+A variant may contain one typed value, declared with a type in parentheses.
 If any variant carries a payload, the enum becomes a tagged immutable record.
-Construct a payload variant with its scalar argument; construct a nullary
+Construct a payload variant with its typed argument; construct a nullary
 variant without parentheses. For example:
 
 ```insi
@@ -146,11 +146,12 @@ fn main(n)
 
 `int(value)` returns the zero-based variant tag (not the record address).
 Use the tag to distinguish expected results from errors. A projection such as
-`value.ok` has its declared scalar type and checks the actual variant at
+`value.ok` has its declared type and checks the actual variant at
 runtime. Selecting the wrong variant fails before buffered stdout drains;
 a nullary variant has no payload to project. A payload can be an integer,
-boolean or previously declared **plain** enum. A payload-bearing enum cannot
-itself be used as a nested payload or scalar struct field in this contract.
+boolean or previously declared nominal type (plain enum, payload enum or struct).
+Nested values retain their exact nominal type. Self references, forward type
+references, and view fields are rejected; the declaration graph is acyclic.
 Payload construction, parameter and result types, and variants are nominal.
 
 Payload enums do not support equality, integer arithmetic, boolean casts,
@@ -160,7 +161,7 @@ the same checked allocation arena as records. The compiler's fixed scratch
 allocation stays the same; payload flags and member type metadata are bounded.
 This provides an explicitly tagged and checked recoverable value pattern;
 the flat native compiler does not yet accept general generics, automatic error propagation or unwinding. The [module specialization pass](modules/README.md#scalar-generic-nominal-types) supplies bounded scalar Option and Result types at build time. The [module resolver](modules/README.md#scalar-payloads-across-modules)
-supports scalar payload declarations and constructors across explicit direct imports.
+supports typed payload declarations and constructors across explicit direct imports.
 
 ### Exhaustive enum matching
 
@@ -181,7 +182,7 @@ fn recover(r: Outcome)
             0
 ```
 
-The optional single binding has the declared scalar payload type and exists
+The optional single binding has the declared payload type and exists
 only in that case body. The compiler reads it only after confirming the active
 variant, and rejects bindings on nullary or plain enum variants, duplicate
 local names, and references outside the case. A case may also omit a binding
@@ -228,9 +229,12 @@ layout. Field names must be unique within each declaration; distinct
 structs and enums share one type/declaration namespace.
 
 The flat compiler accepts up to 28 structs, each with 1–8 fields. A field
-must be an `int`, `bool`, or already declared plain enum; nested structs, payload enums, views,
-methods, mutation, implicit or inverse casts, generic parameters and
-struct equality are not supported. A struct value is represented by a
+must be an `int`, `bool`, or already declared nominal type (enum or struct).
+Views, self or forward references, methods, mutation, implicit or inverse
+casts, generic parameters and struct equality are not supported.
+Nested immutable references share the same bounded per-invocation arena;
+chained field and checked variant projections preserve each declared type.
+There is no recursive type layout, pointer cast or mutable alias. A struct value is represented by a
 checked immutable record in the existing invocation allocation arena.
 Typed field reads use the checked array-access path; the value cannot
 be passed to untyped integer, byte-view or array operations, nor cast to

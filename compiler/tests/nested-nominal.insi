@@ -1,0 +1,36 @@
+struct Point
+    x: int
+    visible: bool
+enum Response
+    ok(Point)
+    missing
+struct Envelope
+    value: Response
+    marker: int
+enum Reply
+    data(Envelope)
+    empty
+struct Outer
+    reply: Reply
+    other: Point
+fn unwrap(r: Reply) -> Point
+    match r
+        case data(e)
+            match e.value
+                case ok(p)
+                    p
+                case missing
+                    Point(0,false)
+        case empty
+            Point(0,false)
+fn main(n)
+    let point = Point(65,true)
+    let shared = Outer(Reply.data(Envelope(Response.ok(point),9)),point)
+    let copy = shared
+    let decoded = unwrap(copy.reply)
+    let other = Outer(Reply.data(Envelope(Response.ok(Point(11,false)),8)),Point(2,false))
+    if bool(shared.reply.data.value.ok.x == 65) && bool(copy.reply.data.marker == 9) && decoded.visible && bool(decoded.x == shared.other.x) && bool(other.reply.data.value.ok.x == 11) && bool(int(shared.reply) == 0) && bool(unwrap(Reply.empty).x == 0)
+        let sent = send(0,decoded.x)
+        1
+    else
+        fail "nested record"
