@@ -469,6 +469,24 @@ fn enum_member(p, q, end)
     else
         append(bytes(p, end - p))
 
+fn case_header(p,q,end)
+    let start = gap(q + 5,end)
+    let member = name_key(start)
+    let open = gap(start + member % 64,end)
+    if ch(open) == 40
+        let pos = gap(open + 1,end)
+        let binding = name_key(pos)
+        let close = gap(pos + binding % 64,end)
+        if close >= end || ch(close) != 41 || tail_ok(close + 1,end) == 0
+            stop(11,close)
+        else
+            append(bytes(p,end-p))
+    else
+        if tail_ok(open,end) == 0
+            stop(11,open)
+        else
+            append(bytes(p,end-p))
+
 fn row(p, end)
     let q = gap(p, end)
     if q == end || match_at(q, end, "//")
@@ -487,7 +505,10 @@ fn row(p, end)
                             let field = header(p, end)
                             put(11, 0)
                         else
-                            body(p, end)
+                            if match_at(q,end,"case ") && ishead(ch(gap(q + 5,end)))
+                                case_header(p,q,end)
+                            else
+                                body(p, end)
                 else
                     0
         else

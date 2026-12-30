@@ -68,7 +68,8 @@ because the flat compiler resolves named types in declaration order.
 The resolver emits mangled type names as well as function names; members are
 not separately mangled. The underlying compiler checks member validity,
 type identity and the 30-member limit. Terminal exhaustive enum matching is
-supported; generic enums and destructuring patterns are not.
+supported, including a single scoped scalar payload binding per case.
+Generic enums and nested destructuring patterns are not supported.
 
 ### Scalar payloads across modules
 
@@ -271,7 +272,7 @@ The resolver indexes declarations and direct-import edges before transforming
 function signatures and bodies. Function and nominal type symbols lower to `M01_name`, `M02_name`, etc.,
 in the declared module order. `main` is retained. No resolver code or namespace
 tables are linked into the generated app; the namespace feature is not a runtime
-permission/security sandbox. On pinned Linux x64, the resolver is 17,719 bytes; its WASI form is 12,272 bytes. These are file
+permission/security sandbox. On pinned Linux x64, the resolver is 18,443 bytes; its WASI form is 12,617 bytes. These are file
 sizes, not peak RAM or speed claims. Both targets emitted byte-identical
 flat source for the enum example in testing.
 

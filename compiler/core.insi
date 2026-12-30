@@ -904,14 +904,13 @@ fn branch(width, mark)
     let no = body(width + 4)
     branch_end(marker)
 
-// Terminal exhaustive enum matching. Save the evaluated tag once, not the value
-// expression. Each case is an ordinary terminal function body.
+// Terminal exhaustive enum matching. Evaluate the scrutinee once and save its
+// immutable value. Each case is an ordinary terminal function body.
 fn match_body(width,mark)
     let kind = expression(1,0)
     let typed = require((kind >= 4) * (kind < 20),16)
     let locals = get(7)
     let room = require(locals - get(6) < 15,12)
-    let tag = match_tag(kind)
     let hidden = hide_slot(locals)
     let saved = bind_value(locals + 1)
     let line = end_line(get(1))
@@ -921,7 +920,7 @@ fn match_body(width,mark)
 
 fn match_tag(kind)
     if payload_flag(kind)
-        record_lane(0)
+        payload_tag(0)
     else
         0
 
@@ -938,19 +937,45 @@ fn match_member(width,kind)
     let slot = 2049 + (kind - 4) * 32
     let value = enum_lookup(slot + 2,1,member,get(slot + 1))
     let valid = require(value >= 0,22)
+    let binding = match_pattern(kind,value)
     let line = end_line(get(1))
-    value
+    value + binding * 32
+
+fn match_pattern(kind,member)
+    if peek(0) == 40
+        let typed = require(payload_flag(kind) * (member_kind(kind,member) >= 0),16)
+        let open = expect(40)
+        let binding = name(get(1))
+        let close = expect(41)
+        binding
+    else
+        0
+
+fn match_bind(kind,member,local,binding)
+    if binding
+        let room = require(get(7) - get(6) < 15,12)
+        let value = load_value(local)
+        let checked = payload_read(member)
+        let slot = bind(binding,member_kind(kind,member))
+        bind_value(slot)
+    else
+        0
+
+fn match_test(kind,member,local,width)
+    let value = load_value(local)
+    let tag = match_tag(kind)
+    let equal = match_compare(member)
+    branch_start(width)
 
 fn match_cases(width,kind,local,left,seen,mark)
-    let member = match_member(width,kind)
+    let pattern = match_member(width,kind)
+    let binding = pattern / 32
+    let member = pattern - binding * 32
     let bit = match_bit(member)
     let quotient = seen / bit
     let fresh = require(quotient - (quotient / 2) * 2 == 0,22)
-    let tag = load_value(local)
-    let saved = push_value(0)
-    let value = constant(member)
-    let equal = binary(61)
-    let marker = branch_start(width)
+    let marker = match_test(kind,member,local,width)
+    let bound = match_bind(kind,member,local,binding)
     let yes = body(width + 4)
     let restore = put(7,local)
     let linked = branch_else(marker)
