@@ -74,6 +74,27 @@ try {
   refuse("write-over-ceiling", "fn main(n)\n    let a=send(1048576,65)\n    1\n", none, 3, "");
   refuse("scratch-over-ceiling", "fn main(n)\n    let a=put(read(0)+65535,10)\n    1\n", Buffer.from([1]), 3, "");
   refuse("error-pool-and-withheld-output", 'fn main(n)\n    let a=send(0,65)\n    fail "refused"\n', none, 4, "refused\n");
+  // The compact prefix must reserve user declarations plus all optional kernels.
+  const funcs = Array.from({length: 511}, (_, i) => "fn f"+i+"(n)\r\n    n\r\n").join("");
+  const max = "// fn not_a_declaration\r\n"+funcs+
+    "fn main(n)\r\n"+
+    "    let a=find8(\"ABC\",0,3,66)\r\n"+
+    "    let b=span8(\"ABC\",0,3,65,90)\r\n"+
+    "    let c=same8(\"a\",\"A\",1)\r\n"+
+    "    let d=sum8(\"A\")\r\n"+
+    "    let e=f0(f510(a+b+c+d))\r\n"+
+    "    let z=send(0,e)\r\n"+
+    "    copy8(1,\"!\")\r\n";
+  check("maximum-declarations-and-all-kernels", max, none, Buffer.from([70,33]), 4);
+  const small = compile("fn main(n)\n    0\n");
+  assert.equal(WebAssembly.Module.customSections(small,"InsiLang").length,1);
+  assert.ok(WebAssembly.Module.customSections(small,"InsiLang")[0].byteLength <= 5);
+  assert.equal(WebAssembly.Module.customSections(compile(max),"InsiLang")[0].byteLength,0);
+  const over = invoke(compiler, Buffer.from(max+"fn extra(n)\r\n    n\r\n"));
+  assert.equal(over.exit,2);
+  assert.equal(over.output.length,0);
+  assert.match(over.error.toString(),/^Insi E7 at byte /);
+  console.log("PASS compact prefix, CRLF, all optional kernels, declaration overflow");
   console.log("PASS: demand growth preserves all portable region bounds and zero-filled output.");
 } finally {
   fs.rmSync(temp, {recursive:true, force:true});
