@@ -287,6 +287,13 @@ fn view_call(op, kind)
                 let bounds = trap_if(2)
                 arm_pair(0x91002021,0xF8607820)
 
+fn payload_read(tag)
+    let length = arm_pair(0xF9400001,0xF100083F)
+    let checked = trap_if(1)
+    let test = arm_pair(0xF9400401,0xF100003F + tag * 1024)
+    let matched = trap_if(1)
+    arm(0xF9400800)
+
 fn arm_bytes(kind)
     let start = arm(0xEB14003F)
     let bounds = trap_if(8)

@@ -270,6 +270,15 @@ fn int_at(pos)
     let load = four(72, 139, 68, 200)
     scalar(byte(8))
 
+// The pointer is a nominal two-lane record. Check the tag before reading.
+fn payload_read(tag)
+    let length = four(72,131,56,2)
+    let checked = jump_on(133)
+    let test = four(72,131,120,8)
+    let value = byte(tag)
+    let matched = jump_on(133)
+    four(72,139,64,16)
+
 // Emit the SSE2 kernel once, only when dot8 is used. RCX and RDX carry
 // packed views. R8D tracks remaining bytes. Only volatile XMM0..4 are used.
 fn x64_bytes(code: [int])

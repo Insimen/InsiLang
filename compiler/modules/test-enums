@@ -66,6 +66,7 @@ badapp 'module app\nenum Hidden\n    x\nexport fn illegal(n) -> Hidden\n    Hidd
 badapp 'module app\nenum Hidden\n    x\nexport fn illegal(n: Hidden)\n    int(n)\nfn main(n)\n    n\n' 'module error 34'
 badapp 'module app\nenum State\n    on\n    on\nfn main(n)\n    n\n' 'bad-app.insi:4: compiler error E5'
 badapp 'module app\nenum State\n    on\nuse light\nfn main(n)\n    n\n' 'module error 21'
+badapp 'module app\nenum R\n    ok(int)\nfn main(n)\n    n\n' 'module error 11'
 # A direct use of a bridge does not permit access to its imported types.
 printf '%b' 'module bridge\nuse light\nexport fn value(n) -> light.State\n    light.choose(true)\n' > bridge.insi
 printf '%b' 'module app\nuse bridge\nfn main(n)\n    int(light.State.on)\n' > transitive.insi

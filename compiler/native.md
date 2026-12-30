@@ -104,7 +104,7 @@ fn main(n)
 ```
 
 Every enum is a different type, even when two names contain identical
-members. Equality and inequality require two values of the same enum
+members. Plain enums support equality and inequality only for values of the same enum
 and return `bool`. Other arithmetic, ordering, integer-array, primitive
 and conditional operations reject enum values. Explicit `int(value)`
 returns the zero-based declaration ordinal; no inverse cast or implicit
@@ -114,8 +114,54 @@ functions must be declared before use. The bounded flat compiler accepts
 up to 16 enum types, 30 members per type and 512 total top-level declarations.
 The [optional namespace resolver](modules/README.md#namespaced-enums) supports
 private and exported enums, qualified imported types and members. Declare enums
-before functions that use them, and use direct imports. Payload variants and
-pattern matching are not part of this initial enum contract.
+before functions that use them, and use direct imports. Payload-bearing enums are currently a flat-source feature described below.
+Pattern matching is not yet supported.
+
+### Scalar enum payloads (flat source)
+
+A variant may contain one scalar value, declared with a type in parentheses.
+If any variant carries a payload, the enum becomes a tagged immutable record.
+Construct a payload variant with its scalar argument; construct a nullary
+variant without parentheses. For example:
+
+```insi
+enum Outcome
+    ok(int)
+    err(int)
+    pending
+
+fn divide_safe(n, d) -> Outcome
+    if d == 0
+        Outcome.err(7)
+    else
+        Outcome.ok(n / d)
+
+fn main(n)
+    let value = divide_safe(130, 2)
+    if int(value) == 0
+        value.ok
+    else
+        value.err
+```
+
+`int(value)` returns the zero-based variant tag (not the record address).
+Use the tag to distinguish expected results from errors. A projection such as
+`value.ok` has its declared scalar type and checks the actual variant at
+runtime. Selecting the wrong variant fails before buffered stdout drains;
+a nullary variant has no payload to project. A payload can be an integer,
+boolean or previously declared **plain** enum. A payload-bearing enum cannot
+itself be used as a nested payload or scalar struct field in this contract.
+Payload construction, parameter and result types, and variants are nominal.
+
+Payload enums do not support equality, integer arithmetic, boolean casts,
+raw array/byte operations, implicit conversions, or mutable fields. Plain
+enum representation and operations are unchanged. Payload-bearing enums use
+the same checked allocation arena as records. The compiler's fixed scratch
+allocation stays the same; payload flags and member type metadata are bounded.
+This provides an explicitly tagged and checked recoverable value pattern;
+there is not yet exhaustive pattern matching, generic Option/Result,
+automatic error propagation or unwinding. The module resolver supports
+plain enums only for now and rejects declarations with payloads.
 
 ### Nominal scalar-field structs (flat source)
 
@@ -146,7 +192,7 @@ layout. Field names must be unique within each declaration; distinct
 structs and enums share one type/declaration namespace.
 
 The flat compiler accepts up to 12 structs, each with 1–8 fields. A field
-must be an `int`, `bool`, or already declared enum; nested structs, views,
+must be an `int`, `bool`, or already declared plain enum; nested structs, payload enums, views,
 methods, mutation, implicit or inverse casts, generic parameters and
 struct equality are not supported. A struct value is represented by a
 checked immutable record in the existing invocation allocation arena.
@@ -270,13 +316,15 @@ scratch slots are separate from the address space of a compiled program.
 | 2688–4222 | Result kinds and bucket links at symbol offset plus 2,560 and 2,561 |
 | 4299 | Struct count |
 | 4300–4527 | Twelve 19-word struct records: name, field count, signature, field name/kind pairs |
-| 4600–47999 | Packed unresolved call fixups |
+| 4528–4543 | Payload flags for sixteen enum types |
+| 4544–5023 | Per-member payload kind plus one (zero means nullary) |
+| 5100–47999 | Packed unresolved call fixups |
 | 48000–65535 | Reserved for WASI literal spans |
 
 The modular frontend uses slot 8 for its extension count. Slots 1664–1919
 hold symbol buckets, 2688–4222 hold result kinds and bucket links, and
 1920–2047 hold up to 64 primitive names and packed arity/address records.
-It packs each unresolved call into a single slot starting at 4600 and rejects overflow before it could overlap the WASI literal pool.
+It packs each unresolved call into a single slot starting at 5100 and rejects overflow before it could overlap the WASI literal pool.
 
 The low 40 bits of a modular signature encode up to eight five-bit argument kinds.
 The high bits encode arity. Kind 0 means integer, 1 means byte view,

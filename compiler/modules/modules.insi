@@ -444,7 +444,10 @@ fn row(p, end)
                 if get(8)
                     if get(10) == 1
                         let member = name_key(q)
-                        append(bytes(p, end - p))
+                        if ch(gap(q + member % 64, end)) == 40
+                            stop(11, q)
+                        else
+                            append(bytes(p, end - p))
                     else
                         if get(10) == 2
                             let public = put(11, get(13))
