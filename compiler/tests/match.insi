@@ -1,0 +1,68 @@
+enum State
+    off
+    on
+enum Outcome
+    ok(int)
+    err(int)
+    pending
+fn choose(n) -> Outcome
+    let count = put(100,get(100) + 1)
+    if n
+        Outcome.ok(n)
+    else
+        Outcome.pending
+fn evaluate(r: Outcome)
+    match r
+        case pending
+            0
+        case err
+            let copy = r.err
+            copy
+        case ok
+            let copy = r.ok
+            copy
+fn nested(s: State, r: Outcome) -> bool
+    match s
+        case off
+            false
+        case on
+            match r
+                case ok
+                    bool(r.ok)
+                case err
+                    false
+                case pending
+                    false
+fn again(r: Outcome) -> Outcome
+    match r
+        case ok
+            Outcome.ok(r.ok)
+        case err
+            Outcome.err(r.err)
+        case pending
+            Outcome.pending
+fn single(n)
+    match choose(n)
+        case ok
+            1
+        case err
+            2
+        case pending
+            3
+fn match(n)
+    n
+fn compatibility(n)
+    let match = n
+    match
+fn main(n)
+    let clear = put(100,0)
+    let a = evaluate(again(Outcome.ok(65)))
+    let b = evaluate(Outcome.err(66))
+    let c = evaluate(Outcome.pending)
+    let d = single(65)
+    let e = single(0)
+    if bool(a == 65) && bool(b == 66) && bool(c == 0) && bool(d == 1) && bool(e == 3) && bool(get(100) == 2) && nested(State.on,Outcome.ok(1)) && nested(State.off,Outcome.ok(1)) == false && bool(match(1) == compatibility(1))
+        let sent = send(0,a)
+        1
+    else
+        fail "match regression"

@@ -69,8 +69,8 @@ tokens, quoted bytes and comments. It rejects overlong words and unterminated
 literals without output. The ordinary packer and compact packer remain
 unchanged for general callers. Compiler sources are not edited. Tests compare
 complete host and generated target bytes before and after shortening.
-The final packed source sizes are 58,585 bytes for Linux x64, 58,563 bytes
-for ARM64 and 61,488 bytes for Windows x64; these change as source evolves.
+The final packed source sizes are 60,749 bytes for Linux x64, 60,727 bytes
+for ARM64 and 63,652 bytes for Windows x64; these change as source evolves.
 
 For explicit module names, direct imports and private functions, use the
 [bounded namespace resolver](../modules/README.md) on the bundled sources

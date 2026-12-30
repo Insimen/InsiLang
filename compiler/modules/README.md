@@ -67,8 +67,8 @@ rejects duplicate declarations. Place enums before functions using them
 because the flat compiler resolves named types in declaration order.
 The resolver emits mangled type names as well as function names; members are
 not separately mangled. The underlying compiler checks member validity,
-type identity and the 30-member limit. Generic enums and pattern matching
-are not supported.
+type identity and the 30-member limit. Terminal exhaustive enum matching is
+supported; generic enums and destructuring patterns are not.
 
 ### Scalar payloads across modules
 

@@ -3,13 +3,23 @@ use result
 use status
 enum Local
     value(int)
+fn unwrap(n)
+    match result.make(n)
+        case ok
+            n
+        case err
+            0
+        case pending
+            0
+        case ready
+            0
 fn main(n)
     let v = result.make(65)
     let bad = result.Outcome.err(status.Code.no)
     let local = Local.value(v.ok)
     let alias = local
     let state = result.Outcome.ready(true)
-    if bool(int(bad.err) == 1) && state.ready && bool(alias.value == 65)
+    if bool(int(bad.err) == 1) && state.ready && bool(alias.value == unwrap(65))
         let sent = send(0,local.value)
         1
     else

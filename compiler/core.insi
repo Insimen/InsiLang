@@ -89,7 +89,10 @@ fn type_reason(code) -> text
                                 if code == 20
                                     "too many call fixups"
                                 else
-                                    "too many struct types or fields"
+                                    if code == 21
+                                        "too many struct types or fields"
+                                    else
+                                        "incomplete, duplicate or invalid match case"
 
 fn reason(code) -> text
     if code < 7
@@ -868,7 +871,13 @@ fn body(width)
                 if code == 7499622
                     result(loop(width, identifier(pos)))
                 else
-                    result(expression(1, 0))
+                    if code == 448345170285
+                        if (char(pos + 5) == 32) * (char(skip(pos + 5)) != 40) * (find_local(pos,get(7)) == 0)
+                            match_body(width,identifier(pos))
+                        else
+                            result(expression(1,0))
+                    else
+                        result(expression(1, 0))
 
 fn binding(width, start)
     let room = require((get(7) - get(6)) < 15, 12)
@@ -894,6 +903,68 @@ fn branch(width, mark)
     let linked = branch_else(marker)
     let no = body(width + 4)
     branch_end(marker)
+
+// Terminal exhaustive enum matching. Save the evaluated tag once, not the value
+// expression. Each case is an ordinary terminal function body.
+fn match_body(width,mark)
+    let kind = expression(1,0)
+    let typed = require((kind >= 4) * (kind < 20),16)
+    let locals = get(7)
+    let room = require(locals - get(6) < 15,12)
+    let tag = match_tag(kind)
+    let hidden = hide_slot(locals)
+    let saved = bind_value(locals + 1)
+    let line = end_line(get(1))
+    let count = get(2050 + (kind - 4) * 32)
+    let matched = match_cases(width + 4,kind,locals + 1,count,0,mark)
+    put(7,locals)
+
+fn match_tag(kind)
+    if payload_flag(kind)
+        record_lane(0)
+    else
+        0
+
+fn match_bit(member)
+    for i in 0..member with bit = 1
+        bit * 2
+
+fn match_member(width,kind)
+    let pos = get(1)
+    let exact = require(skip(pos) == pos + width,22)
+    let word = require(keyword(skip(pos)) == 1702060387,22)
+    let start = identifier(skip(pos))
+    let member = name(get(1))
+    let slot = 2049 + (kind - 4) * 32
+    let value = enum_lookup(slot + 2,1,member,get(slot + 1))
+    let valid = require(value >= 0,22)
+    let line = end_line(get(1))
+    value
+
+fn match_cases(width,kind,local,left,seen,mark)
+    let member = match_member(width,kind)
+    let bit = match_bit(member)
+    let quotient = seen / bit
+    let fresh = require(quotient - (quotient / 2) * 2 == 0,22)
+    let tag = load_value(local)
+    let saved = push_value(0)
+    let value = constant(member)
+    let equal = binary(61)
+    let marker = branch_start(width)
+    let yes = body(width + 4)
+    let restore = put(7,local)
+    let linked = branch_else(marker)
+    let rest = match_rest(width,kind,local,left - 1,seen + bit,mark)
+    branch_end(marker)
+
+fn match_rest(width,kind,local,left,seen,mark)
+    if left
+        match_cases(width,kind,local,left,seen,mark)
+    else
+        let pos = get(1)
+        let extra = (skip(pos) == pos + width) * (keyword(skip(pos)) == 1702060387)
+        let checked = require(extra == 0,22)
+        reject_value(mark,5)
 
 fn result(value)
     let checked = require(value == get(9), 16)
