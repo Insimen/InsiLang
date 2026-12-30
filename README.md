@@ -107,6 +107,11 @@ a pull request. Report security concerns through the [security policy](SECURITY.
 
 ## License
 
-InsiLang is licensed under the [Apache License 2.0](LICENSE). See
-[NOTICE](NOTICE) and the [icon asset notices](stdlib/icons/licenses/NOTICE.txt)
-for attribution and third-party material.
+InsiLang's original code and documentation are available under either the
+[MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE), at your option
+(`MIT OR Apache-2.0`).
+
+Third-party material retains its own license. The Material Symbols Rounded
+artwork and its adaptations, including the SVG embedded in the web icon example,
+remain subject to Apache 2.0. See [NOTICE](NOTICE) and the
+[icon asset notices](stdlib/icons/licenses/NOTICE.txt) for attribution.
