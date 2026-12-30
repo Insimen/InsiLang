@@ -30,8 +30,8 @@ for ((i=0;i<511;i++)); do names[i]=$(name_for "$i"); done
         printf 'fn %s(n)\n    %s(n) + 1\n' "${names[i]}" "${names[i-1]}"
     done
 } > "$work/source.insi"
-"${compile[@]}" < "$work/source.insi" > "$work/check"
-run "$work/check" < /dev/null | cmp - <(printf A)
+"${compile[@]}" < "$work/source.insi" > "$work/collision"
+run "$work/collision" < /dev/null | cmp - <(printf A)
 reject() {
     local code=$1 source=$2 rc=0
     "${compile[@]}" < "$source" > "$work/rejected" 2> "$work/error" || rc=$?
@@ -49,8 +49,8 @@ reject 7 "$work/over.insi"
     printf 'fn typed(v: E15) -> E15\n    v\n'
     printf 'fn main(n)\n    if typed(E15.y) == E15.y\n        let a = send(0,65)\n        1\n    else\n        fail "enum metadata"\n'
 } > "$work/typed.insi"
-"${compile[@]}" < "$work/typed.insi" > "$work/check"
-run "$work/check" < /dev/null | cmp - <(printf A)
+"${compile[@]}" < "$work/typed.insi" > "$work/typed"
+run "$work/typed" < /dev/null | cmp - <(printf A)
 sed 's/typed(E15.y)/typed(E14.y)/' "$work/typed.insi" > "$work/mixed.insi"
 reject 8 "$work/mixed.insi"
 printf '%s\n' 'PASS: 512 declarations, colliding forward and backward calls, typed final slots, overflow and mismatch rejection.'
