@@ -100,10 +100,8 @@ jobs:
         run: |
           set -euo pipefail
           bash compiler/server/build-source arm64 ./stage1 > core-server.insi
-          cat stdlib/native/{binary,io}.insi compiler/targets/{elf-arm64,apple}.insi compiler/server/arm-{cli,host}.insi > host.insi
-          cat stdlib/native/{binary,io}.insi compiler/targets/android-lib.insi compiler/server/arm-android.insi > shared-host.insi
           cat stdlib/native/{binary,io}.insi compiler/server/{arm-cli,tests/arm-buffer}.insi > buffer-builder.insi
-          for program in core-server host shared-host buffer-builder
+          for program in core-server buffer-builder
           do
             ./stage1 < "$program.insi" > "$program.build"
             if test "$(uname)" = Darwin
@@ -115,6 +113,7 @@ jobs:
             fi
             chmod 700 "$program"
           done
+          bash compiler/server/build-packagers ./stage1 .
           ./core-server < core-server.insi > core-server.raw
           cat stdlib/native/{io,binary}.insi stdlib/llm/{serial,parallel,transformer,backward,checkpoint}.insi > transformer.insi
           cat transformer.insi examples/llm/decoder.insi > decoder.insi
@@ -442,6 +441,7 @@ jobs:
           chmod 700 server1
           ./server1 < server.insi > server2
           cmp server1 server2
+          bash compiler/tests/test-fixup-bound.sh ./server1
           cat stdlib/native/io.insi stdlib/llm/parallel.insi compiler/server/tests/scale.insi > scale.insi
           ./server1 < scale.insi > scale
           { head -c 70000 /dev/zero | tr '\000' '\n'; cat scale.insi; } | ./server1 > wide

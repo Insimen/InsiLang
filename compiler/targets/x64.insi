@@ -9,7 +9,7 @@ fn jump_on(condition)
 
 fn function_start(slot, signature)
     let address = get(2)
-    let drop = put(80,internal(slot) * (signature / 65536))
+    let drop = put(80,internal(slot) * (signature / 1099511627776))
     let head = prologue(address)
     address
 
@@ -171,14 +171,14 @@ fn user_call(slot, signature)
     if internal(slot)
         site
     else
-        let cleanup = emit(12878664 + (signature / 65536 * 134217728), 4)
+        let cleanup = emit(12878664 + (signature / 1099511627776 * 134217728), 4)
         site
 
 fn patch_call_at(site, address)
     target(site, address)
 
 fn builtin_call(id)
-    target(user_call(0, parameter_count(id) * 65536), target_offset(id))
+    target(user_call(0, parameter_count(id) * 1099511627776), target_offset(id))
 
 fn fixed_slot(index, store)
     let op = four(72,139 - 2 * store,4,37)

@@ -2,6 +2,7 @@
 // Slots 0..9 hold input size, cursor, code size, symbol end, relocation end,
 // entry address, parameter count, bound names, extension count and result type.
 // Names and kinds use 16..38 and 48..70. Function records start at 128.
+// Enum count at 2048; 16 records of 32 words from 2049. Fixups start at 2600.
 fn low(value)
     let remainder = value - ((value / 256) * 256)
     if remainder < 0
@@ -55,7 +56,7 @@ fn limit_reason(code) -> text
                     "invalid signed integer"
                 else
                     if code == 11
-                        "expected a function declaration"
+                        "expected a function or enum declaration"
                     else
                         "too many locals"
 
@@ -70,12 +71,18 @@ fn type_reason(code) -> text
                 "missing main(n)"
             else
                 if code == 16
-                    "incompatible types or forward view result"
+                    "incompatible types or forward typed result"
                 else
                     if code == 17
                         "too many array elements"
                     else
-                        "expected a loop range"
+                        if code == 18
+                            "expected a loop range"
+                        else
+                            if code == 19
+                                "too many enum types or values"
+                            else
+                                "too many call fixups"
 
 fn reason(code) -> text
     if code < 7
@@ -248,7 +255,7 @@ fn name(pos)
     let token = keyword(start)
     let loop = (token == 7499622) + (token == 1752459639) + (token == 28265)
     let binding = (token == 28262) + (token == 26217) + (token == 7628140)
-    if loop + binding + (token == 1702063205) + (token == 1818845542) + (token == 1702195828) + (token == 435728179558)
+    if loop + binding + (token == 1702063205) + (token == 1818845542) + (token == 1702195828) + (token == 435728179558) + (token == 1836412517)
         reject(4)
     else
         start
@@ -325,6 +332,47 @@ fn function_slot(pos, count, definition_kind)
         else
             reject(8)
 
+fn enum_lookup(base,stride,pos,count)
+    if count == 0
+        -1
+    else
+        if same_name(pos,get(base + (count - 1) * stride))
+            count - 1
+        else
+            enum_lookup(base,stride,pos,count - 1)
+
+fn enum_kind(pos)
+    let id = enum_lookup(2049,32,pos,get(2048))
+    (id + 4) * (id >= 0)
+
+fn enum_type(pos)
+    let word = identifier(pos)
+    let typ = name(get(1))
+    let code = keyword(typ)
+    let room = require(get(2048) < 16,19)
+    let builtin = primitive(code) + view_op(code) + extension(code,get(8))
+    let free = require((enum_kind(typ) + builtin + (code == 7630441) + (code == 1819242338) + (code == 1954047348)) == 0,5)
+    let absent = require(find_function(typ,get(symbol_bucket(typ,0))) == 0,5)
+    let count = put(2048,get(2048) + 1)
+    let slot = 2049 + (count - 1) * 32
+    let stored = put(slot,typ)
+    let line = end_line(get(1))
+    enum_values(slot,0)
+
+fn enum_values(slot,count)
+    let pos = get(1)
+    if skip(pos) == pos + 4
+        let room = require(count < 30,19)
+        let mark = indent(4)
+        let member = name(get(1))
+        let free = require(enum_lookup(slot + 2,1,member,count) < 0,5)
+        let stored = put(slot + 2 + count,member)
+        let line = end_line(get(1))
+        enum_values(slot,count + 1)
+    else
+        let checked = require((skip(pos) == pos) * (count > 0),3)
+        put(slot + 1,count)
+
 fn primitive(code)
     let io = 400 * (code == 1684104562) + 480 * (code == 1684956531)
     let slot = 418 * (code == 7628135) + 448 * (code == 7632240)
@@ -333,7 +381,7 @@ fn primitive(code)
 fn declare(pos, signature, kind)
     let code = keyword(pos)
     let free = require((primitive(code) == 0) * (code != 1819242338) * (code != 7630441), 5)
-    let available = require(view_op(code) + extension(code, get(8)) == 0, 5)
+    let available = require(view_op(code) + extension(code, get(8)) + enum_kind(pos) == 0, 5)
     let slot = function_slot(pos, signature, kind)
     let fresh = require(get(slot + 2) == 0, 5)
     let address = put(slot + 2, function_start(slot, signature))
@@ -344,7 +392,7 @@ fn declare(pos, signature, kind)
 
 fn record_entry(code, signature, kind, address)
     if code == 1852399981
-        if (signature == 65536) * (kind == 0)
+        if (signature == 1099511627776) * (kind == 0)
             put(5, address)
         else
             reject(8)
@@ -370,7 +418,7 @@ fn external_or_user(pos, signature, address)
         pending(function_slot(pos, signature, 0), signature)
     else
         let count = address / 1048576
-        let check = require(signature == count * 65536, 8)
+        let check = require(signature == count * 1099511627776, 8)
         scalar(patch_call_at(user_call(0, signature), address - count * 1048576))
 
 fn normal_call(pos, signature, code)
@@ -378,12 +426,12 @@ fn normal_call(pos, signature, code)
     if id == 0
         external_or_user(pos, signature, extension(code, get(8)))
     else
-        if parameter_count(id) * 65536 == signature
+        if parameter_count(id) * 1099511627776 == signature
             scalar(builtin_call(id))
         else
             reject(8)
 
-// Only forward scalar results may be unresolved.
+// Only forward integer results may be unresolved.
 fn pending(slot, signature)
     let site = user_call(slot, signature)
     let address = get(slot + 2)
@@ -392,6 +440,7 @@ fn pending(slot, signature)
         get(slot + 1024)
     else
         let index = get(4)
+        let room = require(index < 48000,20)
         let saved = put(index, slot * 1048576 + site)
         let next = put(4, index + 1)
         0
@@ -458,7 +507,7 @@ fn more(level, depth, count, kind)
     if rank < level
         kind
     else
-        if (kind == 0) + (kind == 3) * ((op == 61) + (op == 33) + (rank < 3))
+        if (kind == 0) + (kind >= 3) * ((op == 61) + (op == 33)) + (kind == 3) * (rank < 3)
             infix(level, depth, count, op, rank, kind)
         else
             reject(16)
@@ -466,22 +515,22 @@ fn more(level, depth, count, kind)
 fn infix(level, depth, count, op, rank, kind)
     let bounded = require(count < 128, 9)
     let right = advance(1 + (rank < 3) + (rank == 3) * (peek(1) == 61))
-    let left = infix_start(op, rank)
+    let left = infix_phase(op, rank, 0)
     let operand = require(expression(rank + 1, depth + 1) == kind, 16)
-    let result = infix_end(op, rank, left)
-    more(level, depth, count + 1, kind)
+    let result = infix_phase(op, rank, left)
+    more(level, depth, count + 1, kind - (kind >= 4) * (kind - 3))
 
-fn infix_start(op, rank)
-    if rank < 3
-        logic_start(op)
+fn infix_phase(op, rank, site)
+    if site == 0
+        if rank < 3
+            logic_start(op)
+        else
+            push_value(0)
     else
-        push_value(0)
-
-fn infix_end(op, rank, site)
-    if rank < 3
-        logic_end(site, op)
-    else
-        binary(op)
+        if rank < 3
+            logic_end(site, op)
+        else
+            binary(op)
 
 fn atom(c, depth)
     if c == 34
@@ -551,13 +600,21 @@ fn name_atom(pos, depth)
         let value = constant(code == 1702195828)
         3
     else
-        named(name(pos), depth)
-
-fn named(pos, depth)
-    if peek(0) == 40
-        call(pos, depth, advance(1))
-    else
-        variable(pos)
+        let symbol = name(pos)
+        if peek(0) == 40
+            call(symbol, depth, advance(1))
+        else
+            if (peek(0) == 46) * (peek(1) != 46)
+                let kind = enum_kind(symbol)
+                let found = require(kind >= 4,6)
+                let slot = 2049 + (kind - 4) * 32
+                let member = name(advance(1))
+                let value = enum_lookup(slot + 2,1,member,get(slot + 1))
+                let valid = require(value >= 0,6)
+                let emitted = constant(value)
+                kind
+            else
+                variable(symbol)
 
 fn call(pos, depth, start)
     let code = keyword(pos)
@@ -568,7 +625,7 @@ fn call(pos, depth, start)
 
 fn cast(code,depth)
     let kind = expression(1,depth + 1)
-    let valid = require((kind == 0) + (kind == 3),16)
+    let valid = require((kind == 0) + (kind == 3) + (kind >= 4) * (code == 7630441),16)
     let close = expect(41)
     if (code == 1819242338) * (kind == 0)
         let save = push_value(0)
@@ -617,27 +674,27 @@ fn generic_call(pos,depth,code)
     else
         normal_call(pos, signature, code)
 
-// The signature stores arity above eight two-bit parameter kinds.
+// The signature stores arity above eight five-bit parameter kinds.
 fn arguments(depth, index, types)
     let bounded = require(index < 9, 8)
     let value = expression(1, depth + 1)
     let saved = push_value(value)
-    let packed = types * 4 + value
+    let packed = types * 32 + value
     if peek(0) == 44
         arguments(depth, index + 1, packed + 0 * advance(1))
     else
-        index * 65536 + packed
+        index * 1099511627776 + packed
 
 fn parameters(index, types)
     let bounded = require(index < 9, 8)
     let start = name(get(1))
     let kind = annotation(peek(0))
     let bound = bind(start, kind)
-    let packed = types * 4 + kind
+    let packed = types * 32 + kind
     if peek(0) == 44
         parameters(index + 1, packed + 0 * advance(1))
     else
-        index * 65536 + packed
+        index * 1099511627776 + packed
 
 fn declaration(pos)
     let valid = require(keyword(pos) == 28262, 11)
@@ -646,7 +703,7 @@ fn declaration(pos)
     let open = expect(40)
     let reset = put(7, 0)
     let signature = parameters(1, 0)
-    let count = put(6, signature / 65536)
+    let count = put(6, signature / 1099511627776)
     let close = expect(41)
     let kind = return_type(peek(0))
     let line = end_line(get(1))
@@ -735,21 +792,25 @@ fn message_end(pos, limit)
 
 fn next_declaration(pos)
     if pos < get(0)
-        let compiled = declaration(pos)
-        get(1)
+        if keyword(pos) == 1836412517
+            let typ = enum_type(pos)
+            get(1)
+        else
+            let compiled = declaration(pos)
+            get(1)
     else
         pos
 
 fn finalize(entry)
     let found = require(entry, 15)
-    let linked = resolve(2048, get(4))
+    let linked = resolve(2600, get(4))
     finish(get(2), entry)
 
 fn main(n)
     let length = put(0, n)
     let output = put(2, origin(n))
     let names = put(3, 128)
-    let patches = put(4, 2048)
+    let patches = put(4, 2600)
     let end = for i in 0..256 with cursor = new_line(0)
         next_declaration(cursor)
     let complete = require(end == n, 7)
@@ -783,7 +844,10 @@ fn output_type(pos)
     if kind + (code == 7630441)
         kind + 0 * identifier(pos)
     else
-        view_type(pos)
+        if char(pos) == 91
+            view_type(pos)
+        else
+            require(enum_kind(identifier(pos)),16)
 
 fn view_type(pos)
     let open = expect(91)
@@ -814,34 +878,34 @@ fn view_op(code)
 // Reject forged views before target dispatch.
 fn typed_view(op, signature)
     if op > 6
-        let scan = 327936 * (op == 7) + 196628 * (op == 8)
-        let valid = require(signature == scan + 131073 * (op == 9) + 65537 * (op == 10), 16)
+        let scan = 5497559187456 * (op == 7) + 3298534884384 * (op == 8)
+        let valid = require(signature == scan + 2199023255553 * (op == 9) + 1099511627777 * (op == 10), 16)
         scalar(byte_kernel(op))
     else
         if op == 6
-            let checked = require(signature == 196624, 16)
+            let checked = require(signature == 3298534884352, 16)
             1 + 0 * slice_call(op)
         else
             standard_view(op, signature)
 
 fn standard_view(op, signature)
     if op == 5
-        let checked = require(signature == 262208, 16)
+        let checked = require(signature == 4398046543872, 16)
         scalar(find8_call(op))
     else
         if op == 4
-            let valid = require(signature == 131077, 16)
+            let valid = require(signature == 2199023255585, 16)
             scalar(dot8_call(op))
         else
             if op == 1
-                let bytes_ok = require(signature == 131072, 16)
+                let bytes_ok = require(signature == 2199023255552, 16)
                 1 + 0 * view_call(1, 0)
             else
                 if op == 2
-                    checked_view(op, signature - 65536)
+                    checked_view(op, signature - 1099511627776)
                 else
-                    let at_ok = require((signature == 131076) + (signature == 131080), 16)
-                    scalar(view_call(3, (signature - 131072) / 4))
+                    let at_ok = require((signature == 2199023255584) + (signature == 2199023255616), 16)
+                    scalar(view_call(3, (signature - 2199023255552) / 32))
 
 fn checked_view(op, kind)
     if (kind == 1) + (kind == 2)

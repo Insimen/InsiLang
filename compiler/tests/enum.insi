@@ -1,0 +1,32 @@
+enum Color
+    red
+    green
+    blue
+
+enum State
+    off
+    on
+
+fn choose(c: Color, s: State, n: int) -> Color
+    if s == State.on && bool(n)
+        c
+    else
+        Color.blue
+
+fn echo(s: State) -> State
+    s
+
+fn main(n)
+    let c = choose(Color.green, State.on, 1)
+    let s = echo(State.off)
+    let a = int(c == Color.green)
+    let b = int(s != State.on)
+    let e = int(Color.red)
+    let f = int(Color.blue)
+    let ok = send(0, 79)
+    let k = send(1, 75)
+    let lf = send(2, 10)
+    if a + b + e + f == 4
+        3
+    else
+        fail "Enum failed."

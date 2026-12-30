@@ -39,23 +39,17 @@ else
 fi
 chmod 700 "$work/portable"
 bash compiler/server/build-source arm64 "$work/portable" > "$work/core-server.insi"
-cat stdlib/native/{binary,io}.insi compiler/targets/{elf-arm64,apple}.insi \
-    compiler/server/arm-{cli,host}.insi > "$work/host.insi"
-cat stdlib/native/{binary,io}.insi compiler/targets/android-lib.insi \
-    compiler/server/arm-android.insi > "$work/shared-host.insi"
-for name in core-server host shared-host
-do
-    "$work/portable" < "$work/$name.insi" > "$work/$name.build"
-    if test "$seed" = insic-macos.o
-    then
-        mv "$work/$name.build" "$work/$name.o"
-        xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" \
-            -e _start "$work/$name.o" -lSystem -o "$work/$name"
-    else
-        mv "$work/$name.build" "$work/$name"
-    fi
-    chmod 700 "$work/$name"
-done
+bash compiler/server/build-packagers "$work/portable" "$work"
+"$work/portable" < "$work/core-server.insi" > "$work/core-server.build"
+if test "$seed" = insic-macos.o
+then
+    mv "$work/core-server.build" "$work/core-server.o"
+    xcrun ld -arch arm64 -platform_version macos 13.0 "$version" -syslibroot "$sdk" \
+        -e _start "$work/core-server.o" -lSystem -o "$work/core-server"
+else
+    mv "$work/core-server.build" "$work/core-server"
+fi
+chmod 700 "$work/core-server"
 cat stdlib/native/{io,binary}.insi stdlib/llm/{serial,parallel,transformer,backward,checkpoint}.insi \
     examples/llm/decoder.insi > "$work/decoder.insi"
 cat stdlib/native/{io,binary}.insi stdlib/math/{decay,scientific}.insi \
@@ -74,8 +68,9 @@ done
 
 Use the **raw body** as input to the packagers. Its first instruction is
 the native buffer entry. A raw file alone lacks an OS executable header.
-When bootstrapped with the portable compiler, the packagers themselves
-accept 65,536 bytes on stdin. The supplied bodies and compiler fit.
+The packagers are bootstrapped with the host native server to accept bodies
+larger than the portable 65,536-byte input bound. Their output remains bounded
+by the server buffer; oversize output fails rather than returning a partial file.
 The resulting server commands accept up to 1 GiB of input and keep
 checkpoint files separate.
 
