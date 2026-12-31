@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Locked local cache conformance; no shared cache or networking.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+build=$root/compiler/modules/build
+work=$(mktemp -d)
+trap 'chmod -R u+rwX -- "$work"; rm -rf -- "$work"' EXIT
+cd -- "$work"
+cp -R "$root/examples/modules/package" project
+cp -R project moved
+mkdir -m 700 cache race-cache nonprivate
+chmod 755 nonprivate
+package=project/insi.package
+"$build" --package "$package" --write-lock -o inputs.lock
+"$build" --package "$package" --locked inputs.lock -o uncached
+"$build" --package "$package" --locked inputs.lock --cache cache -o cold 2>cold.log
+[[ ! -s cold.log ]]
+"$build" --package moved/insi.package --locked inputs.lock --cache cache -o warm 2>warm.log
+key=$(sha256sum < inputs.lock); key=${key%% *}
+entry=cache/v1-$key
+grep -Fxq "module build: cache hit $key" warm.log
+cmp uncached cold; cmp cold warm
+[[ $(stat -c '%a' cold) == 700 && $(stat -c '%a' warm) == 700 ]]
+[[ $(stat -c '%a' "$entry") == 500 && $(stat -c '%a:%h' "$entry/program") == 400:1 ]]
+[[ $(stat -c '%i' warm) != "$(stat -c '%i' "$entry/program")" ]]
+./warm </dev/null | cmp - <(printf '\052')
+# A mutable published output is separate from cache storage.
+printf 'edited' > warm
+"$build" --package "$package" --locked inputs.lock --cache cache -o again 2>again.log
+grep -Fxq "module build: cache hit $key" again.log
+cmp uncached again
+reject() {
+    local expected=$1 rc=0; shift
+    "$build" "$@" >stdout 2>stderr || rc=$?
+    [[ $rc == 2 && ! -s stdout && ! -e refused && ! -L refused ]]
+    grep -Fq -- "$expected" stderr
+}
+reject 'cache requires a locked package' --package "$package" --cache cache -o refused
+reject 'cache requires a locked package' --cache cache -o refused project/{number,app}.insi
+reject 'cache requires a locked package' --package "$package" --write-lock --cache cache -o refused
+reject 'mode 700' --package "$package" --locked inputs.lock --cache nonprivate -o refused
+ln -s cache symbolic
+reject 'no symlink components' --package "$package" --locked inputs.lock --cache symbolic//. -o refused
+# Full lock verification occurs BEFORE lookup; stale input/toolchain cannot hit.
+sed 's/+ 42/+ 43/' project/number.insi > moved/number.insi
+reject 'lock does not match' --package moved/insi.package --locked inputs.lock --cache cache -o refused
+"$build" --package moved/insi.package --write-lock -o edited.lock
+"$build" --package moved/insi.package --locked edited.lock --cache cache -o edited-cold
+"$build" --package moved/insi.package --locked edited.lock --cache cache -o edited-warm 2>edited.log
+cmp edited-cold edited-warm
+./edited-warm </dev/null | cmp - <(printf '+')
+[[ $(find cache -maxdepth 1 -type d -name 'v1-*' | wc -l) == 2 ]]
+cp project/number.insi moved/number.insi
+printf '# only a comment\n' >> moved/insi.package
+reject 'lock does not match' --package moved/insi.package --locked inputs.lock --cache cache -o refused
+cp "$package" moved/insi.package
+# Even a manually constructed matching checksum is not proof of a valid
+# program. A rejected compilation must never publish a cache entry.
+printf 'module app\nuse number\nfn main(n)\n    number.answer(true)\n' > moved/app.insi
+bad_hash=$(sha256sum < moved/app.insi); bad_hash=${bad_hash%% *}
+sed "s/^[0-9a-f]\{64\}  app\.insi$/$bad_hash  app.insi/" inputs.lock > invalid.lock
+mkdir -m 700 failure-cache
+reject 'compiler error' --package moved/insi.package --locked invalid.lock --cache failure-cache -o refused
+[[ -z $(find failure-cache -mindepth 1 -print -quit) ]]
+cp project/app.insi moved/app.insi
+mkdir -p other/{compiler/modules,compiler/seeds,stdlib/native}
+cp "$build" "$root/compiler/modules/"{modules,package,locations,generic,graph}.insi other/compiler/modules/
+cp "$root/compiler/seeds/"{SHA256SUMS,insic-linux-x64.hex} other/compiler/seeds/
+cp "$root/stdlib/native/io.insi" other/stdlib/native/
+printf '// changed resolver\n' >> other/compiler/modules/modules.insi
+original=$build
+build=$work/other/compiler/modules/build
+reject 'lock does not match' --package "$package" --locked inputs.lock --cache cache -o refused
+build=$original
+# Two targets have separate cache identities; WASI cached and uncached match.
+sed 's/target linux-x64/target wasi/' "$package" > project/wasi.package
+"$build" --package project/wasi.package --write-lock -o wasi.lock
+"$build" --package project/wasi.package --locked wasi.lock -o uncached.wasm
+"$build" --package project/wasi.package --locked wasi.lock --cache cache -o cold.wasm
+"$build" --package project/wasi.package --locked wasi.lock --cache cache -o warm.wasm 2>wasi.log
+cmp uncached.wasm cold.wasm; cmp cold.wasm warm.wasm
+[[ $(stat -c '%a' warm.wasm) == 600 ]]
+grep -Fq 'cache hit' wasi.log
+[[ $(find cache -maxdepth 1 -type d -name 'v1-*' | wc -l) == 3 ]]
+# Independent concurrent builders publish exactly one valid entry.
+"$build" --package project/wasi.package --locked wasi.lock --cache race-cache -o race-a.wasm 2>race-a.log &
+a=$!
+"$build" --package project/wasi.package --locked wasi.lock --cache race-cache -o race-b.wasm 2>race-b.log &
+b=$!
+wait "$a"; wait "$b"
+cmp race-a.wasm race-b.wasm; cmp uncached.wasm race-b.wasm
+[[ $(find race-cache -maxdepth 1 -type d -name 'v1-*' | wc -l) == 1 ]]
+[[ -z $(find race-cache -maxdepth 1 -name '.stage.*' -print -quit) ]]
+# Racing to the same output path must not overwrite the winner.
+set +e
+"$build" --package "$package" --locked inputs.lock --cache cache -o same 2>same-a.log &
+a=$!
+"$build" --package "$package" --locked inputs.lock --cache cache -o same 2>same-b.log &
+b=$!
+wait "$a"; ra=$?
+wait "$b"; rb=$?
+set -e
+[[ $((ra+rb)) == 2 && ( $ra == 0 || $rb == 0 ) ]]
+cmp same uncached
+ln -s same dangling-output
+rc=0
+"$build" --package "$package" --locked inputs.lock --cache cache -o dangling-output 2>output-link.log || rc=$?
+[[ $rc == 2 && $(readlink dangling-output) == same ]]
+cmp same uncached
+# Corruption/unsafe cache metadata refuses without falling back or producing
+# any output. Each scenario uses a separate COPY of the valid temp entry.
+clone_cache() {
+    mkdir -m 700 "$1"
+    cp -a "$entry" "$1/"
+    bad=$1/v1-$key
+}
+clone_cache changed-byte
+chmod 600 "$bad/program"
+printf 'X' | dd of="$bad/program" bs=1 seek=0 conv=notrunc status=none
+chmod 400 "$bad/program"
+reject 'digest or key mismatch' --package "$package" --locked inputs.lock --cache changed-byte -o refused
+clone_cache changed-record
+chmod 600 "$bad/record"
+sed 's/^key .*/key false/' "$bad/record" > record.changed
+cat record.changed > "$bad/record"
+chmod 400 "$bad/record"
+reject 'digest or key mismatch' --package "$package" --locked inputs.lock --cache changed-record -o refused
+mkdir -m 700 swapped
+edited_key=$(sha256sum < edited.lock); edited_key=${edited_key%% *}
+cp -a "cache/v1-$edited_key" swapped/v1-"$key"
+reject 'digest or key mismatch' --package "$package" --locked inputs.lock --cache swapped -o refused
+clone_cache oversized
+chmod 600 "$bad/program"
+truncate -s 1048577 "$bad/program"
+chmod 400 "$bad/program"
+reject 'artifact size is invalid' --package "$package" --locked inputs.lock --cache oversized -o refused
+clone_cache empty
+chmod 600 "$bad/program"
+: > "$bad/program"
+chmod 400 "$bad/program"
+reject 'artifact size is invalid' --package "$package" --locked inputs.lock --cache empty -o refused
+clone_cache unsafe-mode
+chmod 600 "$bad/program"
+reject 'not immutable' --package "$package" --locked inputs.lock --cache unsafe-mode -o refused
+clone_cache file-link
+chmod 700 "$bad"
+rm "$bad/program"
+ln -s "$work/uncached" "$bad/program"
+chmod 500 "$bad"
+reject 'not immutable' --package "$package" --locked inputs.lock --cache file-link -o refused
+clone_cache hard-link
+ln "$bad/program" hard-link-extra
+reject 'not immutable' --package "$package" --locked inputs.lock --cache hard-link -o refused
+mkdir -m 700 dir-link
+ln -s "$work/$entry" dir-link/v1-"$key"
+reject 'not private' --package "$package" --locked inputs.lock --cache dir-link -o refused
+[[ ! -e refused && -z $(find . \( -name '.insi-modules.*' -o -name '.stage.*' \) -print -quit) ]]
+printf '%s\n' 'PASS: exact locked native/WASI cache, source/toolchain invalidation, relocation, bounded integrity, no overwrite and concurrent publication.'

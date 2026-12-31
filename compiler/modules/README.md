@@ -390,6 +390,52 @@ toolchain inputs, or even manifest formatting require a new lock. Think of
 it as a checksum of selected inputs in a trusted checkout, not a signature
 or a security sandbox. There is no network, installation, registry,
 transitive dependency solver, version selection or package publishing.
+### Reuse a successful locked build
+
+The optional local cache avoids repeating dependency planning,
+specialization, resolution and target emission when all locked inputs
+are unchanged. It still verifies the seed and parses the manifest,
+snapshots the toolchain and source bytes, and compares the complete lock
+before considering a hit:
+
+```sh
+mkdir -m 700 .insi-build-cache
+compiler/modules/build --package examples/modules/package/insi.package \
+    --locked insi.lock --cache .insi-build-cache -o first-answer
+compiler/modules/build --package examples/modules/package/insi.package \
+    --locked insi.lock --cache .insi-build-cache -o second-answer
+cmp first-answer second-answer
+```
+
+The second invocation reports a cache hit on standard error. A key is
+the SHA-256 of the entire verified lock, including the target, driver,
+compiler seed, selected recipes, manifest and exact original source
+bytes. Moving the package to another directory preserves the key.
+Changing a tracked input requires a new lock; an outdated lock is
+rejected even if its old entry exists. Native and WASI keys are distinct.
+
+The cache must be an existing directory owned by the caller with mode
+700 and no symlink components. Entries are read-only directories named
+`v1-<key>`; each stores a program (at most 1 MiB) and a small record
+with its key, byte size and SHA-256. Publication uses a same-directory
+no-clobber rename so concurrent builders cannot expose an incomplete
+entry. A hit verifies a bounded copy of the stored program and publishes
+a separate file, not a link into the cache. Corrupt, writable or linked
+entries fail closed without replacing them or silently rebuilding.
+Existing output paths remain errors.
+
+Use a dedicated cache populated only by your own trusted builds. The
+digest detects inconsistent or damaged entries; it does not authenticate
+a downloaded artifact, defend against an attacker with your own user
+permissions, or guarantee power-loss durability. Never use a shared or
+untrusted executable cache. No automatic eviction or network is used.
+Delete your unused cache explicitly when no builders are active; an
+abruptly killed process can leave an unreferenced staging directory that
+is never considered a hit. The cache reuses complete successful package
+artifacts, not partially compiled modules; an actual changed package
+must still compile. The [cache conformance test](test-cache) covers
+both targets, changed inputs, corrupt entries, relocation and races.
+
 A parser error retains `PKG <code> <line>` plus the manifest location:
 
 | Code | Meaning |

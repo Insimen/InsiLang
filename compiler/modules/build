@@ -7,6 +7,7 @@ umask 077
 usage() {
     printf '%s\n' 'Usage: build [--target linux-x64|wasi] -o NEW_OUTPUT [--] SOURCE...' \
         '       build --package MANIFEST [--locked LOCK] -o NEW_OUTPUT' \
+        '       build --package MANIFEST --locked LOCK --cache PRIVATE_DIR -o NEW_OUTPUT' \
         '       build --package MANIFEST --write-lock -o NEW_LOCK' \
         'Positional sources: dependencies first, app last. Packages are ordered by explicit dependencies. Nothing is downloaded or overwritten.'
 }
@@ -16,6 +17,7 @@ target_set=0
 out=
 package=
 lock=
+cache=
 write_lock=0
 while (( $# )); do
     case $1 in
@@ -24,6 +26,7 @@ while (( $# )); do
         --package) (( $# >= 2 )) || die 'missing package manifest path'; package=$2; [[ -n $package ]] || die 'empty manifest path'; shift 2 ;;
         --locked) (( $# >= 2 )) || die 'missing lock path'; lock=$2; [[ -n $lock ]] || die 'empty lock path'; shift 2 ;;
         --write-lock) write_lock=1; shift ;;
+        --cache) (( $# >= 2 )) || die 'missing cache directory'; cache=$2; [[ -n $cache ]] || die 'empty cache directory'; shift 2 ;;
         -o) (( $# >= 2 )) || die 'missing output path'; out=$2; shift 2 ;;
         --) shift; break ;;
         -*) die "unknown option: $1" ;;
@@ -41,13 +44,23 @@ else
     [[ -z $lock && $write_lock == 0 ]] || die 'locking requires --package'
     (( $# >= 1 && $# <= 64 )) || { usage >&2; exit 2; }
 fi
+[[ -z $cache || ( -n $package && -n $lock && $write_lock == 0 ) ]] || die 'cache requires a locked package build'
 [[ $(uname -sm) == 'Linux x86_64' ]] || die 'this build driver requires an x86-64 Linux host'
 [[ ! -e $out && ! -L $out ]] || die "output already exists: $out"
 driver=$(realpath -- "$0")
 here=$(dirname -- "$driver")
 root=$(cd -- "$here/../.." && pwd -P)
 work=$(mktemp -d -- "$(dirname -- "$out")/.insi-modules.XXXXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+work=$(cd -- "$work" && pwd -P)
+cache_stage=
+cleanup() {
+    if [[ -n $cache_stage && -d $cache_stage ]]; then
+        chmod u+w -- "$cache_stage" || :
+        rm -rf -- "$cache_stage"
+    fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 # Verify the decoded executable, not its hexadecimal text. A trusted checkout
@@ -175,6 +188,77 @@ done
 if [[ -n $lock ]]; then
     head -c 32769 -- "$lock" > "$work/given.lock"
     cmp -s "$work/new.lock" "$work/given.lock" || die 'package lock does not match the manifest, source bytes or toolchain'
+fi
+
+# Cache entries are local build outputs, not remotely trusted artifacts.
+# Pin a private, owner-only directory for this invocation. The full verified
+# lock covers target, driver, compiler seed, recipes and exact source bytes.
+cache_verify() {
+    local entry=$1 file
+    [[ ! -L $entry && -d $entry && $(stat -c '%u:%a' -- "$entry") == "$UID:500" ]] ||
+        die 'cache entry is corrupt or not private'
+    for file in record program; do
+        [[ ! -L $entry/$file && -f $entry/$file &&
+            $(stat -c '%u:%a:%h' -- "$entry/$file") == "$UID:400:1" ]] ||
+            die 'cache entry is corrupt or not immutable'
+    done
+    # Copy bounded snapshots; never link an executable directly to its entry.
+    head -c 1048577 -- "$entry/program" > "$work/cached"
+    local size
+    size=$(wc -c < "$work/cached")
+    (( size > 0 && size <= 1048576 )) || die 'cache artifact size is invalid'
+    head -c 257 -- "$entry/record" > "$work/cache.record"
+    printf 'format 1\nkey %s\nsize %s\nprogram %s\n' "$cache_key" "$size" "$(digest "$work/cached")" > "$work/cache.expected"
+    cmp -s "$work/cache.record" "$work/cache.expected" || die 'cache artifact digest or key mismatch'
+}
+publish_program() {
+    [[ -s $work/program ]] || die 'compiler emitted an empty artifact'
+    if [[ $target == linux-x64 ]]; then chmod 700 "$work/program"; else chmod 600 "$work/program"; fi
+    ln -T -- "$work/program" "$out" || die "could not create new output: $out"
+}
+cache_store() {
+    local size
+    size=$(wc -c < "$work/program")
+    (( size > 0 && size <= 1048576 )) || die 'cache artifact size is invalid'
+    # The cache and destination may be on different filesystems. Stage the
+    # record and program within the pinned cache, make them read-only, and
+    # publish the complete directory without replacing another writer.
+    cache_stage=$(mktemp -d -- "$cache_root/.stage.XXXXXXXX")
+    cp -- "$work/program" "$cache_stage/program"
+    printf 'format 1\nkey %s\nsize %s\nprogram %s\n' "$cache_key" "$size" "$(digest "$work/program")" > "$cache_stage/record"
+    chmod 400 -- "$cache_stage/"{program,record}
+    chmod 500 -- "$cache_stage"
+    if mv -T --no-clobber -- "$cache_stage" "$cache_entry"; then :; else
+        [[ -e $cache_entry || -L $cache_entry ]] || die 'could not publish cache entry'
+    fi
+    if [[ ! -e $cache_stage ]]; then cache_stage=; fi
+    # A concurrent publisher may win. Verify its bytes before returning a
+    # success; a mismatch is corruption or a determinism failure, never a hit.
+    cache_verify "$cache_entry"
+    cmp -s "$work/program" "$work/cached" || die 'cache publication produced different program bytes'
+}
+if [[ -n $cache ]]; then
+    [[ $cache != *$'\n'* && $cache != *$'\r'* ]] || die 'invalid cache directory'
+    cache_path=$(realpath -s -- "$cache") || die 'invalid cache directory'
+    [[ -d $cache_path && $(realpath -e -- "$cache") == "$cache_path" ]] ||
+        die 'cache must be an existing private directory (no symlink components)'
+    # chdir requires a directory. Open its stable "." instead of following
+    # the original path again (which may have been renamed in the meantime).
+    pushd -- "$cache_path" >/dev/null || die 'could not enter cache directory'
+    exec {cache_fd}<.
+    popd >/dev/null || die 'could not restore working directory'
+    cache_root=/proc/$$/fd/$cache_fd
+    [[ -d $cache_root && $(stat -Lc '%u:%a' -- "$cache_root") == "$UID:700" ]] ||
+        die 'cache directory must be owned by the caller with mode 700'
+    cache_key=$(digest "$work/new.lock")
+    cache_entry=$cache_root/v1-$cache_key
+    if [[ -e $cache_entry || -L $cache_entry ]]; then
+        cache_verify "$cache_entry"
+        mv -- "$work/cached" "$work/program"
+        publish_program
+        printf 'module build: cache hit %s\n' "$cache_key" >&2
+        exit 0
+    fi
 fi
 cat "$work/io.insi" "$work/modules.insi" | "$ic" > "$work/resolve"
 chmod 700 "$work/resolve"
@@ -321,9 +405,11 @@ if "$ic" < "$work/flat" > "$work/program" 2> "$work/diagnostic"; then :; else
     exit "$rc"
 fi
 [[ -s $work/program ]] || die 'compiler emitted an empty artifact'
-if [[ $target == linux-x64 ]]; then chmod 700 "$work/program"; else chmod 600 "$work/program"; fi
 # Atomic, same-filesystem, fail-if-present publication; also refuses a directory
 # or symlink created at the destination after the initial check.
-artifact=$work/program
-if (( write_lock )); then artifact=$work/new.lock; fi
-ln -T -- "$artifact" "$out" || die "could not create new output: $out"
+if (( write_lock )); then
+    ln -T -- "$work/new.lock" "$out" || die "could not create new output: $out"
+else
+    if [[ -n $cache ]]; then cache_store; fi
+    publish_program
+fi
