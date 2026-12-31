@@ -480,7 +480,26 @@ printf '\052' | ./grade | od -An -tu1       # 0 45
 printf '\176' | ./grade | od -An -tu1       # 7 8
 ```
 
-To produce WASI Preview 1 instead, use `--target wasi -o grade.wasm` with the same files. Linux-hosted cross-compilation uses the repository's InsiLang WASI generator; executing the output requires a WASI runtime. The WASI generator is built from a bounded packed source unit, and a WASI package lock covers both packing tools and the complete assembly recipe. The driver detects missing final newlines between files and preserves CRLF source positions. Supply up to 64 regular files in dependency order (the 16-module/64 KiB language limits still apply). The output must be a **new path**; it is published only after a successful compile. Existing outputs, symlinks and source files are never overwritten. Use `--` before filenames that begin with a dash.
+To produce WASI Preview 1 instead, use `--target wasi -o grade.wasm` with the same files. For a standalone Linux AArch64 executable, use `--target linux-arm64 -o grade.arm64`:
+
+```sh
+compiler/modules/build --target linux-arm64 -o grade.arm64 compiler/modules/result.insi examples/modules/{grade,app}.insi
+```
+
+The build runs on the same x86-64 Linux host. It assembles the existing
+[portable ARM64 compiler recipe](../targets/arm64.md) from bounded source
+snapshots, compiles the InsiLang generator for the host using the verified
+x86-64 seed, and emits a static position-independent AArch64 ELF command.
+No external assembler, linker, installed cross-toolchain or target runtime
+is needed for this compilation. The generated ARM64 command is not
+executed by the driver; running it requires a compatible ARM64 Linux host
+or independently trusted runtime. This does not produce macOS, iOS,
+Android application packages or shared libraries. The WASI target similarly
+uses the repository's InsiLang WASI generator and requires a WASI runtime
+only for execution. Each cross-target package lock covers its frontend,
+packing tools, complete assembly recipe and selected backend files.
+
+The driver detects missing final newlines between files and preserves CRLF source positions. Supply up to 64 regular files in dependency order (the 16-module/64 KiB language limits still apply). The output must be a **new path**; it is published only after a successful compile. Existing outputs, symlinks and source files are never overwritten. Use `--` before filenames that begin with a dash.
 
 A module diagnostic includes its original `file:line:byte-column` for unchanged input. When specialization changes the bundle, it maps to the original line only. Generic diagnostics retain `GEN code offset` and their original source location. On a portable compiler error, the original `Insi E… at byte …` message is retained and an extra `file:line` is added by [the optional InsiLang source-line index](locations.insi). The native compiler byte offset still refers to the lowered program. Mangling changes column widths, so no original column is claimed for these errors. The build driver is shell orchestration; the specializer, resolver, source maps and emitters are InsiLang. Its temporary files are removed on exit and no network, package manager or runtime resolver is used.
 
@@ -504,8 +523,8 @@ compiler/modules/build --package examples/modules/package/insi.package --locked 
 cmp answer locked-answer
 ```
 
-The first two directives are `format 1` and `target linux-x64` (or
-`target wasi`). List zero or more `source` files in dependency order, then
+The first two directives are `format 1` and a target directive:
+`target linux-x64`, `target linux-arm64`, or `target wasi`. List zero or more `source` files in dependency order, then
 exactly one `entry`. Each file supplies one module; only the entry supplies
 `module app`. Paths refer to the manifest's directory, not the shell's
 working directory. Paths are case-sensitive ASCII relative paths up to
@@ -520,7 +539,11 @@ The manifest fits 16 KiB and 64 path rows; the resolver still applies its own
 `--write-lock` emits a lock only after a successful real build. It refuses
 to replace an existing lock. `--locked` compares the lock against the exact
 manifest bytes, path order, original source snapshots, decoded seed and
-selected build/compiler files (including the WASI generator for that target).
+selected build/compiler files (including the exact source recipe for the
+selected WASI or ARM64 generator). The existing lock format and checks for
+Linux x86-64 and WASI are unchanged; locks from a previous driver or parser
+revision must be regenerated because their exact toolchain bytes have
+changed. No stale lock is accepted just to preserve compatibility.
 The launcher executes a private, read-only snapshot of the build driver,
 so a concurrent checkout replacement cannot assign a new driver digest to
 old executing code.
@@ -533,6 +556,21 @@ output, temporary and resolved filesystem paths rather than silently
 normalizing them. A failed or malformed digest also refuses publication.
 There is no network, installation, registry,
 transitive dependency solver, version selection or package publishing.
+
+Test the local ARM64 cross-target package path on x86-64 Linux:
+
+```sh
+bash compiler/modules/test-package-arm64
+```
+
+The test independently rebuilds the pinned ARM64 compiler bytes from the
+verified x86-64 seed, checks the emitted ELF64/AArch64 header, compares
+complete direct, positional, dependency-ordered, locked and cached target
+artifacts, verifies ordinary generic lowering and original source error
+locations, and confirms cross-target lock mismatch refusal. This verifies
+cross-compilation and deterministic artifacts, not native ARM64 execution.
+Existing Linux x86-64 and WASI package tests remain available via
+`bash compiler/modules/test-package`.
 ### Reuse a successful locked build
 
 The optional local cache avoids repeating dependency planning,

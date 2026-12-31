@@ -112,6 +112,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tools/test-format" "$work/bundle/$target"
         bash "$root/tools/format/test.sh"
         bash "$root/tools/format/test-package.sh"
+        if [[ $(uname -m) == x86_64 ]]; then bash "$root/compiler/modules/test-package-arm64"; fi
         if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
             bash "$root/tools/order-summary/test.sh"
         else
