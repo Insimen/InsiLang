@@ -83,6 +83,51 @@ Both functions use immutable views, no heap objects, vectors, scratch slots or
 output operations. Work is bounded by the constraint and version lengths and
 four comparators. Matching does not fetch, select, install or run packages.
 
+## Select from explicit candidates
+
+Include [select.insi](select.insi) after `semver.insi` and
+`constraint.insi`. Given a finite list of admitted versions, select the
+greatest precedence satisfying the valid constraint. When several candidates
+have equal precedence, the **first** listed candidate wins. Exact original
+bytes, including build metadata, are returned unchanged; metadata is not a
+tie-breaker. Candidate order is therefore part of the deterministic input.
+
+```insi
+fn main(n)
+    let candidates = bytes(0, n)
+    let chosen = semver_selected(candidates, ">=1.0.0 <2.0.0")
+    write_lf(write_bytes(0, chosen))
+```
+
+For this example, pipe the following versions to the compiled program:
+
+```sh
+printf '1.2.0\n1.5.0+first\n1.5.0+second\n2.0.0\n' | "$program"
+```
+
+The example prints `1.5.0+first`.
+
+The list is an immutable byte view containing zero to 32 nonempty
+LF-terminated version rows, each 5–128 bytes, for a maximum of 4,128 bytes.
+An empty list (zero bytes) is valid. There are no blank rows, CRLF, leading
+or trailing spaces, or unterminated final rows. Duplicate versions are
+allowed. The constraint follows the grammar above and is validated even
+when the list is empty. Every candidate is validated, including nonmatching
+rows and rows following an already found maximum.
+
+| Function | Result |
+| --- | --- |
+| `semver_select_offset(list, constraint)` | Zero-based byte offset of the selected row, or -1 when none matches. Invalid input fails. |
+| `semver_selected(list, constraint)` | Borrowed view of exact selected version bytes (without LF), or an empty view if none matches. Invalid input fails. |
+
+A result view refers to the original input. Keep that input for as long as
+the result is used. These functions retain no state and allocate no heap
+objects, arrays, scratch slots or output buffers. Selection visits each
+candidate once, with bounded validation and precedence comparisons. They do
+not solve cross-package dependency constraints, discover releases, fetch or
+install anything. Use an independent artifact digest or exact identity
+policy when constructing a package lock; precedence alone is not identity.
+
 ## Verify
 
 Use the pinned local compiler as described in the [compiler
@@ -91,6 +136,8 @@ canonical precedence and randomized versions, field values, invalid forms,
 long numeric identifiers, metadata equality and raw byte boundaries. The
 constraint suite adds all comparator forms, contradictory and conjunction
 ranges, strict bounds, invalid syntax and validation after early mismatches.
+The finite-list suite checks maximum selection, deterministic ties, retained
+metadata, exact byte offsets, bounded inputs and fail-closed invalid rows.
 
 ```sh
 bash stdlib/package/test.sh "$ic"
