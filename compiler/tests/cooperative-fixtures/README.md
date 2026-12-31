@@ -1,7 +1,8 @@
 # Cooperative reference transcripts
 
-Every scheduler, task group, result mailbox, timer, readiness-selector and
-cooperative-message-channel test program is InsiLang source. These seven fixture files contain only synthetic
+Every scheduler, task group, result mailbox, timer, readiness-selector,
+cooperative-message-channel and mixed-readiness test program is InsiLang source.
+These eight fixture files contain only synthetic
 binary operation inputs and the independently calculated expected output bytes.
 They preserve the complete deterministic reference-model corpus.
 
@@ -23,7 +24,8 @@ run before transcript replay.
 | Logical timer | 21,294 | 26 |
 | Readiness selector | 22,277 | 26 |
 | Cooperative message channel | 2,596 | 4 |
-| Total | 127,794 | 166 |
+| Mixed readiness selector | 2,291 | 4 |
+| Total | 130,085 | 170 |
 
 The data includes the existing invalid handle, stale token, bounds, saturation,
 signed integer extrema, cancellation, fairness, and reuse checks. The fixed
@@ -47,3 +49,12 @@ at slot 65535, and two disjoint channels. The pure guard fixture separately
 checks corrupted header refusal and explicit cooperative task block/wake
 coordination. The fixed channel fixture SHA-256 is
 `b094cd3076264554d0b01ebda9e75387d044f9a826d5766f5db164a4e84c7332`.
+
+The mixed-readiness corpus uses independent task, mailbox, deque and watch-list
+models. It exercises task/result/channel composition, snapshots of the selector
+header and watch rows, fair rotation, closed/drained/cancelled notifications,
+stale task references, reset, duplicate/full/invalid registration, signed payload
+values, and maximum selector capacity at slot 65535. The pure guard additionally
+checks incompatible marker refusal, overlap and caller-explicit block/wake and
+consumption, including channel-capacity mismatch made stale. Fixture SHA-256:
+`f9d14339244f0022824cb1cdc7a00ec136cec1d0a380159a300f746fe6424b42`.
