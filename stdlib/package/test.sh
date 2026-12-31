@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Synthetic local verification. No package execution or network.
+# Replay inert reference fixtures against compiled InsiLang tests. No
+# package execution, network, Python interpreter or generated test code.
 set -euo pipefail
 export LC_ALL=C NODE_NO_WARNINGS=1
 umask 077
@@ -11,26 +12,56 @@ case $# in
     2) compiler=("$1" "$2"); runner=$1;;
     *) printf '%s\n' 'usage: test.sh NATIVE_COMPILER | test.sh WASI_RUNNER WASI_COMPILER' >&2; exit 2;;
 esac
+# GNU and BSD/macOS base64 use different decode flags.
+if base64 -d </dev/null >/dev/null 2>&1; then
+    decoder=(base64 -d)
+else
+    decoder=(base64 -D)
+fi
+replay() {
+    local suite=$1 program=$2 label=$3 expected_rows=$4 expected_raw=$5 expected_refused=$6
+    local kind count input expected extra line=0 rows=0 raw=0 refused=0 status=0
+    local command=("$program")
+    if [[ -n $runner ]]; then command=("$runner" "$program"); fi
+    while IFS='|' read -r kind count input expected extra; do
+        line=$((line + 1))
+        [[ -z $extra ]] || return 2
+        case "$kind:$count" in
+            rows:[1-9]|rows:[1-9][0-9]|raw:1|cases:1|reject:1) ;;
+            *) printf '%s\n' "$suite: malformed fixture row $line" >&2; return 2;;
+        esac
+        printf '%s' "$input" | "${decoder[@]}" > "$work/input"
+        printf '%s' "$expected" | "${decoder[@]}" > "$work/expected"
+        status=0
+        "${command[@]}" < "$work/input" > "$work/actual" 2> "$work/stderr" || status=$?
+        if [[ $kind == reject ]]; then
+            if [[ $status -eq 0 || $status -ge 126 || -s $work/actual || -s $work/expected ]]; then
+                printf '%s\n' "$suite: invalid fixture $line failed refusal check (status $status)" >&2
+                return 1
+            fi
+            refused=$((refused + 1))
+        else
+            if [[ $status -ne 0 ]] || ! cmp -s "$work/actual" "$work/expected"; then
+                printf '%s\n' "$suite: fixture $line does not match reference bytes (status $status)" >&2
+                return 1
+            fi
+            if [[ $kind == raw ]]; then raw=$((raw + count)); else rows=$((rows + count)); fi
+        fi
+    done < "$root/stdlib/package/fixtures/$suite.cases"
+    if [[ $rows -ne $expected_rows || $raw -ne $expected_raw || $refused -ne $expected_refused ]]; then
+        printf '%s\n' "$suite: incomplete reference fixture coverage ($rows/$raw/$refused)" >&2
+        return 1
+    fi
+    printf '%s: %s oracle cases, %s raw cases, %s invalid calls passed.\n' "$label" "$rows" "$raw" "$refused"
+}
 cat "$root/stdlib/native/io.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/semver-test.insi" | "${compiler[@]}" > "$work/check"
 chmod 700 "$work/check"
-if [[ -n $runner ]]; then
-    python3 -I "$root/stdlib/package/test-semver.py" "$runner" "$work/check"
-else
-    python3 -I "$root/stdlib/package/test-semver.py" "$work/check"
-fi
+replay semver "$work/check" 'Semantic versions' 1833 8 5
 
 cat "$root/stdlib/native/io.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/constraint-test.insi" | "${compiler[@]}" > "$work/constraint-check"
 chmod 700 "$work/constraint-check"
-if [[ -n $runner ]]; then
-    python3 -I "$root/stdlib/package/test-constraint.py" "$runner" "$work/constraint-check"
-else
-    python3 -I "$root/stdlib/package/test-constraint.py" "$work/constraint-check"
-fi
+replay constraint "$work/constraint-check" 'Version constraints' 3510 9 7
 
 cat "$root/stdlib/native/io.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/select.insi" "$root/stdlib/package/select-test.insi" | "${compiler[@]}" > "$work/select-check"
 chmod 700 "$work/select-check"
-if [[ -n $runner ]]; then
-    python3 -I "$root/stdlib/package/test-select.py" "$runner" "$work/select-check"
-else
-    python3 -I "$root/stdlib/package/test-select.py" "$work/select-check"
-fi
+replay select "$work/select-check" 'Version selection' 159 0 24

@@ -12,7 +12,30 @@ grep -F '  insic-linux-x64' "$root/compiler/seeds/SHA256SUMS" | sed 's/insic-lin
 chmod 700 graph-host
 cat "$root/stdlib/native/io.insi" "$root/compiler/modules/graph.insi" | ./graph-host > graph-plan
 chmod 700 graph-plan
-node "$root/compiler/modules/test-graph.cjs" "$work/graph-plan"
+# Replay independently verified graph inputs and exact expected bytes.
+graph_decode() {
+    if [[ $1 != - ]]; then printf '%s' "$1" | base64 --decode; fi
+}
+graph_ok=0
+graph_refused=0
+while IFS=$'\t' read -r want input output diagnostic extra; do
+    [[ -z $extra && ( $want == 0 || $want == 2 ) ]]
+    graph_decode "$input" > graph-input
+    graph_decode "$output" > graph-expected-out
+    graph_decode "$diagnostic" > graph-expected-err
+    rc=0
+    "$work/graph-plan" < graph-input > graph-actual-out 2>graph-actual-err || rc=$?
+    [[ $rc == "$want" ]]
+    cmp graph-expected-out graph-actual-out
+    cmp graph-expected-err graph-actual-err
+    if [[ $want == 0 ]]; then
+        graph_ok=$((graph_ok+1))
+    else
+        graph_refused=$((graph_refused+1))
+    fi
+done < "$root/compiler/modules/graph-cases.tsv"
+[[ $graph_ok == 128 && $graph_refused == 9 ]]
+printf '%s\n' 'PASS: 128 deterministic DAGs and nine exact graph rejection cases'
 package=project/insi.package
 cp -R "$root/examples/modules/package" project
 cp -R project moved

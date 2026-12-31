@@ -1,0 +1,11 @@
+fn directory_heading(unused) -> text
+    "Public list"
+fn directory_count(unused)
+    16
+fn directory_page_size(unused)
+    4
+fn directory_field(row, column) -> [byte]
+    if column == 0
+        bytes(1024 + row * 2, 2)
+    else
+        bytes(0, 1024)

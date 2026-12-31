@@ -1,0 +1,11 @@
+fn main(n)
+    let clean=get(123)
+    let touched=put(123,12345)
+    if clean
+        fail "Guest state leaked."
+    else
+        if n==0
+            fail "Expected failure."
+        else
+            let sent=send(0,read(0))
+            1

@@ -1,0 +1,122 @@
+fn note(v,t) -> int scoped
+    let stored=put(0,(get(0)*31+t)%1000000007)
+    v
+fn combine(a,b,c) -> int scoped
+    (a%257)*65536+(b%257)*256+c%257
+fn scope_inner(n) -> int scoped
+    let vector=for k in 0..256
+        n+k
+    let sample=at(vector,0)+at(vector,255)
+    let count=len(vector)
+    let moved=move vector
+    if n<0
+        let temp=[n,0]
+        sample+count+at(moved,1)+at(temp,0)
+    else
+        let temp=[n+1,0]
+        sample+count+at(moved,2)+at(temp,0)
+fn scope_origin(v: [int],n) -> [int] scoped v
+    if n
+        let fresh=[n,1]
+        let sample=at(fresh,0)
+        let moved=move fresh
+        let value=at(moved,0)
+        v
+    else
+        let fresh=[0,2]
+        let sample=len(fresh)
+        let moved=move fresh
+        let value=at(moved,0)
+        v
+fn property0(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    let t=for i in 0..z/32 with s=x
+        (s && (1 / y))
+    t
+fn property1(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    let t=for i in 0..z/32 with s=x
+        (s + note((i + y),2))
+    t
+fn property2(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    let keep=[x,y,z]
+    let sum=for j in 0..z with total=0
+        total+scope_inner(x+y+j)
+    let returned=scope_origin(keep,x)
+    sum+at(returned,1)+at(keep,2)
+fn property3(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (1 / (9223372036854775807 / y))
+fn property4(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    note(255,1)
+fn property5(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (((note(-65537,8) || y) / (note(y,10) - note(x,11))) != ((y % y) < (note(z,14) > z)))
+fn property6(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    ((((z <= y) * (z != x)) > (note(-4294967296,10) * (y * 1))) - (((y && y) % 9223372036854775806) && ((y + note(y,29)) <= note(y,15))))
+fn property7(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    ((x >= -2) == ((note(z,12) < note(z,13)) > (note(y,14) - -1)))
+fn property8(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (((z / x) && z) >= (note(z,6) && y))
+fn property9(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    x
+fn choose(i,n)
+    if i==0
+        property0(n)
+    else
+        if i==1
+            property1(n)
+        else
+            if i==2
+                property2(n)
+            else
+                if i==3
+                    property3(n)
+                else
+                    if i==4
+                        property4(n)
+                    else
+                        if i==5
+                            property5(n)
+                        else
+                            if i==6
+                                property6(n)
+                            else
+                                if i==7
+                                    property7(n)
+                                else
+                                    if i==8
+                                        property8(n)
+                                    else
+                                        property9(n)
+fn main(n)
+    let sentinel=send(0,65)
+    let answer=choose(read(0),n)
+    let end=write_int(0,answer)
+    write_lf(write_int(write_byte(end,32),get(0)))

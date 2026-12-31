@@ -149,11 +149,20 @@ buffer. There is no file or network transport inside the application.
 bash tools/catalog-query/test.sh "$INSIC" "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
-Python 3 is used only for the independent synthetic reference and QA.
-The suite compares deterministic complete native and WASI compilations,
+For native-only verification, run the same command with only `"$INSIC"`.
+
+The tests replay independently verified frozen synthetic reference data
+from `conformance.tsv`. The suite compares deterministic complete native and WASI compilations,
 exact responses for 46 reference cases and 38 precise refusals on both
 targets, inclusive bounds and integer extremes, stable price ties, paging,
 permuted catalog order, escaped/literal Unicode equivalence, malformed
 criteria and items, duplicate IDs even after filtering, exact byte bounds,
 and a full 512-item synthetic catalog (49,788 input bytes). No Insimen
 production services, products or customer data are used or modified.
+
+The conformance table contains only inert records: ordinal, expected exit
+status, and base64-encoded input, stdout and stderr (a dash denotes zero
+bytes). Each record was checked against the previous independent reference
+model on native and WASI before freezing its exact bytes. The existing Bash adapter compares the exact byte and status results for
+every case without a Python runtime. The previous independent case
+generator is not executed by this replay.

@@ -67,6 +67,33 @@ match_digest "$host" "$work/seed"
 chmod 700 "$work/seed"
 targets=(insic-linux-x64 insic-arm64 insic.wasm insic.exe libinsi.so insic-macos.o insic-ios.o)
 printf 'OK\n' > "$work/expected.stdout"
+# Verify each separate WASI runtime invocation starts with clean guest state.
+insi_verify_guest_isolation() (
+    set -euo pipefail
+    export LC_ALL=C NODE_NO_WARNINGS=1
+    umask 077
+    local root=$1 runner=$2 wasm=$3
+    local tmp
+    tmp=$(mktemp -d)
+    trap 'rm -rf -- "$tmp"' EXIT
+    "$runner" "$wasm" < "$root/compiler/tests/wasi-guest-isolation.insi" > "$tmp/guest.wasm" 2> "$tmp/compile-err"
+    [[ -s "$tmp/guest.wasm" && ! -s "$tmp/compile-err" ]]
+    local value rc
+    for value in A '' B '' C; do
+        printf '%s' "$value" > "$tmp/input"
+        rc=0
+        "$runner" "$tmp/guest.wasm" < "$tmp/input" > "$tmp/stdout" 2> "$tmp/stderr" || rc=$?
+        if [[ -n $value ]]; then
+            [[ $rc == 0 && ! -s "$tmp/stderr" ]]
+            cmp "$tmp/stdout" "$tmp/input"
+        else
+            [[ $rc == 2 && ! -s "$tmp/stdout" ]]
+            printf 'Expected failure.\n' | cmp - "$tmp/stderr"
+        fi
+    done
+    printf '%s\n' 'PASS: each direct WASI guest starts fresh; exact status/stdout/stderr.'
+)
+
 for target in "${targets[@]}"; do
     "$root/compiler/build-source" "$target" "$work/seed" > "$work/unit"
     # Each compiler below runs on this host and emits its chosen target.
@@ -105,25 +132,25 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-websocket-upgrade.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-frame.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-position.sh" "$work/bundle/$target"
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-csv.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-threshold.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-stream-stats.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-ratio.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-topk.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-quantile.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-weighted-quantile.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-form.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/tools/dependency-impact/test.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/examples/web/cart/test.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-timer.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/stdlib/package/test.sh" "$work/bundle/$target"; fi
+        bash "$root/compiler/tests/test-csv.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-threshold.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-stream-stats.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-ratio.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-topk.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-quantile.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-weighted-quantile.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-form.sh" "$work/bundle/$target"
+        bash "$root/tools/dependency-impact/test.sh" "$work/bundle/$target"
+        bash "$root/examples/web/cart/test.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-cooperative-timer.sh" "$work/bundle/$target"
+        bash "$root/stdlib/package/test.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-utc.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative-results.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-ordered-set.sh" "$work/bundle/$target"
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-cooperative-group.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-cooperative-select.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/tools/editor/test.sh" "$work/bundle/$target"; fi
+        bash "$root/compiler/tests/test-cooperative-group.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-cooperative-select.sh" "$work/bundle/$target"
+        bash "$root/tools/editor/test.sh" "$work/bundle/$target"
         bash "$root/compiler/tools/test-format" "$work/bundle/$target"
         bash "$root/tools/format/test.sh"
         bash "$root/tools/format/test-package.sh"
@@ -132,10 +159,10 @@ for target in "${targets[@]}"; do
             bash "$root/compiler/modules/test-package-macos-object"
             bash "$root/compiler/modules/test-package-windows-x64"
         fi
-        if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+        if [[ $(uname -m) == x86_64 ]] && command -v node >/dev/null 2>&1; then
             bash "$root/tools/order-summary/test.sh"
         else
-            printf "%s\n" "NOT TESTED HERE: offline order summary native/WASI package suite (Linux x86-64, Python 3 and Node required)."
+            printf "%s\n" "NOT TESTED HERE: offline order summary native/WASI package suite (Linux x86-64 and Node required)."
         fi
         printf 'RAN %s self-rebuild and native language check\n' "$target"
     elif [[ $target == insic.wasm && -n $runner ]]; then
@@ -159,33 +186,31 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-local-move.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-owned-results.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-verified-borrow.sh" "$runner" "$work/bundle/$target"
-        if [[ ${INSI_TEST_WASI_BATCH:-1} == 1 ]] && command -v node >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
-            python3 "$root/compiler/tests/test-wasi-batch-isolation.py" "$runner" "$work/bundle/$target"
-        fi
-        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-websocket.sh" "$runner" "$work/bundle/$target"
-        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-websocket-handshake.sh" "$runner" "$work/bundle/$target"
-        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-websocket-upgrade.sh" "$runner" "$work/bundle/$target"
+        insi_verify_guest_isolation "$root" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-websocket.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-websocket-handshake.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-websocket-upgrade.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-frame.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-position.sh" "$runner" "$work/bundle/$target"
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-csv.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-threshold.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-stream-stats.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-ratio.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-topk.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-quantile.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-weighted-quantile.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-form.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/tools/dependency-impact/test.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/examples/web/cart/test.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-timer.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/stdlib/package/test.sh" "$runner" "$work/bundle/$target"; fi
-        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-utc.sh" "$runner" "$work/bundle/$target"
-        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative.sh" "$runner" "$work/bundle/$target"
-        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-results.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-csv.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-threshold.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-stream-stats.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-ratio.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-topk.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-quantile.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-weighted-quantile.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-form.sh" "$runner" "$work/bundle/$target"
+        bash "$root/tools/dependency-impact/test.sh" "$runner" "$work/bundle/$target"
+        bash "$root/examples/web/cart/test.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-cooperative-timer.sh" "$runner" "$work/bundle/$target"
+        bash "$root/stdlib/package/test.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-utc.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-cooperative.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-cooperative-results.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-ordered-set.sh" "$runner" "$work/bundle/$target"
-        if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-group.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-select.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/tools/editor/test.sh" "$runner" "$work/bundle/$target"; fi
+        bash "$root/compiler/tests/test-cooperative-group.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-cooperative-select.sh" "$runner" "$work/bundle/$target"
+        bash "$root/tools/editor/test.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tools/test-format" "$runner" "$work/bundle/$target"
         if command -v node >/dev/null 2>&1; then
             node "$root/compiler/tests/test-wasm-memory.cjs" "$work/bundle/$target" "$work/seed"
@@ -195,41 +220,118 @@ for target in "${targets[@]}"; do
         printf 'RAN WASI Preview 1 self-rebuild and guest language check\n'
     fi
 done
-if command -v python3 >/dev/null 2>&1; then
-    if [[ -n $runner ]]; then
-        if command -v node >/dev/null 2>&1; then
-            python3 "$root/compiler/tests/test-differential-expressions.py" --in-process-wasi "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
-        else
-            python3 "$root/compiler/tests/test-differential-expressions.py" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
+# Replay the fixed independently calculated compiler fixtures. No oracle program
+# or source generation is needed inside the repository.
+insi_replay_differential() (
+    set -euo pipefail
+    export LC_ALL=C NODE_NO_WARNINGS=1
+    umask 077
+    root=$1
+    native=$2
+    runner=${3:-}
+    wasm=${4:-}
+    [[ -n $runner && -n $wasm || -z $runner && -z $wasm ]]
+    fixture=$root/compiler/tests/differential-fixtures
+    tmp=$(mktemp -d)
+    trap 'rm -rf -- "$tmp"' EXIT
+    if printf '' | base64 --decode >/dev/null 2>&1; then flag=--decode; else flag=-D; fi
+    decode() {
+        if [[ $1 != - ]]; then printf '%s' "$1" | base64 "$flag"; fi
+    }
+    payload=$fixture/memory-payloads.bin
+    payload_size=$(wc -c < "$payload")
+    [[ $payload_size -eq 197379 ]]
+    section() {
+        local start=$1 count=$2
+        [[ $start =~ ^(0|[1-9][0-9]{0,5})$ && $count =~ ^(0|[1-9][0-9]{0,5})$ ]] || exit 2
+        (( start <= payload_size && count <= payload_size-start )) || exit 2
+        if (( count )); then
+            dd if="$payload" bs=1 skip="$start" count="$count" 2>/dev/null
         fi
-    else
-        python3 "$root/compiler/tests/test-differential-expressions.py" "$work/bundle/$host"
-    fi
+    }
+    compile_twice() {
+        local target=$1 source=$2 stem=$3
+        cat -- "$root/stdlib/native/io.insi" > "$tmp/source"
+        printf '\n' >> "$tmp/source"
+        cat -- "$source" >> "$tmp/source"
+        if [[ $target == native ]]; then
+            "$native" < "$tmp/source" > "$tmp/$stem" 2> "$tmp/stderr1"
+            "$native" < "$tmp/source" > "$tmp/$stem-again" 2> "$tmp/stderr2"
+        else
+            "$runner" "$wasm" < "$tmp/source" > "$tmp/$stem" 2> "$tmp/stderr1"
+            "$runner" "$wasm" < "$tmp/source" > "$tmp/$stem-again" 2> "$tmp/stderr2"
+        fi
+        [[ -s "$tmp/$stem" && ! -s "$tmp/stderr1" && ! -s "$tmp/stderr2" ]]
+        cmp "$tmp/$stem" "$tmp/$stem-again"
+        chmod 700 "$tmp/$stem"
+    }
+    verify_case() {
+        local target=$1 stem=$2 expected=$3 label=$4 rc=0
+        [[ $expected == 0 || $expected == 2 ]] || exit 2
+        if [[ $target == native ]]; then
+            "$tmp/$stem" < "$tmp/input" > "$tmp/actual" 2> "$tmp/stderr" || rc=$?
+        else
+            "$runner" "$tmp/$stem" < "$tmp/input" > "$tmp/actual" 2> "$tmp/stderr" || rc=$?
+        fi
+        if [[ $expected != "$rc" || -s "$tmp/stderr" ]] || ! cmp -s "$tmp/expected" "$tmp/actual"; then
+            printf 'differential %s %s %s: exit or output mismatch (expected exit %s, got %s)\n' "$target" "$stem" "$label" "$expected" "$rc" >&2
+            exit 1
+        fi
+    }
+    targets=(native)
+    if [[ -n $runner ]]; then targets+=(WASI); fi
+    for target in "${targets[@]}"; do
+        comparisons=0; faults=0; compilations=0
+        for source in "$fixture"/expressions-*.insi; do
+            stem=${source##*/}; stem=${stem%.insi}
+            compile_twice "$target" "$source" "$stem"
+            compilations=$((compilations+2))
+            while IFS=$'\t' read -r status wire output label; do
+                [[ -n $label ]]
+                decode "$wire" > "$tmp/input"
+                decode "$output" > "$tmp/expected"
+                verify_case "$target" "$stem" "$status" "$label"
+                comparisons=$((comparisons+1)); faults=$((faults+(status==2)))
+            done < "$fixture/$stem.tsv"
+        done
+        [[ $comparisons == 642 && $faults == 143 && $compilations == 20 ]]
+        printf 'PASS: 95 expression, branch, fold and scope cases; %s independent runtime comparisons (%s checked faults), %s deterministic compilation passes; %s\n' "$comparisons" "$faults" "$compilations" "$target"
+        compile_twice "$target" "$root/compiler/tests/memory-differential.insi" memory
+        comparisons=0; faults=0
+        while IFS=$'\t' read -r status wire in_pos in_len output out_pos out_len label; do
+            [[ -n $label ]]
+            { decode "$wire"; section "$in_pos" "$in_len"; } > "$tmp/input"
+            { decode "$output"; section "$out_pos" "$out_len"; } > "$tmp/expected"
+            verify_case "$target" memory "$status" "$label"
+            comparisons=$((comparisons+1)); faults=$((faults+(status==2)))
+        done < "$fixture/memory.tsv"
+        [[ $comparisons == 149 && $faults == 46 ]]
+        printf 'PASS: %s memory comparisons (%s boundary refusals), 2 deterministic compilation passes; %s\n' "$comparisons" "$faults" "$target"
+    done
+)
+
+if [[ -n $runner ]]; then
+    insi_replay_differential "$root" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
 else
-    printf '%s\n' 'SKIP independent expression oracle (Python 3 unavailable)'
+    insi_replay_differential "$root" "$work/bundle/$host"
 fi
-if command -v python3 >/dev/null 2>&1; then
-    if [[ -n $runner ]] && command -v node >/dev/null 2>&1; then
-        python3 "$root/compiler/tests/test-memory-differential.py" "$work/bundle/$host" "$work/bundle/insic.wasm"
-    else
-        python3 "$root/compiler/tests/test-memory-differential.py" "$work/bundle/$host"
-        printf '%s\n' 'SKIP WASI memory oracle (runner or Node.js unavailable)'
-    fi
-else
-    printf '%s\n' 'SKIP independent memory oracle (Python 3 unavailable)'
-fi
-if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1; then
+if [[ $(uname -m) == x86_64 ]]; then
     if [[ -n $runner ]]; then
         bash "$root/tools/dependencies/test.sh" "$runner"
     else
         bash "$root/tools/dependencies/test.sh"
     fi
 fi
-if command -v python3 >/dev/null 2>&1 && [[ -n $runner ]]; then
+if [[ -n $runner ]]; then
     bash "$root/tools/inventory-reconcile/test.sh" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
     bash "$root/tools/catalog-query/test.sh" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
     bash "$root/tools/csv-report/test.sh" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
     bash "$root/tools/keyword-rank/test.sh" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
+else
+    bash "$root/tools/inventory-reconcile/test.sh" "$work/bundle/$host"
+    bash "$root/tools/catalog-query/test.sh" "$work/bundle/$host"
+    bash "$root/tools/csv-report/test.sh" "$work/bundle/$host"
+    bash "$root/tools/keyword-rank/test.sh" "$work/bundle/$host"
 fi
 bash "$root/compiler/tests/test-bootstrap-source" "$work/seed"
 bash "$root/compiler/device/test-packagers" "$work/seed"

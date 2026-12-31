@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export LC_ALL=C
+export LC_ALL=C NODE_NO_WARNINGS=1
 umask 077
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd -- "$here/../.." && pwd -P)
@@ -20,12 +20,8 @@ cat "$root/stdlib/native/io.insi" "$root/stdlib/compute/"{cooperative,cooperativ
 chmod 700 "$work/driver" "$work/guards"
 if [[ -n $runner ]]; then
     "$runner" "$work/guards" </dev/null | cmp - <(printf A)
-    if [[ ${INSI_TEST_WASI_BATCH:-0} == 1 ]] && command -v node >/dev/null 2>&1; then
-        python3 "$here/test-cooperative-select-oracle.py" --in-process-wasi "$runner" "$work/driver"
-    else
-        python3 "$here/test-cooperative-select-oracle.py" "$runner" "$work/driver"
-    fi
+    bash "$here/test-cooperative.sh" --replay "$here/cooperative-fixtures/cooperative-select.cases" 22277 26 scheduler/mailbox/selector "$runner" "$work/driver"
 else
     "$work/guards" </dev/null | cmp - <(printf A)
-    python3 "$here/test-cooperative-select-oracle.py" "$work/driver"
+    bash "$here/test-cooperative.sh" --replay "$here/cooperative-fixtures/cooperative-select.cases" 22277 26 scheduler/mailbox/selector "$work/driver"
 fi

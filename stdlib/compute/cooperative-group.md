@@ -103,7 +103,7 @@ complete.
 
 ```sh
 bash compiler/tests/test-cooperative-group.sh "$INSIC_NATIVE"
-INSI_TEST_WASI_BATCH=1 bash compiler/tests/test-cooperative-group.sh "$WASI_RUNNER" "$INSIC_WASM"
+bash compiler/tests/test-cooperative-group.sh "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
 The independent Python model verifies 21,145 scheduler/group operations

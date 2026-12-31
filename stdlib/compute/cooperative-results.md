@@ -96,7 +96,7 @@ With `stdlib/native/io.insi`, this prints `-42` and a line feed.
 
 ```sh
 bash compiler/tests/test-cooperative-results.sh "$INSIC_NATIVE"
-INSI_TEST_WASI_BATCH=1 bash compiler/tests/test-cooperative-results.sh "$WASI_RUNNER" "$INSIC_WASM"
+bash compiler/tests/test-cooperative-results.sh "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
 The independent Python oracle checks 32,546 scheduler/result operations

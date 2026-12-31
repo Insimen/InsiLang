@@ -106,12 +106,20 @@ memory.
 
 ## Verification
 
-Run `bash tools/order-summary/test.sh` on x86-64 GNU/Linux with Python 3
-and Node.js (WASI Preview 1). The test harness, not the application, uses an
-independent Python integer oracle over deterministic synthetic batches.
+Run `bash tools/order-summary/test.sh` on x86-64 GNU/Linux with Node.js
+(WASI Preview 1). The test harness replays independently verified frozen
+integer reference data from `conformance.tsv` over 33 deterministic valid
+batches and 48 explicit refusals per target.
 It checks the exact report and diagnostic bytes on both targets, input and
 row bounds, duplicates, arithmetic maxima, nominal type rejection, locked
 build reproduction after relocation, and refusal after a source changes.
 Each executable is limited to 12 KiB by this test. No Android, Apple,
 Windows, browser, network-service or production-inventory compatibility is
 claimed.
+
+The conformance table contains only inert records: ordinal, expected exit
+status, and base64-encoded input, stdout and stderr (a dash denotes zero
+bytes). Each record was checked against the previous independent reference
+model on native and WASI before freezing its exact bytes. The existing Bash adapter compares the exact byte and status results for
+every case without a Python runtime. The previous independent case
+generator is not executed by this replay.

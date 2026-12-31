@@ -107,7 +107,7 @@ for the separate Linux x64 server worker model.
 
 ```sh
 bash compiler/tests/test-cooperative.sh "$INSIC_NATIVE"
-INSI_TEST_WASI_BATCH=1 bash compiler/tests/test-cooperative.sh "$WASI_RUNNER" "$INSIC_WASM"
+bash compiler/tests/test-cooperative.sh "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
 The independent Python model checks 24,481 state-machine operations

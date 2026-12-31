@@ -104,7 +104,7 @@ operation executes or schedules a task automatically.
 
 ```sh
 bash compiler/tests/test-cooperative-timer.sh "$INSIC_NATIVE"
-INSI_TEST_WASI_BATCH=1 bash compiler/tests/test-cooperative-timer.sh "$WASI_RUNNER" "$INSIC_WASM"
+bash compiler/tests/test-cooperative-timer.sh "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
 The independent model checks 21,294 scheduler/timer operations over

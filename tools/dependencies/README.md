@@ -112,12 +112,29 @@ bash tools/dependencies/test.sh
 bash tools/dependencies/test.sh /path/to/trusted/wasi-runner
 ```
 
-Run the native test on Linux x86-64 or Apple Silicon macOS. It uses a
-synthetic independent stable-order oracle for
-20 deterministic DAGs (including the maximum module count), native/WASI
-and ARM64 target examples, exact text and JSON, CRLF and missing final newline handling,
-relocation, manifest/file/graph rejection and unchanged package bytes.
+Run the native test on Linux x86-64 or Apple Silicon macOS. It replays
+31 exact successes and 30 refusals from independently verified synthetic
+reference data for 20 deterministic DAGs (including the maximum module
+count), five target examples, exact text and JSON, CRLF and missing final
+newlines, relocation, manifest/file/graph rejection and package immutability.
 The optional WASI suite verifies the checkout's WASI compiler seed and
 compiles the same pure InsiLang workers; it tests exact report output
-and malformed internal record rejection. Python is used only in the
-synthetic tests.
+and malformed internal record rejection.
+
+The worker conformance table (`workers-conformance.tsv`) contains inert records: ordinal, trusted worker name,
+expected exit status and base64-encoded input, stdout and stderr (a dash
+denotes zero bytes). The prior independent reference checked every case on
+WASI before freezing the exact result. The existing
+Bash adapter replays every case and compares the exit status and both byte
+streams. The previous case generator is not executed by this replay.
+
+The host conformance table (`report-conformance.tsv`) also stores inert
+relative package snapshots and the expected command result. The existing
+Bash host adapter restores each synthetic package, performs the actual
+CLI call and compares its exact standard output, status and diagnostic
+token. It uses an actual directory copy to verify relocation and compares
+all paths, directories, symlinks and file bytes before and after every
+call. The physical and system-alias path checks run on macOS when
+applicable. No package is fetched or executed, and no Python runtime is
+required by the replay. The independent case generator remains separate
+from the public source.

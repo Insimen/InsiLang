@@ -76,4 +76,11 @@ bash tools/dependency-impact/test.sh "$wasi_runner" "$wasi_compiler"
 The synthetic suite uses an independent set-closure and stable topological
 oracle, actual graph worker records, maximum-size graphs and identifier
 lengths, varied changed subsets, malformed records, and positive/negative
-direct API tests. Python is used only by tests.
+direct API tests. The test replays frozen independently verified reference cases.
+
+The conformance table contains inert records: ordinal, trusted worker name,
+expected exit status and base64-encoded input, stdout and stderr (a dash
+denotes zero bytes). The prior independent reference checked every case on
+the supported backend(s) before freezing the exact result. The existing
+Bash adapter replays every case and compares the exit status and both byte
+streams. The previous case generator is not executed by this replay.

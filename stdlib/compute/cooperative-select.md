@@ -104,7 +104,7 @@ polling did not remove the mailbox result.
 
 ```sh
 bash compiler/tests/test-cooperative-select.sh "$INSIC_NATIVE"
-INSI_TEST_WASI_BATCH=1 bash compiler/tests/test-cooperative-select.sh "$WASI_RUNNER" "$INSIC_WASM"
+bash compiler/tests/test-cooperative-select.sh "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
 The independent model checks 22,277 ordinary scheduler/mailbox/selector

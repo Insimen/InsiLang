@@ -1,0 +1,28 @@
+// Only public catalogue text belongs here, never account or customer data.
+// The same records feed every HTML and JSON response.
+fn directory_heading(unused) -> text
+    "Insimen services"
+
+fn directory_count(unused)
+    129
+
+fn directory_page_size(unused)
+    2
+
+fn service_field(column, slug: [byte], title: [byte], description: [byte]) -> [byte]
+    if column == 0
+        slug
+    else
+        if column == 1
+            title
+        else
+            description
+
+fn directory_field(row, column) -> [byte]
+    if row == 0
+        service_field(column, "drive", "Insi Drive", "File storage and sharing.")
+    else
+        if row == 1
+            service_field(column, "jobs", "Insimen Jobs", "Job listings and applications.")
+        else
+            service_field(column, "books", "Insimen Books", "Books & comics.")

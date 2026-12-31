@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export LC_ALL=C
+export LC_ALL=C NODE_NO_WARNINGS=1
 umask 077
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd -- "$here/../.." && pwd -P)
@@ -13,8 +13,32 @@ case $# in
 esac
 cat "$root/stdlib/native/"{io,binary}.insi "$root/stdlib/analytics/quantile.insi" "$here/quantile.insi" | "${compiler[@]}" > "$work/test"
 chmod 700 "$work/test"
-if [[ -n $runner ]]; then
-    python3 "$here/test-quantile-oracle.py" "$runner" "$work/test"
-else
-    python3 "$here/test-quantile-oracle.py" "$work/test"
-fi
+
+# Fixed independent reference data: named program and gzip/base64-encoded
+# input bytes and exact expected stdout, one isolated invocation per row.
+# base64, gzip, cmp and wc only transport/compare bytes; the guest is InsiLang.
+if printf '' | base64 -d >/dev/null 2>&1; then decode=-d; else decode=-D; fi
+batches=0
+rows=0
+while IFS=$'\t' read -r program payload expected; do
+    batches=$((batches+1))
+    if [[ $program != test ]]; then
+        printf 'Invalid fixture target at batch %s\n' "$batches" >&2
+        exit 2
+    fi
+    printf '%s' "$payload" | base64 "$decode" | gzip -dc > "$work/input"
+    printf '%s' "$expected" | base64 "$decode" | gzip -dc > "$work/expected"
+    if [[ -n $runner ]]; then
+        "$runner" "$work/$program" < "$work/input" > "$work/actual" 2> "$work/stderr"
+    else
+        "$work/$program" < "$work/input" > "$work/actual" 2> "$work/stderr"
+    fi
+    if [[ -s "$work/stderr" ]] || ! cmp -s "$work/actual" "$work/expected"; then
+        printf 'Fixture comparison failed at batch %s\n' "$batches" >&2
+        exit 1
+    fi
+    lines=$(wc -l < "$work/expected")
+    rows=$((rows+lines))
+done < "$here/quantile-fixtures.records"
+[[ $batches -eq 194 && $rows -eq 4644 ]]
+printf '%s\n' 'PASS: 4644 exact rank cases (4624 admitted, 20 refused), output and scratch boundary guards checked'

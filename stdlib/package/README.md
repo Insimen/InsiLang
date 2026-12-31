@@ -131,13 +131,27 @@ policy when constructing a package lock; precedence alone is not identity.
 ## Verify
 
 Use the pinned local compiler as described in the [compiler
-guide](../../compiler/README.md). The independent synthetic oracle checks
+guide](../../compiler/README.md). The independent synthetic reference fixtures cover
 canonical precedence and randomized versions, field values, invalid forms,
 long numeric identifiers, metadata equality and raw byte boundaries. The
 constraint suite adds all comparator forms, contradictory and conjunction
 ranges, strict bounds, invalid syntax and validation after early mismatches.
 The finite-list suite checks maximum selection, deterministic ties, retained
 metadata, exact byte offsets, bounded inputs and fail-closed invalid rows.
+
+Every test program is InsiLang source. The three [fixture files](fixtures/)
+contain only inputs and expected output bytes calculated independently from the
+implementation. Each line has four pipe-separated fields: case kind, count,
+base64 input, and base64 expected output (empty for refusal). Base64 preserves
+NUL, non-ASCII and malformed byte sequences without representing any executable
+foreign-language source. The Bash adapter decodes the data, runs the compiled
+InsiLang program, compares stdout byte-for-byte, and checks refusal and coverage
+counts. It requires neither a Python interpreter nor a network.
+
+The corpus retains all 1,833 version rows, 8 raw version cases and 5 rejected
+version calls; 3,510 constraint rows, 9 raw constraint cases and 7 rejected
+constraint calls; and 159 selection cases plus 24 invalid selection calls.
+It is a fixed reproducible regression corpus, not a randomized generator.
 
 ```sh
 bash stdlib/package/test.sh "$ic"

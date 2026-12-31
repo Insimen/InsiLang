@@ -63,7 +63,7 @@ including a writer at the highest valid output offset.
 
 ```sh
 bash compiler/tests/test-utc.sh "$INSIC_NATIVE"
-INSI_TEST_WASI_BATCH=1 bash compiler/tests/test-utc.sh "$WASI_RUNNER" "$INSIC_WASM"
+bash compiler/tests/test-utc.sh "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
 Without the batch option, the WASI test uses the supplied runner for

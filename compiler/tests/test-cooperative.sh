@@ -1,11 +1,51 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export LC_ALL=C
+export LC_ALL=C NODE_NO_WARNINGS=1
 umask 077
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd -- "$here/../.." && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/insi-cooperative.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
+# Replay reference transcripts as inert bytes. This mode is shared by the
+# other cooperative tests; the actual scheduler and guard tests are InsiLang.
+replay() {
+    local fixture=$1 expected_count=$2 expected_cases=$3 label=$4
+    shift 4
+    local decoder
+    if base64 -d </dev/null >/dev/null 2>&1; then decoder=-d; else decoder=-D; fi
+    local index count input expected extra seen=0 checked=0 status=0
+    while IFS='|' read -r index count input expected extra; do
+        seen=$((seen + 1))
+        if [[ $index != "$seen" || ! $count =~ ^[1-9][0-9]{0,5}$ || -n $extra || -z $input || -z $expected ]]; then
+            printf '%s\n' "$label: malformed transcript $seen" >&2
+            return 2
+        fi
+        printf '%s' "$input" | base64 "$decoder" > "$work/input"
+        printf '%s' "$expected" | base64 "$decoder" > "$work/expected"
+        if [[ $(wc -c < "$work/input") -ne $((25 * count)) || $(wc -l < "$work/expected") -ne $count ]]; then
+            printf '%s\n' "$label: wrong reference operation count in transcript $seen" >&2
+            return 2
+        fi
+        status=0
+        "$@" < "$work/input" > "$work/actual" 2> "$work/stderr" || status=$?
+        if [[ $status -ne 0 || -s $work/stderr ]] || ! cmp -s "$work/actual" "$work/expected"; then
+            printf '%s\n' "$label: transcript $seen differs from independent reference (status $status)" >&2
+            return 1
+        fi
+        checked=$((checked + count))
+    done < "$fixture"
+    if [[ $checked -ne $expected_count || $seen -ne $expected_cases ]]; then
+        printf '%s\n' "$label: incomplete fixture coverage ($checked operations/$seen transcripts)" >&2
+        return 1
+    fi
+    printf 'PASS: %s independent %s operations across %s transcripts.\n' "$checked" "$label" "$seen"
+}
+if [[ ${1-} == --replay ]]; then
+    shift
+    [[ $# == 5 || $# == 6 ]] || exit 2
+    replay "$@"
+    exit 0
+fi
 case $# in
     1) compiler=("$1"); runner=;;
     2) compiler=("$1" "$2"); runner=$1;;
@@ -19,10 +59,8 @@ run() {
     if [[ -n $runner ]]; then "$runner" "$1"; else "$1"; fi
 }
 run "$work/cooperative-guards" </dev/null | cmp - <(printf A)
-if [[ -z $runner ]]; then
-    python3 "$here/test-cooperative-oracle.py" "$work/cooperative-oracle-driver"
-elif [[ ${INSI_TEST_WASI_BATCH:-0} == 1 ]] && command -v node >/dev/null 2>&1; then
-    python3 "$here/test-cooperative-oracle.py" --in-process-wasi "$runner" "$work/cooperative-oracle-driver"
+if [[ -n $runner ]]; then
+    replay "$here/cooperative-fixtures/cooperative.cases" 24481 27 scheduler "$runner" "$work/cooperative-oracle-driver"
 else
-    python3 "$here/test-cooperative-oracle.py" "$runner" "$work/cooperative-oracle-driver"
+    replay "$here/cooperative-fixtures/cooperative.cases" 24481 27 scheduler "$work/cooperative-oracle-driver"
 fi

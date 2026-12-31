@@ -163,8 +163,10 @@ a catalog, process personal records or use any real production data.
 bash tools/keyword-rank/test.sh "$INSIC" "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
-Python 3 is used only for an independent synthetic test oracle. The tests
-compare two complete deterministic compilations per target, exact sample
+For native-only verification, run the same command with only `"$INSIC"`.
+
+The tests replay independently verified frozen synthetic reference data
+from `conformance.tsv` and compare two complete deterministic compilations per target, exact sample
 bytes, 37 valid reference reports and 40 precise refusals per target.
 Coverage includes ASCII word boundaries, duplicates, escaped/literal
 Unicode and surrogate pair equivalence, case and normalization
@@ -172,3 +174,10 @@ limitations, punctuation, exact byte boundaries, all 256 items, stable
 ties, permuted input and query order, invalid UTF-8 and type/size
 refusals. Native and WASI must produce identical successful bytes;
 application refusals must have exact diagnostics and no partial stdout.
+
+The conformance table contains only inert records: ordinal, expected exit
+status, and base64-encoded input, stdout and stderr (a dash denotes zero
+bytes). Each record was checked against the previous independent reference
+model on native and WASI before freezing its exact bytes. The existing Bash adapter compares the exact byte and status results for
+every case without a Python runtime. The previous independent case
+generator is not executed by this replay.

@@ -1,0 +1,13 @@
+default|ok|empty
+empty|ok|empty
+too-many-records|reject|empty
+zero-page-size|reject|empty
+large-page-size|reject|empty
+duplicate-slug|reject|empty
+invalid-slug|reject|empty
+long-slug|reject|empty
+empty-title|reject|empty
+empty-heading|reject|empty
+utf8-description|ok|empty
+budget-four|ok|budget
+budget-five|reject|budget
