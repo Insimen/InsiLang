@@ -1,0 +1,29 @@
+// Invalid arguments are rejected before any file access.
+fn main(n)
+    let mode = at(bytes(0, n), 0)
+    if mode == 65
+        cap_read("file", "file", 2, 0, 1)
+    else
+        if mode == 66
+            cap_read("file", "file", 3, -1, 1)
+        else
+            if mode == 67
+                cap_read("file", "file", 3, 65536, 0)
+            else
+                if mode == 68
+                    cap_read("file", "file", 3, 65535, 9)
+                else
+                    if mode == 69
+                        cap_read("file", "file", 3, 0, 65537)
+                    else
+                        if mode == 70
+                            cap_read("file", "file", 3, 0, -1)
+                        else
+                            if mode == 71
+                                cap_read("file", "file", 2147483648, 0, 1)
+                            else
+                                let loaded = cap_read("file", "file", 3, 65535, 8)
+                                if loaded == 8
+                                    0
+                                else
+                                    fail "Unexpected file capability length."
