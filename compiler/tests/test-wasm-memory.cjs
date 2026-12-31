@@ -99,8 +99,9 @@ try {
     const rhs = form===0 ? b : form===1 ? "(" + b + ")" :
       form===2 ? "id(" + b + ")" : "x";
     let expected = null;
-    if (op==="*" || right!==0n) {
-      const value = op==="*" ? left*right : op==="/" ? left/right : left%right;
+    if (op==="*" || op==="+" || op==="-" || right!==0n) {
+      const value = op==="*" ? left*right : op==="+" ? left+right :
+        op==="-" ? left-right : op==="/" ? left/right : left%right;
       if (value>=min && value<=maxInt) expected=value;
     }
     const src = "fn id(n)\n    n\nfn main(n)\n    let buffered=send(0,65)\n"+
@@ -125,7 +126,7 @@ try {
       }
     }
     for (const a of values) {
-      for (const op of ["/","%","*"]) {
+      for (const op of ["/","%","*","+","-"]) {
         for (const form of [0,1,2,3]) arithmeticCase(a,b,op,form);
       }
     }
@@ -147,6 +148,39 @@ try {
     arithmeticCases++;
   }
   console.log("PASS exact signed arithmetic and error withholding:", arithmeticCases, "cases;", nativeCompiler ? "native + WASI" : "WASI only");
+  // Local proofs are not inherited by parameters, shadow storage in
+  // mutually exclusive branches, payloads, casts, or loop accumulators.
+  const proofCases = [
+    ["immutable-read-range",
+     "fn main(n)\n    let a=read(0)\n    let b=read(1)\n    let c=a*b\n    if c==65025\n        send(0,65) / 65\n    else\n        fail \"read product\"\n",
+     Buffer.from([255,255]),0],
+    ["branch-local-reuse",
+     "fn main(n)\n    let buffered=send(0,65)\n    if n==0\n        let a=1\n        a\n    else\n        let a=9223372036854775807\n        let b=a+1\n        1\n",
+     Buffer.from([0]),2],
+    ["parameters-not-initializer-facts",
+     "fn first(n)\n    let x=1\n    x\nfn second(x)\n    x+1\nfn main(n)\n    let a=send(0,65)\n    let b=second(9223372036854775807)\n    1\n",
+     none,2],
+    ["fold-does-not-inherit-initial-range",
+     "fn main(n)\n    let a=send(0,65)\n    let total=for i in 0..4 with s=1\n        s*65536\n    1\n",
+     none,2],
+    ["empty-fold-unknown-result",
+     "fn main(n)\n    let a=send(0,65)\n    let total=for i in 1..1 with s=9223372036854775807\n        1\n    let x=total+1\n    1\n",
+     none,2],
+    ["call-result-not-last-argument",
+     "fn high(x)\n    9223372036854775807\nfn main(n)\n    let a=send(0,65)\n    let b=high(1)+1\n    1\n",
+     none,2],
+    ["record-field-not-last-argument",
+     "struct Pair\n    left: int\n    right: int\nfn main(n)\n    let a=send(0,65)\n    let p=Pair(9223372036854775807,1)\n    let b=p.left+1\n    1\n",
+     none,2]
+  ];
+  for (const [name,src,input,exit] of proofCases) {
+    const r=invoke(compile(src),input);
+    assert.equal(r.exit,exit,name+": "+r.error);
+    assert.deepEqual(r.output,exit===0 ? Buffer.from("A"):none,name);
+    assert.equal(r.error.length,0,name);
+    nativeCheck(src,input,r,name);
+  }
+  console.log("PASS proof lifetime cases:",proofCases.length);
   // Mutate small portable sources without executing the resulting programs.
   // Both compilers should either accept a valid program or reject without
   // emitting even a partial executable. This corpus is deterministic.

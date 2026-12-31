@@ -582,6 +582,12 @@ fn slice_call(op)
     three(32, 29, 132)
 
 fn binary(op)
+    if get(119)*((op==43)+(op==45)+(op==42))
+        byte(124+(op==45)+2*(op==42))
+    else
+        wasm_checked_binary(op)
+
+fn wasm_checked_binary(op)
     if op == 43
         two(16, 16)
     else

@@ -69,9 +69,9 @@ cp "$root/compiler/modules/generic.insi" other/compiler/modules/generic.insi
 mkdir -p other/compiler/{server,tools,targets}
 cp "$root/compiler/build-source" "$root/compiler/core.insi" other/compiler/
 cp "$root/compiler/server/build-source" other/compiler/server/
-cp "$root/compiler/tools/"{compact,shorten}.insi other/compiler/tools/
-cp "$root/compiler/targets/wasm.insi" other/compiler/targets/
-for recipe in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi; do
+cp "$root/compiler/tools/"{compact,shorten,project-wasm}.insi other/compiler/tools/
+cp "$root/compiler/targets/"{wasm,wasm-proof}.insi other/compiler/targets/
+for recipe in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten,project-wasm}.insi compiler/targets/wasm-proof.insi; do
     printf '\n// changed packer recipe\n' >> "other/$recipe"
     reject 'lock does not match' --package project/wasi.package --locked wasi.lock -o none
     cp "$root/$recipe" "other/$recipe"

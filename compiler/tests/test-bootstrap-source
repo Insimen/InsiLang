@@ -9,6 +9,9 @@ case $ic in /*) ;; *) ic=$PWD/$ic;; esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 build=$root/compiler/build-source
+"$ic" < "$root/compiler/tools/project-wasm.insi" > "$work/project"
+chmod 700 "$work/project"
+"$work/project" < "$root/compiler/core.insi" > "$work/wasm-core"
 reject() {
     local expected=$1 rc=0; shift
     "$@" > "$work/rejected" 2> "$work/error" || rc=$?
@@ -19,13 +22,13 @@ for target in insic-linux-x64 insic-arm64 insic.wasm insic.exe libinsi.so insic-
     case $target in
         insic-linux-x64) names=(x64 elf-x64 linux-x64);;
         insic-arm64) names=(arm64 elf-arm64 linux-android);;
-        insic.wasm) names=(wasm);;
+        insic.wasm) names=(wasm-proof wasm);;
         insic.exe) names=(x64 windows);;
         libinsi.so) names=(arm64 android-lib);;
         insic-macos.o) names=(arm64 apple macos);;
         insic-ios.o) names=(arm64 apple ios);;
     esac
-    { cat "$root/compiler/core.insi"; for n in "${names[@]}"; do cat "$root/compiler/targets/$n.insi"; done; } > "$work/raw"
+    { if [[ $target == insic.wasm ]]; then cat "$work/wasm-core"; else cat "$root/compiler/core.insi"; fi; for n in "${names[@]}"; do cat "$root/compiler/targets/$n.insi"; done; } > "$work/raw"
     "$build" "$target" "$ic" > "$work/unit"
     "$build" "$target" "$ic" | cmp - "$work/unit"
     bytes=$(wc -c < "$work/unit")
@@ -41,6 +44,21 @@ for target in insic-linux-x64 insic-arm64 insic.wasm insic.exe libinsi.so insic-
     grep -F "  $target" "$root/compiler/seeds/SHA256SUMS" | (cd "$work" && sha256sum --check --strict)
     printf '%s: raw=%s packed=%s headroom=%s\n' "$target" "$(wc -c < "$work/raw")" "$bytes" "$((65536-bytes))"
 done
+# Native lines remain parseable and projection preserves selected original bytes.
+printf 'fn main(n)\n// @wasm\n    3\n//|    4\n// @end-wasm\n' > "$work/project-input"
+printf 'fn main(n)\n    4\n' > "$work/project-expected"
+"$work/project" < "$work/project-input" | cmp - "$work/project-expected"
+printf 'fn main(n)\r\n// @wasm\r\n    3\r\n//|    4\r\n// @end-wasm\r\n' > "$work/project-input"
+printf 'fn main(n)\r\n    4\r\n' > "$work/project-expected"
+"$work/project" < "$work/project-input" | cmp - "$work/project-expected"
+printf '// @wasm\n// @wasm\n' > "$work/project-input"
+reject 'nested WASM source region' "$work/project" < "$work/project-input"
+printf '// @end-wasm\n' > "$work/project-input"
+reject 'unmatched WASM source region end' "$work/project" < "$work/project-input"
+printf '//|    4\n' > "$work/project-input"
+reject 'WASM replacement outside source region' "$work/project" < "$work/project-input"
+printf 'fn main(n)\n// @wasm\n//|    4\n' > "$work/project-input"
+reject 'unterminated WASM source region' "$work/project" < "$work/project-input"
 reject 'unsupported portable target' "$build" unknown "$ic"
 reject 'unsupported portable target' "$build" linux-x64 "$ic"
 reject 'not an executable file' "$build" insic.wasm "$work/missing"
@@ -49,9 +67,16 @@ fixture=$work/fixture
 mkdir -p "$fixture/compiler/"{server,tools,targets}
 cp "$build" "$root/compiler/core.insi" "$fixture/compiler/"
 cp "$root/compiler/server/build-source" "$fixture/compiler/server/"
-cp "$root/compiler/tools/"{compact,shorten}.insi "$fixture/compiler/tools/"
-cp "$root/compiler/targets/wasm.insi" "$fixture/compiler/targets/"
+cp "$root/compiler/tools/"{compact,shorten,project-wasm}.insi "$fixture/compiler/tools/"
+cp "$root/compiler/targets/"{wasm,wasm-proof}.insi "$fixture/compiler/targets/"
 "$build" insic.wasm "$ic" > "$work/wasm"
+printf '\n// @wasm\n' >> "$fixture/compiler/core.insi"
+reject 'WASM source projection failed' "$fixture/compiler/build-source" insic.wasm "$ic"
+cp "$root/compiler/core.insi" "$fixture/compiler/core.insi"
+mv "$fixture/compiler/targets/wasm-proof.insi" "$work/wasm-proof.saved"
+reject 'missing source' "$fixture/compiler/build-source" insic.wasm "$ic"
+mv "$work/wasm-proof.saved" "$fixture/compiler/targets/wasm-proof.insi"
+
 # Add a long comment to the backend rather than the nearly full frontend.
 raw=$(cat "$fixture/compiler/core.insi" "$fixture/compiler/targets/wasm.insi" | wc -c)
 padding=$((65536 - raw + 32))
@@ -65,6 +90,6 @@ reject 'identifier packing failed' "$fixture/compiler/build-source" insic.wasm "
 head -c 65537 /dev/zero > "$fixture/compiler/targets/wasm.insi"
 reject 'source exceeds portable input limit' "$fixture/compiler/build-source" insic.wasm "$ic"
 head -c 65537 /dev/zero > "$fixture/compiler/tools/compact.insi"
-cp "$root/compiler/targets/wasm.insi" "$fixture/compiler/targets/"
+cp "$root/compiler/targets/"{wasm,wasm-proof}.insi "$fixture/compiler/targets/"
 reject 'source exceeds portable input limit' "$fixture/compiler/build-source" insic.wasm "$ic"
 printf '%s\n' 'PASS: seven pinned portable artifacts, bounded snapshots, deterministic packing, and no partial output on refusal.'
