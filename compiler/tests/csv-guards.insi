@@ -1,0 +1,36 @@
+// Exercise caller-owned scratch boundaries, explicit negative statuses,
+// failed output copies and zero-byte output at the end of the buffer.
+fn csv_test_bounds(source: [byte],base)
+    let a=csv_record(source,0,-1)
+    let b=csv_record(source,0,65273)
+    let c=csv_record(source,0,base)
+    let d=csv_count(base)
+    let e=csv_next(base)
+    let f=csv_field_length(base,0)
+    let g=csv_field_length(base,2)
+    let h=csv_copy_field(source,base,0,-1)
+    let i=csv_copy_field(source,base,0,1048575)
+    let j=csv_write_field(source,1048576)
+    let k=csv_write_field("",1048576)
+    let l=csv_write_field("a",1048575)
+    (a==-1)*(b==-1)*(c==1)*(d==2)*(e==len(source))*(f==3)*(g==-1)*(h==-1)*(i==-1)*(j==-1)*(k==1048576)*(l==1048576)
+
+fn csv_test_descriptor(source: [byte],base)
+    let bad=put(base+10,2)
+    let refused=csv_copy_field(source,base,0,1)
+    let restored=put(base+10,3)
+    let written=csv_copy_field(source,base,0,2)
+    let rejected=csv_record(slice(source,0,2),0,base)
+    let stale=csv_count(base)
+    (refused==-2)*(written==5)*(rejected==-2)*(stale==-1)
+
+fn main(n)
+    let source=bytes(2,n-3)
+    let fill=for i in 0..12 with ignored=0
+        send(i,90)
+    let guard=put(65271,123)
+    let invalid=csv_write_field(bytes(n-1,1),1)
+    if invalid==-2 && csv_test_bounds(source,65272) && csv_test_descriptor(source,65272) && get(65271)==123
+        12
+    else
+        fail "CSV guard check failed."

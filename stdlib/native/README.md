@@ -5,7 +5,8 @@ Read [decimal ranges and line totals](decimal.md) without temporary arrays. Use
 or write a validated UTF-8 range. Convert [Gregorian dates](calendar.md) to and from
 Unix days and print them as YYYY-MM-DD. Use [UTC timestamps](utc.md) for signed
 epoch seconds, strict UTC text and checked second arithmetic. [Path helpers](path.md) extract names and
-extensions from either slash style without opening files.
+extensions from either slash style without opening files. [CSV records and field quoting](csv.md) read bounded
+quoted or plain fields and produce escaped CSV fields without opening files.
 
 The same modules work with [all compiler targets](../../compiler/targets/README.md),
 including WebAssembly. Use [binary integers](binary.md) for signed

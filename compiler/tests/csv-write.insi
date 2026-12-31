@@ -1,0 +1,7 @@
+fn main(n)
+    let status=csv_write_field(bytes(0,n),0)
+    if status<0
+        let a=write_int(copy8(0,"CSV-E"),0-status)
+        error(write_lf(a))
+    else
+        status
