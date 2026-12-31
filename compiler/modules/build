@@ -4,14 +4,30 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
+die() { printf 'module build: %s\n' "$*" >&2; exit 2; }
+# Shell command substitution strips trailing newlines, so it cannot carry
+# an exact filesystem identity. Read one NUL-terminated GNU realpath
+# result, and reject line breaks in both caller paths and resolved paths.
+path_text() {
+    [[ $1 != *$'\n'* && $1 != *$'\r'* ]] || die 'path contains a line break'
+}
+resolve_path() {
+    local destination=$1 mode=$2 input=$3 message=${4:-could not resolve filesystem path} exact
+    path_text "$input"
+    IFS= read -r -d '' exact < <(realpath "$mode" -z -- "$input") || die "$message"
+    path_text "$exact"
+    printf -v "$destination" '%s' "$exact"
+}
+
 # The launcher may have been opened before an atomic checkout replacement.
 # It does not run any compiler steps. Re-execute a private driver snapshot
 # instead, so the bytes used by Bash are the exact bytes in the lock. Hashing
 # the original pathname from an already-running interpreter is not sufficient.
 if [[ ${INSI_MODULE_DRIVER_SNAPSHOT-} != "$0" ]]; then
-    driver_origin=$(realpath -e -- "$0")
-    driver_stage=$(mktemp -d -- "${TMPDIR:-/tmp}/.insi-driver.XXXXXXXX")
-    driver_stage=$(cd -- "$driver_stage" && pwd -P)
+    resolve_path driver_origin -e "$0"
+    resolve_path temporary_root -e "${TMPDIR:-/tmp}"
+    [[ -d $temporary_root ]] || die 'temporary root is not a directory'
+    driver_stage=$(mktemp -d -- "${temporary_root%/}/.insi-driver.XXXXXXXX")
     trap 'rm -rf -- "$driver_stage"' EXIT
     cp -- "$driver_origin" "$driver_stage/build"
     chmod 400 -- "$driver_stage/build"
@@ -19,12 +35,15 @@ if [[ ${INSI_MODULE_DRIVER_SNAPSHOT-} != "$0" ]]; then
         exec bash -- "$driver_stage/build" "$@"
 fi
 driver=$0
+path_text "$driver"
 driver_stage=$(dirname -- "$driver")
 driver_origin=${INSI_MODULE_DRIVER_ORIGIN-}
+path_text "$driver_origin"
 unset INSI_MODULE_DRIVER_SNAPSHOT INSI_MODULE_DRIVER_ORIGIN
+resolve_path driver_exact -e "$driver"
 # Only the exact private launcher-created snapshot is eligible to execute.
 [[ $driver == /* && $(basename -- "$driver_stage") == .insi-driver.* &&
-    $(basename -- "$driver") == build && $(realpath -e -- "$driver") == "$driver" && $driver_origin == /* &&
+    $(basename -- "$driver") == build && "$driver_exact" == "$driver" && $driver_origin == /* &&
     ! -L $driver_stage && ! -L $driver &&
     $(stat -c '%u:%a' -- "$driver_stage") == "$UID:700" &&
     $(stat -c '%u:%a:%h' -- "$driver") == "$UID:400:1" ]] || {
@@ -52,7 +71,6 @@ usage() {
         '       build --package MANIFEST --write-lock -o NEW_LOCK' \
         'Positional sources: dependencies first, app last. Packages are ordered by explicit dependencies. Nothing is downloaded or overwritten.'
 }
-die() { printf 'module build: %s\n' "$*" >&2; exit 2; }
 target=linux-x64
 target_set=0
 out=
@@ -76,11 +94,16 @@ while (( $# )); do
 done
 [[ $target == linux-x64 || $target == wasi ]] || die "unsupported target: $target"
 [[ -n $out ]] || { usage >&2; exit 2; }
+path_text "$out"
 if [[ -n $package ]]; then
+    path_text "$package"
+    path_text "$lock"
     (( $# == 0 && target_set == 0 )) || die 'package manifest sets target and source files'
     [[ -z $lock || $write_lock == 0 ]] || die 'choose either --locked or --write-lock'
     [[ -f $package && -r $package ]] || die "not a readable manifest: $package"
     [[ -z $lock || ( -f $lock && -r $lock ) ]] || die "not a readable lock: $lock"
+    resolve_path manifest_exact -e "$package"
+    if [[ -n $lock ]]; then resolve_path lock_exact -e "$lock"; fi
 else
     [[ -z $lock && $write_lock == 0 ]] || die 'locking requires --package'
     (( $# >= 1 && $# <= 64 )) || { usage >&2; exit 2; }
@@ -89,9 +112,12 @@ fi
 [[ $(uname -sm) == 'Linux x86_64' ]] || die 'this build driver requires an x86-64 Linux host'
 [[ ! -e $out && ! -L $out ]] || die "output already exists: $out"
 here=$(dirname -- "$driver_origin")
-root=$(cd -- "$here/../.." && pwd -P)
-work=$(mktemp -d -- "$(dirname -- "$out")/.insi-modules.XXXXXXXX")
-work=$(cd -- "$work" && pwd -P)
+resolve_path root -e "$here/../.."
+resolve_path out_dir -e "$(dirname -- "$out")"
+[[ -d $out_dir && -n ${out##*/} ]] || die 'invalid output directory or filename'
+out=${out_dir%/}/${out##*/}
+[[ ! -e $out && ! -L $out ]] || die "output already exists: $out"
+work=$(mktemp -d -- "$out_dir/.insi-modules.XXXXXXXX")
 # Verify the decoded executable, not its hexadecimal text. A trusted checkout
 # is still required. Fixed manifest name; never execute a user-supplied seed.
 name=insic-linux-x64
@@ -105,9 +131,16 @@ ic="$work/$name"
 record=0
 if [[ -n $lock || $write_lock == 1 ]]; then record=1; fi
 digest() {
-    local data
-    data=$(sha256sum < "$1")
-    printf '%s' "${data%% *}"
+    local data hash
+    data=$(sha256sum < "$1") || die 'could not digest build input'
+    hash=${data%% *}
+    [[ $hash =~ ^[0-9a-f]{64}$ && $data == "$hash  -" ]] || die 'invalid build input digest'
+    printf '%s' "$hash"
+}
+lock_digest() {
+    local key=$1 path=$2 hash
+    hash=$(digest "$path") || die 'could not digest locked input'
+    printf '%s %s\n' "$key" "$hash"
 }
 # Snapshot trusted recipe inputs just as source files below. A lock covers the
 # bytes compiled, not a second read of an app file which might have changed.
@@ -117,9 +150,9 @@ cp -- "$here/generic.insi" "$work/generic.insi"
 paths=()
 if [[ -n $package ]]; then
     cp -- "$here/graph.insi" "$work/graph.insi"
-    package_dir=$(cd -- "$(dirname -- "$package")" && pwd -P)
+    resolve_path package_dir -e "$(dirname -- "$package")"
     package_dir=${package_dir%/}
-    head -c 16385 -- "$package" > "$work/package"
+    head -c 16385 -- "$manifest_exact" > "$work/package"
     (( $(wc -c < "$work/package") <= 16384 )) || die 'package manifest exceeds 16384 bytes'
     cp -- "$here/package.insi" "$work/package.insi"
     cat "$work/io.insi" "$work/package.insi" | "$ic" > "$work/read-package"
@@ -138,7 +171,7 @@ if [[ -n $package ]]; then
             target) target=$value ;;
             source|entry)
                 src=$package_dir/$value
-                canonical=$(realpath -e -- "$src") || die "missing package source: $value"
+                resolve_path canonical -e "$src" "missing package source: $value"
                 [[ $canonical == "$src" ]] || die "symlink in package source: $value"
                 paths+=("$value")
                 ;;
@@ -160,16 +193,19 @@ fi
 if (( record )); then
     {
         printf 'format 1\ntarget %s\n' "$target"
-        printf 'driver %s\n' "$(digest "$driver")"
-        printf 'package %s\ncompiler %s\n' "$(digest "$work/package")" "$(digest "$ic")"
-        printf 'parser %s\nresolver %s\nio %s\n' "$(digest "$work/package.insi")" \
-            "$(digest "$work/modules.insi")" "$(digest "$work/io.insi")"
-        printf 'generic %s\n' "$(digest "$work/generic.insi")"
-        printf 'graph %s\n' "$(digest "$work/graph.insi")"
+        lock_digest driver "$driver"
+        lock_digest package "$work/package"
+        lock_digest compiler "$ic"
+        lock_digest parser "$work/package.insi"
+        lock_digest resolver "$work/modules.insi"
+        lock_digest io "$work/io.insi"
+        lock_digest generic "$work/generic.insi"
+        lock_digest graph "$work/graph.insi"
         if [[ $target == wasi ]]; then
-            printf 'core %s\nwasm %s\n' "$(digest "$work/snapshot/compiler/core.insi")" "$(digest "$work/snapshot/compiler/targets/wasm.insi")"
+            lock_digest core "$work/snapshot/compiler/core.insi"
+            lock_digest wasm "$work/snapshot/compiler/targets/wasm.insi"
             for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten,project-wasm}.insi compiler/targets/wasm-proof.insi; do
-                printf 'recipe %s %s\n' "$file" "$(digest "$work/snapshot/$file")"
+                lock_digest "recipe $file" "$work/snapshot/$file"
             done
         fi
     } > "$work/new.lock"
@@ -194,9 +230,15 @@ lengths=()
 total=0
 : > "$work/bundle"
 for src in "$@"; do
+    path_text "$src"
     [[ -f $src && -r $src ]] || die "not a readable regular file: $src"
+    if [[ -z $package ]]; then
+        resolve_path source_exact -e "$src"
+    else
+        source_exact=$src
+    fi
     # Enforce the bound on a snapshot even when a file changes during reading.
-    head -c 65537 -- "$src" > "$work/part"
+    head -c 65537 -- "$source_exact" > "$work/part"
     n=$(wc -c < "$work/part")
     if (( total > 0 )); then
         last=$(tail -c 1 "$work/bundle" | od -An -tu1)
@@ -207,7 +249,10 @@ for src in "$@"; do
         index=${#starts[@]}
         entry=$((index + 1 == $#))
         package_role "$entry" "$work/part" || die "expected exactly one module (app only in entry) in package file: ${paths[index]}"
-        if (( record )); then printf '%s  %s\n' "$(digest "$work/part")" "${paths[index]}" >> "$work/new.lock"; fi
+        if (( record )); then
+            part_hash=$(digest "$work/part") || die 'could not digest locked source'
+            printf '%s  %s\n' "$part_hash" "${paths[index]}" >> "$work/new.lock"
+        fi
     fi
     starts+=("$total"); lengths+=("$n")
     cat -- "$work/part" >> "$work/bundle"
@@ -215,7 +260,7 @@ for src in "$@"; do
 done
 
 if [[ -n $lock ]]; then
-    head -c 32769 -- "$lock" > "$work/given.lock"
+    head -c 32769 -- "$lock_exact" > "$work/given.lock"
     cmp -s "$work/new.lock" "$work/given.lock" || die 'package lock does not match the manifest, source bytes or toolchain'
 fi
 
@@ -233,11 +278,12 @@ cache_verify() {
     done
     # Copy bounded snapshots; never link an executable directly to its entry.
     head -c 1048577 -- "$entry/program" > "$work/cached"
-    local size
+    local size hash
     size=$(wc -c < "$work/cached")
     (( size > 0 && size <= 1048576 )) || die 'cache artifact size is invalid'
     head -c 257 -- "$entry/record" > "$work/cache.record"
-    printf 'format 1\nkey %s\nsize %s\nprogram %s\n' "$cache_key" "$size" "$(digest "$work/cached")" > "$work/cache.expected"
+    hash=$(digest "$work/cached") || die 'could not digest cached artifact'
+    printf 'format 1\nkey %s\nsize %s\nprogram %s\n' "$cache_key" "$size" "$hash" > "$work/cache.expected"
     cmp -s "$work/cache.record" "$work/cache.expected" || die 'cache artifact digest or key mismatch'
 }
 publish_program() {
@@ -246,7 +292,7 @@ publish_program() {
     ln -T -- "$work/program" "$out" || die "could not create new output: $out"
 }
 cache_store() {
-    local size
+    local size hash
     size=$(wc -c < "$work/program")
     (( size > 0 && size <= 1048576 )) || die 'cache artifact size is invalid'
     # The cache and destination may be on different filesystems. Stage the
@@ -254,22 +300,29 @@ cache_store() {
     # publish the complete directory without replacing another writer.
     cache_stage=$(mktemp -d -- "$cache_root/.stage.XXXXXXXX")
     cp -- "$work/program" "$cache_stage/program"
-    printf 'format 1\nkey %s\nsize %s\nprogram %s\n' "$cache_key" "$size" "$(digest "$work/program")" > "$cache_stage/record"
+    cmp -s "$work/program" "$cache_stage/program" || die 'cache staging produced different program bytes'
+    hash=$(digest "$cache_stage/program") || die 'could not digest artifact for publication'
+    printf 'format 1\nkey %s\nsize %s\nprogram %s\n' "$cache_key" "$size" "$hash" > "$cache_stage/record"
     chmod 400 -- "$cache_stage/"{program,record}
     chmod 500 -- "$cache_stage"
     if mv -T --no-clobber -- "$cache_stage" "$cache_entry"; then :; else
         [[ -e $cache_entry || -L $cache_entry ]] || die 'could not publish cache entry'
     fi
-    if [[ ! -e $cache_stage ]]; then cache_stage=; fi
+    if [[ ! -e $cache_stage ]]; then
+        # The exact private staged bytes were verified before publication.
+        cache_stage=
+        return 0
+    fi
     # A concurrent publisher may win. Verify its bytes before returning a
     # success; a mismatch is corruption or a determinism failure, never a hit.
     cache_verify "$cache_entry"
     cmp -s "$work/program" "$work/cached" || die 'cache publication produced different program bytes'
 }
 if [[ -n $cache ]]; then
-    [[ $cache != *$'\n'* && $cache != *$'\r'* ]] || die 'invalid cache directory'
-    cache_path=$(realpath -s -- "$cache") || die 'invalid cache directory'
-    [[ -d $cache_path && $(realpath -e -- "$cache") == "$cache_path" ]] ||
+    path_text "$cache"
+    resolve_path cache_path -s "$cache"
+    resolve_path cache_exact -e "$cache"
+    [[ -d $cache_path && $cache_exact == "$cache_path" ]] ||
         die 'cache must be an existing private directory (no symlink components)'
     # chdir requires a directory. Open its stable "." instead of following
     # the original path again (which may have been renamed in the meantime).
@@ -277,9 +330,11 @@ if [[ -n $cache ]]; then
     exec {cache_fd}<.
     popd >/dev/null || die 'could not restore working directory'
     cache_root=/proc/$$/fd/$cache_fd
+    resolve_path cache_pinned -e "$cache_root"
+    [[ $cache_pinned == "$cache_path" ]] || die 'cache directory changed before it could be pinned'
     [[ -d $cache_root && $(stat -Lc '%u:%a' -- "$cache_root") == "$UID:700" ]] ||
         die 'cache directory must be owned by the caller with mode 700'
-    cache_key=$(digest "$work/new.lock")
+    cache_key=$(digest "$work/new.lock") || die 'could not digest package cache key'
     cache_entry=$cache_root/v1-$cache_key
     if [[ -e $cache_entry || -L $cache_entry ]]; then
         cache_verify "$cache_entry"

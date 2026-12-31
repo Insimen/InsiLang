@@ -391,7 +391,10 @@ The lock contains no absolute paths and the same tracked inputs produce
 identical output after moving the package directory. Edits to content, target,
 toolchain inputs, or even manifest formatting require a new lock. Think of
 it as a checksum of selected inputs in a trusted checkout, not a signature
-or a security sandbox. There is no network, installation, registry,
+or a security sandbox. The host driver refuses line breaks in input,
+output, temporary and resolved filesystem paths rather than silently
+normalizing them. A failed or malformed digest also refuses publication.
+There is no network, installation, registry,
 transitive dependency solver, version selection or package publishing.
 ### Reuse a successful locked build
 
@@ -439,7 +442,7 @@ is never considered a hit. The cache reuses complete successful package
 artifacts, not partially compiled modules; an actual changed package
 must still compile. The [cache conformance test](test-cache) covers
 both targets, changed inputs, corrupt entries, relocation, checkout
-replacement, and concurrent publication.
+replacement, exact path identity, failed digests, and concurrent publication.
 
 A parser error retains `PKG <code> <line>` plus the manifest location:
 

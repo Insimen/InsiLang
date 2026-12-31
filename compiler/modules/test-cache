@@ -45,6 +45,48 @@ reject 'cache requires a locked package' --package "$package" --write-lock --cac
 reject 'mode 700' --package "$package" --locked inputs.lock --cache nonprivate -o refused
 ln -s cache symbolic
 reject 'no symlink components' --package "$package" --locked inputs.lock --cache symbolic//. -o refused
+# Command substitution used to strip the trailing LF in a symlink's
+# resolved target, making a forbidden alias appear identical to its name.
+# Reject raw and resolved CR/LF paths across every path identity boundary.
+for label in lf cr; do
+    if [[ $label == lf ]]; then mark=$'\n'; else mark=$'\r'; fi
+    odd=path-$label$mark
+    alias=path-$label
+    mkdir -m 700 "$odd"
+    ln -s "$odd" "$alias"
+    reject 'path contains a line break' --package "$package" --locked inputs.lock --cache "$odd" -o refused
+    reject 'path contains a line break' --package "$package" --locked inputs.lock --cache "$alias" -o refused
+    reject 'path contains a line break' --package "$package" --locked inputs.lock --cache cache -o "$alias/refused"
+    reject 'path contains a line break' --package "$package" --locked inputs.lock --cache cache -o "refused$mark"
+    [[ ! -e refused$mark && ! -L refused$mark && -z $(find "$odd" -mindepth 1 -print -quit) ]]
+    TMPDIR="$odd" reject 'path contains a line break' --package "$package" --locked inputs.lock -o refused
+    TMPDIR="$alias" reject 'path contains a line break' --package "$package" --locked inputs.lock -o refused
+    [[ -z $(find "$odd" -mindepth 1 -print -quit) ]]
+    cp "$package" "project/manifest$mark"
+    ln -s "manifest$mark" "project/manifest-$label"
+    reject 'path contains a line break' --package "project/manifest$mark" --locked inputs.lock --cache cache -o refused
+    reject 'path contains a line break' --package "project/manifest-$label" --locked inputs.lock --cache cache -o refused
+    cp inputs.lock "lock$mark"
+    ln -s "lock$mark" "lock-$label"
+    reject 'path contains a line break' --package "$package" --locked "lock$mark" --cache cache -o refused
+    reject 'path contains a line break' --package "$package" --locked "lock-$label" --cache cache -o refused
+    mv moved/number.insi "moved/number.insi$mark"
+    ln -s "number.insi$mark" moved/number.insi
+    reject 'path contains a line break' --package moved/insi.package --locked inputs.lock --cache cache -o refused
+    reject 'path contains a line break' -o refused "moved/number.insi$mark" moved/app.insi
+    reject 'path contains a line break' -o refused moved/number.insi moved/app.insi
+    rm moved/number.insi
+    mv "moved/number.insi$mark" moved/number.insi
+    cp "$build" "driver$mark"
+    chmod 700 "driver$mark"
+    ln -s "driver$mark" "driver-$label"
+    original_driver=$build
+    build=$work/driver$mark
+    reject 'path contains a line break' --package "$package" --locked inputs.lock --cache cache -o refused
+    build=$work/driver-$label
+    reject 'path contains a line break' --package "$package" --locked inputs.lock --cache cache -o refused
+    build=$original_driver
+done
 # Full lock verification occurs BEFORE lookup; stale input/toolchain cannot hit.
 sed 's/+ 42/+ 43/' project/number.insi > moved/number.insi
 reject 'lock does not match' --package moved/insi.package --locked inputs.lock --cache cache -o refused
@@ -128,6 +170,42 @@ cmp uncached.wasm cold.wasm; cmp cold.wasm warm.wasm
 [[ $(stat -c '%a' warm.wasm) == 600 ]]
 grep -Fq 'cache hit' wasi.log
 [[ $(find cache -maxdepth 1 -type d -name 'v1-*' | wc -l) == 3 ]]
+# Fail a single hash operation with a synthetic, process-local utility.
+# An invalid digest must never be formatted as an empty/forged lock row,
+# used as a key, or published as a new cache entry.
+mkdir -m 700 hash-shim hash-failure-cache
+real_sha=$(command -v sha256sum)
+cat > hash-shim/sha256sum <<'SHIM'
+#!/usr/bin/env bash
+input=$(readlink /proc/$$/fd/0 || :)
+if [[ $input == $INSI_HASH_PATTERN ]]; then
+    if [[ $INSI_HASH_MODE == fail ]]; then exit 1; fi
+    printf '%s\n' 'malformed  -'
+    exit 0
+fi
+exec "$INSI_REAL_SHA" "$@"
+SHIM
+chmod 700 hash-shim/sha256sum
+shim_path=$work/hash-shim:$PATH
+for pattern in '*/snapshot/compiler/targets/wasm.insi' '*/part' '*/.insi-driver.*/build'; do
+    for mode in fail malformed; do
+        PATH="$shim_path" INSI_REAL_SHA="$real_sha" INSI_HASH_PATTERN="$pattern" INSI_HASH_MODE="$mode" \
+            reject 'digest' --package project/wasi.package --write-lock -o refused
+        PATH="$shim_path" INSI_REAL_SHA="$real_sha" INSI_HASH_PATTERN="$pattern" INSI_HASH_MODE="$mode" \
+            reject 'digest' --package project/wasi.package --locked wasi.lock --cache hash-failure-cache -o refused
+        [[ -z $(find hash-failure-cache -mindepth 1 -print -quit) ]]
+    done
+done
+for pattern in '*/new.lock' '*/.stage.*/program'; do
+    PATH="$shim_path" INSI_REAL_SHA="$real_sha" INSI_HASH_PATTERN="$pattern" INSI_HASH_MODE=fail \
+        reject 'digest' --package project/wasi.package --locked wasi.lock --cache hash-failure-cache -o refused
+    [[ -z $(find hash-failure-cache -mindepth 1 -print -quit) ]]
+done
+# A transient read/hash failure on an existing entry is a refusal, not
+# a cache hit or silently rebuilt output; the valid entry is unchanged.
+PATH="$shim_path" INSI_REAL_SHA="$real_sha" INSI_HASH_PATTERN='*/cached' INSI_HASH_MODE=fail \
+    reject 'digest' --package project/wasi.package --locked wasi.lock --cache cache -o refused
+cmp uncached.wasm cold.wasm
 # Independent concurrent builders publish exactly one valid entry.
 "$build" --package project/wasi.package --locked wasi.lock --cache race-cache -o race-a.wasm 2>race-a.log &
 a=$!
@@ -201,4 +279,4 @@ mkdir -m 700 dir-link
 ln -s "$work/$entry" dir-link/v1-"$key"
 reject 'not private' --package "$package" --locked inputs.lock --cache dir-link -o refused
 [[ ! -e refused && -z $(find . \( -name '.insi-modules.*' -o -name '.insi-driver.*' -o -name '.stage.*' \) -print -quit) ]]
-printf '%s\n' 'PASS: exact locked native/WASI cache, source/toolchain invalidation, driver snapshots, relocation, bounded integrity, no overwrite and concurrent publication.'
+printf '%s\n' 'PASS: exact locked native/WASI cache, source/toolchain invalidation, driver snapshots, exact paths, failed digests, relocation, bounded integrity, no overwrite and concurrent publication.'
