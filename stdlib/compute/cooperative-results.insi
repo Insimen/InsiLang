@@ -1,0 +1,145 @@
+// Optional single-dispatcher task result mailbox, built over cooperative.insi.
+// Header: marker, scheduler base, capacity. Two words per task: token, value.
+// Any signed scalar value is valid. Status is separate from result payload.
+
+fn coop_result_words(capacity)
+    if capacity<1 || capacity>256
+        -1
+    else
+        3+2*capacity
+
+fn coop_result_fits(base,capacity)
+    if capacity<1 || capacity>256
+        0
+    else
+        (base>=0)*(base<=65536-3-2*capacity)
+
+fn coop_result_disjoint(base,scheduler,capacity)
+    (base+3+2*capacity<=scheduler)+(scheduler+5+3*capacity<=base)
+
+fn coop_result_row(base,token)
+    base+3+2*(token%256)
+
+fn coop_result_clear(row)
+    let tag=put(row,0)
+    put(row+1,0)
+
+fn coop_result_init_rows(base,scheduler,capacity)
+    let rows=for index in 0..capacity with ignored=0
+        coop_result_clear(base+3+2*index)
+    let marker=put(base,1129468756)
+    let owner=put(base+1,scheduler)
+    let count=put(base+2,capacity)
+    1
+
+// Initialize a fresh region bound to one existing scheduler. The two
+// regions must be disjoint. Reinitialization rejects a nonzero marker.
+fn coop_result_init(base,scheduler)
+    if coop_valid(scheduler)==0
+        -1
+    else
+        let capacity=get(scheduler+1)
+        if coop_result_fits(base,capacity)==0
+            -1
+        else
+            if coop_result_disjoint(base,scheduler,capacity)==0 || get(base)!=0
+                -1
+            else
+                coop_result_init_rows(base,scheduler,capacity)
+
+fn coop_result_valid(base)
+    if base<0 || base>65533
+        0
+    else
+        if get(base)!=1129468756
+            0
+        else
+            let scheduler=get(base+1)
+            let capacity=get(base+2)
+            if coop_valid(scheduler)==0 || coop_result_fits(base,capacity)==0
+                0
+            else
+                (get(scheduler+1)==capacity)*(coop_result_disjoint(base,scheduler,capacity)==1)
+
+// A result exists only for its exact live completed task token.
+fn coop_result_status(base,token)
+    if coop_result_valid(base)==0
+        -1
+    else
+        let state=coop_state(get(base+1),token)
+        if state<0
+            -1
+        else
+            if state!=5
+                0
+            else
+                get(coop_result_row(base,token))==token
+
+// Running -> completed and publish the value together in the serial
+// dispatcher. Failed transitions cannot overwrite an existing result.
+fn coop_result_complete(base,token,value)
+    if coop_result_valid(base)==0
+        -1
+    else
+        let scheduler=get(base+1)
+        if coop_complete(scheduler,token)!=1
+            -1
+        else
+            let row=coop_result_row(base,token)
+            let tag=put(row,token)
+            let saved=put(row+1,value)
+            1
+
+fn coop_result_output_ok(base,out)
+    if out<0 || out>65535
+        0
+    else
+        let scheduler=get(base+1)
+        let capacity=get(base+2)
+        let outside_mail=(out<base)+(out>=base+3+2*capacity)
+        let outside_tasks=(out<scheduler)+(out>=scheduler+5+3*capacity)
+        outside_mail*outside_tasks
+
+fn coop_result_transfer(base,token,out,consume)
+    if coop_result_valid(base)==0
+        -1
+    else
+        if coop_result_output_ok(base,out)==0
+            -1
+        else
+            let status=coop_result_status(base,token)
+            if status!=1
+                status
+            else
+                let row=coop_result_row(base,token)
+                let copied=put(out,get(row+1))
+                if consume
+                    let cleared=coop_result_clear(row)
+                    1
+                else
+                    1
+
+// Return 1 and write caller slot, 0 if no result, or -1 for invalid
+// token/table/slot. Zero or -1 leave the output and mailbox untouched.
+fn coop_result_copy(base,token,out)
+    coop_result_transfer(base,token,out,0)
+
+fn coop_result_take(base,token,out)
+    coop_result_transfer(base,token,out,1)
+
+// Coordinated reaping protects an unread result unless discard is 1.
+// Terminal tasks completed through the plain scheduler or cancelled
+// have no result. Old row metadata is cleared on successful reaping.
+fn coop_result_reap(base,token,discard)
+    if coop_result_valid(base)==0 || discard<0 || discard>1
+        -1
+    else
+        let status=coop_result_status(base,token)
+        if status<0 || status==1 && discard==0
+            -1
+        else
+            if coop_reap(get(base+1),token)!=1
+                -1
+            else
+                let cleared=coop_result_clear(coop_result_row(base,token))
+                1

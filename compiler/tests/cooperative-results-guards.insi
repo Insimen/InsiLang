@@ -1,0 +1,23 @@
+// Highest result row ends at scalar slot 65535.
+fn cr_guard(n)
+    let first=put(773,111)
+    let boundary=put(65020,222)
+    let scheduler=coop_init(0,256)
+    let box=coop_result_init(65021,0)
+    let all=for i in 0..256 with acc=0
+        coop_spawn(0)
+    let dispatched=for i in 0..255 with acc=0
+        coop_complete(0,coop_next(0))
+    let active=coop_next(0)
+    let published=coop_result_complete(65021,active,9223372036854775807)
+    let bad=coop_result_take(65021,active,65535)
+    let kept=coop_result_status(65021,active)
+    let got=coop_result_take(65021,active,65020)
+    let reaped=coop_result_reap(65021,active,0)
+    (scheduler==1)*(box==1)*(all==511)*(active==511)*(published==1)*(bad==-1)*(kept==1)*(got==1)*(get(65020)==9223372036854775807)*(reaped==1)*(get(773)==111)
+
+fn main(n)
+    if cr_guard(n)
+        write_byte(0,65)
+    else
+        fail "Task result guard failed."
