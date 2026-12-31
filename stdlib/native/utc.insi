@@ -1,0 +1,86 @@
+// Whole POSIX seconds and proleptic Gregorian UTC, years 1..9999.
+// Requires native/io and native/calendar. No clock or timezone access.
+// -62135596801 is the invalid-epoch sentinel, outside the supported range.
+
+fn utc_epoch_valid(seconds)
+    (seconds>=-62135596800)*(seconds<=253402300799)
+
+fn utc_datetime_valid(year,month,day,hour,minute,second)
+    date_valid(year,month,day)*(hour>=0)*(hour<24)*(minute>=0)*(minute<60)*(second>=0)*(second<60)
+
+fn utc_to_epoch(year,month,day,hour,minute,second)
+    if utc_datetime_valid(year,month,day,hour,minute,second)
+        86400*days_from_civil(year,month,day)+3600*hour+60*minute+second
+    else
+        -62135596801
+
+// Only call with a supported epoch value. Signed division truncates toward
+// zero; subtract one when the negative remainder is nonzero.
+fn utc_floor_day(seconds)
+    let day=seconds/86400
+    day-(seconds<0)*(seconds-day*86400!=0)
+
+fn utc_from_epoch(seconds) -> [int] owned
+    if utc_epoch_valid(seconds)
+        let day=utc_floor_day(seconds)
+        let date=civil_from_days(day)
+        let clock=seconds-86400*day
+        [at(date,0),at(date,1),at(date,2),clock/3600,(clock/60)%60,clock%60]
+    else
+        fail "UTC epoch outside supported dates."
+
+// Check delta before adding, including the signed integer endpoints.
+fn utc_shift(seconds,delta)
+    if utc_epoch_valid(seconds)
+        if delta < -62135596800-seconds || delta > 253402300799-seconds
+            -62135596801
+        else
+            seconds+delta
+    else
+        -62135596801
+
+fn utc_pair_read(text: [byte],start)
+    let a=at(text,start)-48
+    let b=at(text,start+1)-48
+    if (a<0)+(a>9)+(b<0)+(b>9)
+        -1
+    else
+        10*a+b
+
+fn utc_parse_fields(text: [byte])
+    let century=utc_pair_read(text,0)
+    let year=utc_pair_read(text,2)
+    if century<0 || year<0
+        -62135596801
+    else
+        utc_to_epoch(100*century+year,utc_pair_read(text,5),utc_pair_read(text,8),utc_pair_read(text,11),utc_pair_read(text,14),utc_pair_read(text,17))
+
+// Exactly 20 ASCII bytes YYYY-MM-DDTHH:mm:ssZ. No fractional seconds,
+// numeric offsets, lowercase separators, whitespace or leap seconds.
+fn utc_parse(text: [byte])
+    if len(text)!=20
+        -62135596801
+    else
+        if (at(text,4)!=45)+(at(text,7)!=45)+(at(text,10)!=84)+(at(text,13)!=58)+(at(text,16)!=58)+(at(text,19)!=90)
+            -62135596801
+        else
+            utc_parse_fields(text)
+
+// Writers reject invalid source or output bounds before the first byte.
+// On success return index+20; on rejection return -1, without output.
+fn utc_write(index,year,month,day,hour,minute,second)
+    if index<0 || index>1048576-20 || utc_datetime_valid(year,month,day,hour,minute,second)==0
+        -1
+    else
+        let date=write_date(index,year,month,day)
+        let h=calendar_pair(write_byte(date,84),hour)
+        let m=calendar_pair(write_byte(h,58),minute)
+        let s=calendar_pair(write_byte(m,58),second)
+        write_byte(s,90)
+
+fn utc_write_epoch(index,seconds)
+    if index<0 || index>1048576-20 || utc_epoch_valid(seconds)==0
+        -1
+    else
+        let date=utc_from_epoch(seconds)
+        utc_write(index,at(date,0),at(date,1),at(date,2),at(date,3),at(date,4),at(date,5))

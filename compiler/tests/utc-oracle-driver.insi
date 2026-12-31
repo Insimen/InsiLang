@@ -1,0 +1,70 @@
+// Each input uses a fresh process/instance. The oracle checks exact bytes.
+fn utc_show(seconds)
+    let first=write_lf(write_int(0,seconds))
+    if utc_epoch_valid(seconds)
+        let date=utc_from_epoch(seconds)
+        let owned=move date
+        let line=write_lf(write_ints(first,owned))
+        let stamp=write_lf(utc_write_epoch(line,seconds))
+        let raw=utc_write(stamp,at(owned,0),at(owned,1),at(owned,2),at(owned,3),at(owned,4),at(owned,5))
+        if utc_to_epoch(at(owned,0),at(owned,1),at(owned,2),at(owned,3),at(owned,4),at(owned,5))==seconds
+            write_lf(raw)
+        else
+            fail "UTC roundtrip mismatch."
+    else
+        first
+
+fn utc_input_civil(data: [byte])
+    utc_show(utc_to_epoch(read_i64_be(data,1),read_i64_be(data,9),read_i64_be(data,17),read_i64_be(data,25),read_i64_be(data,33),read_i64_be(data,41)))
+
+fn utc_input_epoch(seconds)
+    if utc_epoch_valid(seconds)
+        utc_show(seconds)
+    else
+        utc_show(-62135596801)
+
+fn utc_test_guards(n)
+    let fill=for i in 0..24 with ignored=0
+        send(i,81)
+    let a=utc_write(-1,2024,2,29,23,59,59)
+    let b=utc_write(1048557,2024,2,29,23,59,59)
+    let c=utc_write(2,1900,2,29,0,0,0)
+    let d=utc_write(2,2024,2,29,24,0,0)
+    let e=utc_write_epoch(-1,0)
+    let f=utc_write_epoch(1048557,0)
+    let g=utc_write_epoch(2,-62135596801)
+    let h=utc_write_epoch(2,253402300800)
+    if (a==-1)*(b==-1)*(c==-1)*(d==-1)*(e==-1)*(f==-1)*(g==-1)*(h==-1)
+        24
+    else
+        fail "UTC writer guard failed."
+
+fn utc_mode(data: [byte],mode)
+    if mode==84
+        utc_show(utc_parse(slice(data,1,len(data)-1)))
+    else
+        if mode==67 && len(data)==49
+            utc_input_civil(data)
+        else
+            if mode==69 && len(data)==9
+                utc_input_epoch(read_i64_be(data,1))
+            else
+                if mode==83 && len(data)==17
+                    utc_show(utc_shift(read_i64_be(data,1),read_i64_be(data,9)))
+                else
+                    if mode==70 && len(data)==9
+                        len(utc_from_epoch(read_i64_be(data,1)))
+                    else
+                        if mode==71
+                            utc_test_guards(len(data))
+                        else
+                            if mode==72
+                                utc_write_epoch(1048556,0)
+                            else
+                                fail "Invalid UTC oracle input."
+
+fn main(n)
+    if n>0
+        utc_mode(bytes(0,n),read(0))
+    else
+        fail "Invalid UTC oracle input."
