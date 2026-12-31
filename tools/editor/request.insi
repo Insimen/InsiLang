@@ -9,7 +9,8 @@ fn ed_initialize_result(id: [byte])
     let f = write_bytes(ed_key(e, "openClose"), "true")
     let g = write_bytes(ed_next_key(f, "change"), "1}")
     let h = write_bytes(ed_next_key(g, "documentSymbolProvider"), "true")
-    write_bytes(h, "}}}")
+    let i = write_bytes(ed_next_key(h, "foldingRangeProvider"), "true")
+    write_bytes(i, "}}}")
 
 fn ed_error(id: [byte], code, message: [byte])
     let a = ed_response(write_lf(write_bytes(0, "reply")), id)
@@ -145,15 +146,16 @@ fn ed_notification(method, params, phase, old: [byte], version)
                     else
                         ed_noop(0)
 
-// A symbol query can only use the single already retained editor buffer.
-fn ed_symbols(params, old: [byte], id: [byte])
+// Outline queries can only use the single already retained editor buffer.
+// The mode is a trusted literal from request dispatch, not client text.
+fn ed_outline(params, old: [byte], id: [byte], mode: [byte])
     let doc = json_key(params, "textDocument")
     let uri = json_key(doc, "uri")
     if (json_kind(params) != 7) + (json_kind(doc) != 7) + (json_count(doc) != 1) + (ed_uri_ok(uri) == 0)
         ed_error(id, -32602, "Expected the open document URI.")
     else
         if ed_uri_same(json_raw(uri), old)
-            let a = write_lf(write_bytes(0, "symbols"))
+            let a = write_lf(write_bytes(0, mode))
             write_lf(write_bytes(a, id))
         else
             ed_error(id, -32602, "Document is not open.")
@@ -187,9 +189,12 @@ fn ed_request(root, phase, old: [byte], version)
                             write_bytes(ed_next_key(a, "result"), "null}")
                         else
                             if json_equals(method, "textDocument/documentSymbol") * (phase == 1)
-                                ed_symbols(params, old, json_raw(id))
+                                ed_outline(params, old, json_raw(id), "symbols")
                             else
-                                ed_error(json_raw(id), -32601, "Method not supported.")
+                                if json_equals(method, "textDocument/foldingRange") * (phase == 1)
+                                    ed_outline(params, old, json_raw(id), "folding")
+                                else
+                                    ed_error(json_raw(id), -32601, "Method not supported.")
 
 fn main(n)
     let data = bytes(0, n)

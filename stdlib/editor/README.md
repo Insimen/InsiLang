@@ -7,7 +7,8 @@ stream I/O or a JSON parser. To verify the body as JSON, use the existing
 [JSON parser](../json/README.md) separately.
 
 The separate [local editor adapter](../../tools/editor/README.md) provides
-diagnostics and document symbols and uses these helpers for a single-buffer native stdio lifecycle.
+diagnostics, document symbols and line-only folding ranges, using these
+helpers for a single-buffer native stdio lifecycle.
 
 ## API
 

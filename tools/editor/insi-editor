@@ -91,10 +91,10 @@ while read_header; do
             frame_output
             version=$((next+1)); uri=$next_uri
             ;;
-        symbols)
-            IFS= read -r ident <&3 || die 'missing symbol request id'
+        symbols|folding)
+            IFS= read -r ident <&3 || die 'missing outline request id'
             [[ -n $ident && -f $work/document ]] || die 'missing retained document'
-            { printf '%s\n' "$ident"; cat "$work/document"; } | timeout 10 "$work/symbols" > "$work/response" || die 'document symbols refused'
+            { printf '%s\n%s\n' "$operation" "$ident"; cat "$work/document"; } | timeout 10 "$work/symbols" > "$work/response" || die 'document outline refused'
             frame_output
             ;;
         noop) ;;

@@ -1,12 +1,13 @@
-# Local editor diagnostics and document symbols
+# Local editor diagnostics, symbols and folding
 
 `insi-editor` is a deliberately small, local stdio adapter for a trusted
 portable InsiLang compiler. It accepts Language Server Protocol (LSP)
 messages from one editor connection and publishes direct compiler
 syntax/name/type diagnostics for **one open document**, using full-text
-changes. It also returns a read-only lexical declaration outline for that
-same buffer. It does not require or start a network service. This is not a
-complete language server or a published editor extension.
+changes. It also returns a read-only lexical declaration outline and
+line-only folding ranges for that same buffer. It does not require or
+start a network service. This is not a complete language server or a
+published editor extension.
 
 ## Run locally
 
@@ -29,17 +30,18 @@ an opaque JSON string, never a filesystem path. No file referenced by the
 editor is opened, written, or read by the adapter.
 
 The adapter advertises default UTF-16 positions, full-text synchronization
-(`openClose: true`, `change: 1`) and `documentSymbolProvider: true`.
-It accepts a client that offers UTF-16 or omits the optional encoding list; an explicit list
-without UTF-16 is rejected. The supported lifecycle is:
+(`openClose: true`, `change: 1`), `documentSymbolProvider: true` and
+`foldingRangeProvider: true`. It accepts a client that offers UTF-16 or
+omits the optional encoding list; an explicit list without UTF-16 is
+rejected. The supported lifecycle is:
 
 * `initialize` with capabilities, then `initialized`;
 * `textDocument/didOpen` for one InsiLang buffer, version 0 or higher;
 * `textDocument/didChange` with one full-text change and a strictly newer
   version; stale/equal versions and notifications for other buffers are
   ignored without publishing or replacing the current document;
-* `textDocument/documentSymbol` returns declarations from the currently
-  accepted version of the open buffer; other URIs are rejected;
+* `textDocument/documentSymbol` and `textDocument/foldingRange` use the
+  currently accepted version of the open buffer; other URIs are rejected;
 * `textDocument/didClose` clears diagnostics and releases the current
   buffer; a subsequent open starts a new version history;
 * `shutdown` responds with `null`, followed by `exit`.
@@ -82,15 +84,50 @@ of later declaration headers.
 Both ranges use zero-based UTF-16 code-unit positions. LF and CRLF are
 recognized as line endings; lone CR is recovered as an editor line break
 even though the direct compiler rejects it. UTF-8 is validated once, then
-the source is scanned linearly. The symbol worker receives only the
-already retained buffer and an opaque validated request ID; it never
-opens an editor-supplied path or invokes the compiler. Wrong or closed
+the source is scanned linearly. The outline worker receives only a
+dispatch-selected mode, the already retained buffer and an opaque
+validated request ID; it never opens an editor-supplied path or invokes
+the compiler. Wrong or closed
 documents return a parameter error. Empty or comment-only buffers return
 an empty array. More than 180 recognized declarations returns an explicit
-bounded error, never a truncated symbol list. This leaves the entire
-response below the existing 49,152-byte frame cap even with maximum
-identifier, position and request-ID sizes. No additional cache, file
+bounded error, never a truncated list. This leaves the entire response
+below the existing 49,152-byte frame cap even with maximum identifier,
+position and request-ID sizes. No additional cache, file
 index, workspace scan, or background worker is used.
+
+## Folding declaration bodies
+
+A `textDocument/foldingRange` request uses the **same lexical declaration
+scanner** and retained document as the symbol request. It returns a flat
+array of LSP `FoldingRange` records in source order. Each range contains
+only zero-based `startLine` and `endLine`: the declaration header line
+through the last significant indented body line. The header remains the
+fold's visible start. A declaration with no significant body, or whose
+range occupies only one line, contributes no fold. Trailing blank and
+standalone comment lines are excluded. Lines inside a body may contain
+other indentation or comments, but there are no separate nested-block,
+comment, import-list, or arbitrary region folds.
+
+For example, the following buffer has one range from line 0 to line 2:
+
+```insi
+fn main(n)
+    let value = n + 1
+    value
+```
+
+```json
+[{"startLine":0,"endLine":2}]
+```
+
+Character fields, a folding kind and collapsed text are not supplied;
+line-only ranges are suitable for clients that prefer line-only folding.
+The local 180-declaration limit applies before one-line declarations are
+filtered, so an excessive document yields the same explicit bounded error
+rather than a partial list. Client range-limit hints do not change this
+fixed local bound. Wrong or closed URIs return a parameter error, and
+stale document notifications cannot change the returned ranges. Folding
+does not invoke the compiler, discover files, or maintain another index.
 
 ## Diagnostic meaning and resource limits
 
@@ -109,8 +146,9 @@ cursor that splits Unicode/CRLF is rejected, not rounded or guessed.
 The native launcher performs only bounded stdio transport, compilation
 and temporary-file orchestration. Request parsing, URI comparison,
 initialization capabilities, synchronization/state admission decisions,
-version checks, lexical symbol scanning, JSON response generation,
-compiler diagnostic parsing and UTF-16 position conversion run in pure
+version checks, shared lexical symbol/folding scanning, JSON response
+generation, compiler diagnostic parsing and UTF-16 position conversion
+run in pure
 InsiLang modules. The editor phase,
 current URI token and version are retained by the launcher between worker
 invocations. No untrusted content is evaluated by the shell.
@@ -119,8 +157,9 @@ Limits: one session, one active buffer, 1,024-byte frame headers, 49,152-byte
 frame body, 32,768-byte encoded JSON source-text content (before decoding),
 1,024-byte raw URI/ID string tokens, signed 32-bit request integer IDs,
 nonnegative signed 32-bit document versions, 4,096 JSON scratch slots,
-at most 4,096 bytes of compiler diagnostics, and at most 180 lexical
-document symbols. The trusted compiler is invoked with a 10-second wall-clock limit per document. Inputs exceeding
+at most 4,096 bytes of compiler diagnostics, and at most 180 recognized
+declarations for either outline query. The trusted compiler is invoked
+with a 10-second wall-clock limit per document. Inputs exceeding
 the local limits fail rather than being silently truncated. The child
 workers still use the compiler's ordinary portable memory bounds. This is
 a bounded local tool, not an OS sandbox for hostile compiler binaries or
@@ -136,11 +175,11 @@ bash tools/editor/test.sh "$WASI_RUNNER" "$INSIC_WASM"
 Python 3 is used **only for synthetic QA**. The Linux native test drives a
 real stdio session and checks exact framing, initialization, versioned
 error publication, correction, stale/equal version suppression, close,
-shutdown, malformed input refusals, retained-buffer symbol requests, and
-UTF-16 symbol ranges. The real compiler checks a
+shutdown, malformed input refusals, retained-buffer symbol and folding
+requests, UTF-16 symbol ranges, and exact multi-line fold ranges. The real compiler checks a
 synthetic direct program with `é` and an astral character in a preceding
 comment, then the corrected program; the compiler's actual byte cursor is
 independently converted to the expected UTF-16 position. The WASI suite
 runs all three identical pure InsiLang workers and the real WASI compiler,
-with exact output, symbol count/range/Unicode bounds and refusal checks.
+with exact output, declaration count, range, Unicode bounds and refusal checks.
 The launcher itself is Linux/native only.
