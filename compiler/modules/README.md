@@ -496,8 +496,40 @@ executed by the driver; running it requires a compatible ARM64 Linux host
 or independently trusted runtime. This does not produce macOS, iOS,
 Android application packages or shared libraries. The WASI target similarly
 uses the repository's InsiLang WASI generator and requires a WASI runtime
-only for execution. Each cross-target package lock covers its frontend,
-packing tools, complete assembly recipe and selected backend files.
+only for execution. For a macOS ARM64 relocatable Mach-O **object**, use:
+
+```sh
+compiler/modules/build --target macos-arm64-object -o grade-mac.o compiler/modules/result.insi examples/modules/{grade,app}.insi
+```
+
+The Linux x86-64 host uses the existing verified portable
+[macOS object generator](../targets/apple.md) and emits a nonexecutable
+`MH_OBJECT` file for Apple Silicon, with the `_insi_run` callable entry
+and the `_start` terminal entry. The target is deliberately named
+`macos-arm64-object`: it is **not** a linked application. No macOS SDK,
+linker, signing identity or target runtime is needed to produce the object.
+The object lock/cache covers those deterministic bytes only. Linking is a
+separate explicit step on an Apple Silicon Mac with its installed system
+SDK and Xcode command-line tools. For a terminal program, transfer the
+verified object to that Mac, use a fresh directory and a new output path:
+
+```sh
+sdk=$(xcrun --sdk macosx --show-sdk-path)
+version=$(xcrun --sdk macosx --show-sdk-version)
+test ! -e grade-mac && test ! -L grade-mac
+xcrun ld -arch arm64 -platform_version macos 13.0 "$version" \
+    -syslibroot "$sdk" -e _start grade-mac.o -lSystem -o grade-mac
+```
+
+The linked executable may contain platform-linker metadata and is not part
+of the package object's lock or cache. The `_start` terminal runtime uses
+experimental direct Darwin syscalls; the [callable entry contract](../targets/apple.md#calling-a-compiled-program)
+is separate. Cloud cross-compilation tests verify the object structure and
+exact bytes, not macOS link or execution. No iOS, simulator, signing or
+application bundle is produced by this target.
+
+Each cross-target package lock covers its frontend, packing tools,
+complete assembly recipe and selected backend files.
 
 The driver detects missing final newlines between files and preserves CRLF source positions. Supply up to 64 regular files in dependency order (the 16-module/64 KiB language limits still apply). The output must be a **new path**; it is published only after a successful compile. Existing outputs, symlinks and source files are never overwritten. Use `--` before filenames that begin with a dash.
 
@@ -524,7 +556,8 @@ cmp answer locked-answer
 ```
 
 The first two directives are `format 1` and a target directive:
-`target linux-x64`, `target linux-arm64`, or `target wasi`. List zero or more `source` files in dependency order, then
+`target linux-x64`, `target linux-arm64`, `target macos-arm64-object`,
+or `target wasi`. List zero or more `source` files in dependency order, then
 exactly one `entry`. Each file supplies one module; only the entry supplies
 `module app`. Paths refer to the manifest's directory, not the shell's
 working directory. Paths are case-sensitive ASCII relative paths up to
@@ -540,8 +573,8 @@ The manifest fits 16 KiB and 64 path rows; the resolver still applies its own
 to replace an existing lock. `--locked` compares the lock against the exact
 manifest bytes, path order, original source snapshots, decoded seed and
 selected build/compiler files (including the exact source recipe for the
-selected WASI or ARM64 generator). The existing lock format and checks for
-Linux x86-64 and WASI are unchanged; locks from a previous driver or parser
+selected WASI, Linux ARM64 or macOS ARM64 object generator). The existing
+lock format and checks for Linux x86-64, Linux ARM64 and WASI are unchanged; locks from a previous driver or parser
 revision must be regenerated because their exact toolchain bytes have
 changed. No stale lock is accepted just to preserve compatibility.
 The launcher executes a private, read-only snapshot of the build driver,
@@ -569,7 +602,19 @@ complete direct, positional, dependency-ordered, locked and cached target
 artifacts, verifies ordinary generic lowering and original source error
 locations, and confirms cross-target lock mismatch refusal. This verifies
 cross-compilation and deterministic artifacts, not native ARM64 execution.
-Existing Linux x86-64 and WASI package tests remain available via
+Test the macOS object path separately on Linux x86-64:
+
+```sh
+bash compiler/modules/test-package-macos-object
+```
+
+The test reproduces the pinned macOS compiler object using the verified
+x86-64 seed, independently inspects the Mach-O header, macOS platform,
+read/execute text section, symbol tables and relocation count (Python 3 is
+used only for this structural QA), compares complete direct, positional,
+dependency-ordered, locked and cached object bytes, and checks ordinary
+generic lowering and source-mapped errors. It does not link or run the
+object. Existing Linux x86-64 and WASI package tests remain available via
 `bash compiler/modules/test-package`.
 ### Reuse a successful locked build
 
