@@ -1,0 +1,32 @@
+// Exercise all public regions with the argv delta in place.
+fn large(n)
+    let values=for i in 0..256
+        i
+    at(values,255)
+
+fn small(n)
+    let values=for i in 0..64
+        i
+    at(values,63)
+
+fn main(n)
+    let count=argc(0)
+    let a=send(0,count)
+    let b=send(1,read(n-1))
+    let c=put(65535,73)
+    let d=send(2,get(65535))
+    let total=for i in 0..191 with sum=0
+        sum+large(i)
+    let last=small(n)
+    let e=send(3,last)
+    let f=send(4,argchr(count-1,0))
+    let g=copy8(5,"!")
+    let k=send(6,kernels(n))
+    let h=send(1048575,255)
+    if total==191*255
+        1048576
+    else
+        fail "bad argv-isolated arena"
+
+fn kernels(n)
+    find8("ABC",0,3,66)+span8("ABC",0,3,65,90)+same8("a","A",1)+sum8("A")

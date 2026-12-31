@@ -1,0 +1,67 @@
+// Reconstruct one original arithmetic source from immutable oracle fields.
+// Input: decimal lhs|decimal rhs|operator|rhs form|expected decimal (or empty).
+fn delimiter(pos,n)
+    pos+find8(bytes(pos,n-pos),0,n-pos,124)
+
+// This deliberately treats the operand and expected result as data, never
+// recalculating arithmetic with the compiler whose arithmetic is under test.
+fn valid_end(pos,n)
+    if pos<n && read(pos)==124
+        pos
+    else
+        fail "invalid oracle record"
+
+fn rhs(pos,value: [byte],form)
+    if form==0
+        copy8(pos,value)
+    else
+        if form==1
+            copy8(copy8(copy8(pos,"("),value),")")
+        else
+            if form==2
+                copy8(copy8(copy8(pos,"id("),value),")")
+            else
+                if form==3
+                    copy8(pos,"x")
+                else
+                    fail "invalid oracle form"
+
+fn nl(pos)
+    let a=send(pos,10)
+    pos+1
+
+fn quote(pos)
+    let a=send(pos,34)
+    pos+1
+
+fn prefix(lhs: [byte],value: [byte],op: [byte],form) -> int
+    let p0=nl(copy8(0,"fn id(n)"))
+    let p1=nl(copy8(p0,"    n"))
+    let p2=nl(copy8(p1,"fn main(n)"))
+    let p3=nl(copy8(p2,"    let buffered=send(0,65)"))
+    let p=copy8(p3,"    let x=id(")
+    let q=copy8(nl(copy8(copy8(p,value),")")),"    let a=id(")
+    let r=copy8(copy8(copy8(copy8(q,lhs),") "),op)," ")
+    nl(rhs(r,value,form))
+
+fn main(n)
+    let a=valid_end(delimiter(0,n),n)
+    let b=valid_end(delimiter(a+1,n),n)
+    let c=b+2
+    let d=c+2
+    if a>0 && b>a+1 && d<n && read(c)==124 && read(d)==124
+        let lhs=bytes(0,a)
+        let value=bytes(a+1,b-a-1)
+        let op=bytes(b+1,1)
+        let form=read(c+1)-48
+        let s=prefix(lhs,value,op,form)
+        if n==d+1
+            nl(copy8(s,"    1"))
+        else
+            let t=copy8(copy8(s,"    if a=="),bytes(d+1,n-d-1))
+            let u=nl(copy8(nl(t),"        1"))
+            let v=nl(copy8(u,"    else"))
+            let w=quote(copy8(v,"        fail "))
+            nl(quote(copy8(w,"arithmetic mismatch")))
+    else
+        fail "invalid oracle record"

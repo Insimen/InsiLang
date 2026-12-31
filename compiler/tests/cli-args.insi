@@ -1,0 +1,16 @@
+// Real process argument conformance: emit count and length-prefixed bytes.
+// Build with stdlib/native/io.insi. Standard input remains independent.
+fn arg_copy(i,o)
+    let extent=arglen(i)
+    let begin=write_byte(write_int(o,extent),58)
+    let end=for p in 0..extent with cursor=begin
+        write_byte(cursor,argchr(i,p))
+    write_lf(end)
+
+fn main(n)
+    let count=argc(0)
+    let header=write_lf(write_int(0,count))
+    let data=for i in 0..count with cursor=header
+        arg_copy(i,cursor)
+    let stdin=write_lf(write_int(data,n))
+    write_bytes(stdin,bytes(0,n))

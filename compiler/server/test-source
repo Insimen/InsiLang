@@ -61,6 +61,129 @@ done
 printf '\177ELF' | cmp - <(head -c 4 "$work/linux-x64-first")
 printf MZ | cmp - <(head -c 2 "$work/windows-x64-first")
 
+# Linux x86-64 named read-only file capability regression. The launcher
+# creates the regular files in a private directory and passes read-only
+# descriptors. The InsiLang library never opens an OS path.
+test_file_capabilities() {
+    local cap
+    cap=$(mktemp -d "$work/capability.XXXXXX")
+    local driver
+    for driver in capability-file capability-file-bounds capability-file-max; do
+        cat "$root/stdlib/server/capability_file.insi" "$root/compiler/server/tests/$driver.insi" |
+            "$work/linux-x64-cross" > "$cap/$driver"
+        test -s "$cap/$driver"
+        chmod 700 "$cap/$driver"
+    done
+
+    local i
+    printf ABC > "$cap/alpha"
+    printf XYZ > "$cap/beta"
+    printf '\000\377ABC\200\201\202\203\253' > "$cap/binary"
+    printf 0123456789abcdef > "$cap/sixteen"
+    printf 0123456789abcdefg > "$cap/seventeen"
+    printf 12345678 > "$cap/eight"
+    : > "$cap/empty"
+    for ((i=0; i<256; i++)); do
+        printf "\\$(printf '%03o' "$i")"
+    done > "$cap/pattern"
+    for ((i=0; i<256; i++)); do
+        cat "$cap/pattern"
+    done > "$cap/maximum"
+    { cat "$cap/maximum"; printf x; } > "$cap/oversize"
+    for i in alpha beta binary sixteen seventeen eight empty maximum oversize; do
+        test -f "$cap/$i"
+        test ! -L "$cap/$i"
+    done
+    test "$(wc -c < "$cap/maximum")" -eq 65536
+    test "$(wc -c < "$cap/oversize")" -eq 65537
+
+    # Ordinary reads compare all emitted bytes, not just the length.
+    local selected expected pass=0
+    for selected in alpha binary sixteen empty beta; do
+        expected=$selected
+        if [[ $selected == beta ]]; then
+            printf fixtures/beta.txt > "$cap/input"
+            "$cap/capability-file" < "$cap/input" 3< "$cap/alpha" 4< "$cap/beta" > "$cap/out" 2> "$cap/error"
+        else
+            printf fixtures/alpha.txt > "$cap/input"
+            "$cap/capability-file" < "$cap/input" 3< "$cap/$selected" 4< "$cap/beta" > "$cap/out" 2> "$cap/error"
+        fi
+        cmp "$cap/out" "$cap/$expected"
+        test ! -s "$cap/error"
+        pass=$((pass + 1))
+    done
+
+    # Invalid labels are refused before a descriptor is consulted.
+    local name rc
+    for name in '' fixtures fixtures/missing.txt fixtures/alpha.txt/ fixtures//alpha.txt /fixtures/alpha.txt fixtures/.txt Fixtures/alpha.txt 'fixtures/alpha txt' fixtures/alpha.txtx "$(printf '%0193d' 0)"; do
+        printf '%s' "$name" > "$cap/input"
+        rc=0
+        "$cap/capability-file" < "$cap/input" 3<&- 4<&- > "$cap/out" 2> "$cap/error" || rc=$?
+        test "$rc" -eq 2
+        test ! -s "$cap/out"
+        printf 'Unknown or invalid file capability.\n' | cmp - "$cap/error"
+        pass=$((pass + 1))
+    done
+    printf 'fixtures/alpha.txt\000' > "$cap/input"
+    rc=0
+    "$cap/capability-file" < "$cap/input" 3<&- 4<&- > "$cap/out" 2> "$cap/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$cap/out"
+    printf 'Unknown or invalid file capability.\n' | cmp - "$cap/error"
+    pass=$((pass + 1))
+
+    printf fixtures/alpha.txt > "$cap/input"
+    rc=0
+    "$cap/capability-file" < "$cap/input" 3< "$cap/seventeen" 4< "$cap/beta" > "$cap/out" 2> "$cap/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$cap/out"
+    printf 'File capability exceeds its byte limit.\n' | cmp - "$cap/error"
+    pass=$((pass + 1))
+
+    rc=0
+    "$cap/capability-file" < "$cap/input" 3<&- 4< "$cap/beta" > "$cap/out" 2> "$cap/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$cap/out"
+    test ! -s "$cap/error"
+    pass=$((pass + 1))
+
+    # Bad fd/slot/capacity combinations fail before the closed FD is read.
+    local mode
+    for mode in A B C D E F G; do
+        printf '%s' "$mode" > "$cap/input"
+        rc=0
+        "$cap/capability-file-bounds" < "$cap/input" 3<&- > "$cap/out" 2> "$cap/error" || rc=$?
+        test "$rc" -eq 2
+        test ! -s "$cap/out"
+        printf 'Invalid file capability bounds.\n' | cmp - "$cap/error"
+        pass=$((pass + 1))
+    done
+    printf H > "$cap/input"
+    "$cap/capability-file-bounds" < "$cap/input" 3< "$cap/eight" > "$cap/out" 2> "$cap/error"
+    test ! -s "$cap/out"
+    test ! -s "$cap/error"
+    pass=$((pass + 1))
+
+    printf fixture.bin > "$cap/input"
+    "$cap/capability-file-max" < "$cap/input" 3< "$cap/maximum" > "$cap/out" 2> "$cap/error"
+    cmp "$cap/out" "$cap/maximum"
+    test ! -s "$cap/error"
+    pass=$((pass + 1))
+    rc=0
+    "$cap/capability-file-max" < "$cap/input" 3< "$cap/oversize" > "$cap/out" 2> "$cap/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$cap/out"
+    printf 'File capability exceeds its byte limit.\n' | cmp - "$cap/error"
+    pass=$((pass + 1))
+    test "$pass" -eq 29
+    printf 'PASS: %s bounded named inherited-file reads and refusals (Linux x86-64).\n' "$pass"
+}
+
+if [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]]; then
+    test_file_capabilities
+fi
+# End named file capability regression.
+
 # Lexical packing must not alter a compiled program when its raw source fits.
 cat "$root"/compiler/core.insi "$root"/compiler/targets/{x64,elf-x64}.insi "$root"/compiler/server/{numeric,random,runtime,workers}.insi > "$work/raw-x64"
 cat "$root"/compiler/core.insi "$root"/compiler/targets/arm64.insi "$root"/compiler/server/arm-{numeric,runtime}.insi > "$work/raw-arm"
@@ -125,5 +248,129 @@ if [[ $(uname -sm) == 'Linux x86_64' ]]; then
     [[ $rc == 2 && ! -s "$work/rejected" ]]
     grep -Fq 'Page commitment exceeds test bound.' "$work/error"
     printf '%s\n' 'PASS: native InsiLang peak RSS, zero/full page touches and input refusal.'
+fi
+# Read-only process arguments: test the new portable Linux emitter, not
+# the server compiler (which deliberately does not enable this capability).
+cli_args_gate() {
+    local area="$work/cli-args" target expression status mode i j k length octet escape one raw
+    local reader errors memory emitter input expected actual
+    local -a empty_args random_args
+    mkdir -p "$area/artifacts"
+    # Compare outputs without argument primitives to byte digests recorded
+    # from the verified compiler before the CLI feature was introduced.
+    for target in insic-linux-x64 insic-arm64 insic.exe libinsi.so insic-macos.o insic-ios.o insic.wasm; do
+        "$root/compiler/build-source" "$target" "$ic" > "$area/unit"
+        "$ic" < "$area/unit" > "$area/emitter-$target"
+        chmod 700 "$area/emitter-$target"
+        "$area/emitter-$target" < "$root/compiler/tests/cli-args-legacy.insi" > "$area/artifacts/$target"
+        if [[ $target != insic-linux-x64 && $target != insic.wasm ]]; then
+            for expression in 'argc(0)' 'arglen(0)' 'argchr(0,0)'; do
+                status=0
+                printf 'fn main(n)\n    %s\n' "$expression" | "$area/emitter-$target" > "$area/refused" 2> "$area/diagnostic" || status=$?
+                [[ $status == 2 && ! -s "$area/refused" && -s "$area/diagnostic" ]]
+            done
+        fi
+    done
+    (cd "$area/artifacts"; sha256sum --check --strict "$root/compiler/tests/cli-args-legacy.sha256")
+    emitter=$area/emitter-insic-linux-x64
+    reader=$area/reader; errors=$area/errors; memory=$area/memory
+    cat "$root/stdlib/native/io.insi" "$root/compiler/tests/cli-args.insi" | "$emitter" > "$reader"
+    "$emitter" < "$root/compiler/tests/cli-args-errors.insi" > "$errors"
+    "$emitter" < "$root/compiler/tests/cli-args-memory.insi" > "$memory"
+    chmod 700 "$reader" "$errors" "$memory"
+    input=$area/input; expected=$area/expected; actual=$area/actual
+
+    # Independent reference framing: shell only forwards real OS argv and
+    # binary stdin, including embedded newlines and non-UTF8 byte sequences.
+    cli_expect() {
+        local arg
+        {
+            printf '%s\n' "$#"
+            for arg in "$@"; do printf '%s:%s\n' "${#arg}" "$arg"; done
+            printf '%s\n' "$(wc -c < "$input")"
+            cat "$input"
+        } > "$expected"
+        (exec -a "$1" "$reader" "${@:2}") < "$input" > "$actual" 2> "$area/diagnostic"
+        [[ ! -s "$area/diagnostic" ]]
+        cmp "$expected" "$actual"
+    }
+    cli_denied() {
+        local result=0
+        "$@" < "$input" > "$actual" 2> "$area/diagnostic" || result=$?
+        [[ $result == 2 && ! -s "$actual" ]]
+    }
+    : > "$input"; cli_expect "$reader"
+    printf '\000stdin\377' > "$input"; cli_expect 'custom argv zero'
+    printf '\000' > "$input"; cli_expect "$reader" ''
+    : > "$input"; cli_expect "$reader" $'newline\r\nquote"tab\t' ' leading and trailing ' '$literal;' ''
+    raw=
+    for ((i=1; i<=255; i++)); do
+        printf -v escape '\\%03o' "$i"; printf -v one '%b' "$escape"; raw+=$one
+    done
+    { printf '\000'; printf '%s' "$raw"; } > "$input"
+    cli_expect "$reader" $'\303\251\344\270\255\360\237\230\200' "$raw"
+    : > "$input"
+    printf -v raw '%4096s' ''; cli_expect "$reader" "$raw"
+    empty_args=()
+    for ((i=0; i<127; i++)); do empty_args+=(''); done
+    cli_expect "$reader" "${empty_args[@]}"
+    head -c 65536 /dev/zero > "$input"; cli_expect "$reader" a b
+
+    # Twenty deterministic generated argument vectors. Byte values span the
+    # OS's entire non-NUL range; the runtime does not interpret them as text.
+    for ((i=0; i<20; i++)); do
+        random_args=("$reader")
+        for ((j=0; j<i; j++)); do
+            raw=; length=$(((17*i + 31*j) % 81))
+            for ((k=0; k<length; k++)); do
+                octet=$((1+(37*i+73*j+19*k)%255))
+                printf -v escape '\\%03o' "$octet"; printf -v one '%b' "$escape"; raw+=$one
+            done
+            random_args+=("$raw")
+        done
+        head -c "$i" /dev/zero > "$input"
+        cli_expect "${random_args[@]}"
+    done
+    # Buffered stdout must be withheld on every rejected argv access.
+    for mode in A B C D E F G H I; do
+        printf '%s' "$mode" > "$input"; cli_denied "$errors"
+    done
+    printf L > "$input"; cli_denied "$errors" "${empty_args[@]}" ''
+    printf -v raw '%4097s' ''
+    printf J > "$input"; cli_denied "$errors" "$raw"
+    printf K > "$input"; cli_denied "$errors" ''
+    : > "$input"; cli_denied "$reader" "$raw"; cli_denied "$reader" "${empty_args[@]}" ''
+    head -c 65537 /dev/zero > "$input"; cli_denied "$reader"
+    for expression in 'argc(0,1)' 'arglen(0,1)' 'argchr(0)' 'arglen("x")' 'argchr(0,"x")'; do
+        status=0
+        printf 'fn main(n)\n    %s\n' "$expression" | "$emitter" > "$area/refused" 2> "$area/diagnostic" || status=$?
+        [[ $status == 2 && ! -s "$area/refused" && -s "$area/diagnostic" ]]
+    done
+    head -c 65536 /dev/zero | tr '\000' Z > "$input"
+    "$memory" V < "$input" > "$actual" 2> "$area/diagnostic"
+    [[ ! -s "$area/diagnostic" ]]
+    printf '3ZV\001' | cmp - "$actual"
+    for mode in {A..T}; do cli_denied "$memory" "$mode"; done
+    # Verify the same locked package on both supported CLI targets.
+    mkdir -p "$area/package"
+    cp "$root/compiler/tests/cli-args-package.insi" "$area/package/app.insi"
+    printf 'format 1\ntarget linux-x64\nentry app.insi\n' > "$area/package/insi.package"
+    printf 'format 1\ntarget wasi\nentry app.insi\n' > "$area/package/wasi.package"
+    "$root/compiler/modules/build" --package "$area/package/insi.package" --write-lock -o "$area/package/insi.lock"
+    "$root/compiler/modules/build" --package "$area/package/insi.package" --locked "$area/package/insi.lock" -o "$area/package/program"
+    "$area/package/program" Z </dev/null | cmp - <(printf '21Z')
+    "$root/compiler/modules/build" --package "$area/package/wasi.package" --write-lock -o "$area/package/wasi.lock"
+    "$root/compiler/modules/build" --package "$area/package/wasi.package" --locked "$area/package/wasi.lock" -o "$area/package/program.wasm"
+    node --no-warnings -e '
+const {WASI}=require("node:wasi"),fs=require("node:fs");
+const w=new WASI({version:"preview1",args:["program","Z"],env:{},returnOnExit:true});
+const m=new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+process.exitCode=w.start(new WebAssembly.Instance(m,w.getImportObject()));' \
+        "$area/package/program.wasm" </dev/null | cmp - <(printf '21Z')
+    printf '%s\n' 'PASS: 28 real argv cases, 15 runtime refusals, 5 arity/type refusals, 21 guest-memory checks, 7 unchanged legacy target artifacts and 15 unsupported-target refusals.'
+    printf '%s\n' 'PASS: locked native and WASI argv packages, exact real host output.'
+}
+if [[ $(uname -sm) == 'Linux x86_64' ]]; then
+    cli_args_gate
 fi
 printf '%s\n' 'PASS: 3 reproducible packed targets; raw/packed equivalence when admissible; padded source and fail-closed bounds.'

@@ -5,13 +5,11 @@
 fn threshold_valid(length,start,end,cap,inclusive,base)
     length<=cap && start>=0 && end>=start && end<=length && (inclusive==0 || inclusive==1) && base>=0 && base<=65534
 
-fn threshold_match(value,cut,inclusive)
-    (value>cut)+(value==cut)*inclusive
-
 // Byte count fits in 17 bits (up to 65,536). The maximum selected
 // sum is 255*65536; the packed nonnegative fold fits in a signed int.
-fn threshold_byte_step(value,cut,inclusive)
-    threshold_match(value,cut,inclusive)*(1+131072*value)
+// Normalize strict/inclusive integer thresholds once, before the fold.
+fn threshold_byte_step(value,minimum)
+    (value>=minimum)*(1+131072*value)
 
 fn threshold_store(base,count,sum)
     let first=put(base,count)
@@ -21,8 +19,9 @@ fn threshold_bytes(source: [byte],start,end,cut,inclusive,base)
     if threshold_valid(len(source),start,end,65536,inclusive,base)==0 || cut<0 || cut>255
         -1
     else
+        let minimum=cut+1-inclusive
         let packed=for i in start..end with total=0
-            total+threshold_byte_step(at(source,i),cut,inclusive)
+            total+threshold_byte_step(at(source,i),minimum)
         threshold_store(base,packed%131072,packed/131072)
 
 fn threshold_int32(value)
@@ -31,21 +30,22 @@ fn threshold_int32(value)
 // Bias admitted signed32 values into a nonnegative sum; the selected
 // count fits in 9 bits (up to 256). A negative state means refusal.
 // Max packed value: 256*(1+512*4294967295), below 2^49.
-fn threshold_int_step(state,value,cut,inclusive)
+fn threshold_int_step(state,value,minimum)
     if state<0
         state
     else
         if threshold_int32(value)==0
             -1
         else
-            state+threshold_match(value,cut,inclusive)*(1+512*(value+2147483648))
+            state+(value>=minimum)*(1+512*(value+2147483648))
 
 fn threshold_ints(source: [int],start,end,cut,inclusive,base)
     if threshold_valid(len(source),start,end,256,inclusive,base)==0 || threshold_int32(cut)==0
         -1
     else
+        let minimum=cut+1-inclusive
         let packed=for i in start..end with total=0
-            threshold_int_step(total,at(source,i),cut,inclusive)
+            threshold_int_step(total,at(source,i),minimum)
         if packed<0
             -2
         else

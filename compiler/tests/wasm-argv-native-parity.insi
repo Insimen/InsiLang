@@ -1,0 +1,13 @@
+// Native and WASI must agree on argument count and bytes after argv[0].
+fn argument(i,pos)
+    let length=arglen(i)
+    let lo=send(pos,length%256)
+    let hi=send(pos+1,length/256)
+    for j in 0..length with out=pos+2
+        out+1+0*send(out,argchr(i,j))
+
+fn main(n)
+    let count=argc(0)
+    let a=send(0,count)
+    for i in 1..count with out=1
+        argument(i,out)

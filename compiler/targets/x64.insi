@@ -178,7 +178,54 @@ fn patch_call_at(site, address)
     target(site, address)
 
 fn builtin_call(id)
-    target(user_call(0, parameter_count(id) * 281474976710656), target_offset(id))
+    if id>=602
+        let used=put(127,1)
+        cli_scalar(id)
+    else
+        target(user_call(0, parameter_count(id) * 281474976710656), target_offset(id))
+
+// Initial argv pointer was saved by the optional Linux entry shim, outside
+// input, output, and public scratch. These helpers never expose any pointer.
+fn cli_count(n)
+    // mov rcx,[0x61fff8]; mov rax,[rcx]; cmp rax,128; ja reject
+    let load=x64_bytes([72,139,12,37,248,255,97,0,72,139,1,72,61,128,0,0,0])
+    jump_on(135)
+
+fn cli_length(n)
+    // pop rdi; count/index bounds; mov rsi,[rcx+rdi*8+8]; xor eax,eax
+    let index=byte(95)
+    let count=cli_count(0)
+    let cmp=x64_bytes([72,57,199])
+    let bound=jump_on(131)
+    let pointer=x64_bytes([72,139,116,249,8,49,192])
+    let loop=get(2)
+    // Check the byte before moving to the next position; reject a string
+    // longer than 4096, reading at most 4097 bytes from the kernel's argv.
+    let test=x64_bytes([128,60,6,0,15,132])
+    let done=emit(0,4)
+    let advance=x64_bytes([255,192,61,0,16,0,0])
+    let cap=jump_on(135)
+    let back=byte(233)
+    let hole=emit(0,4)
+    let linked=target(hole-4,loop)
+    target(done-4,get(2))
+
+fn cli_scalar(id)
+    if id==602
+        // argc(0) uses an explicit zero to preserve the existing arity ABI.
+        let zero=x64_bytes([89,72,133,201])
+        let checked=jump_on(133)
+        cli_count(0)
+    else
+        if id==603
+            cli_length(0)
+        else
+            // argchr(index,offset). Offset survives the checked scan in RDX.
+            let offset=byte(90)
+            let length=cli_length(0)
+            let compare=x64_bytes([72,57,194])
+            let checked=jump_on(131)
+            x64_bytes([15,182,4,22])
 
 fn fixed_slot(index, store)
     let op = four(72,139 - 2 * store,4,37)

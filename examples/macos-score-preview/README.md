@@ -135,3 +135,101 @@ bytes more than the same-day baseline) and still occupy 256 KiB on
 this Mac. This is not a RAM or launch-time measurement. VoiceOver,
 visual contrast/transparency fallback, iPhone, and release packaging
 were not tested.
+
+## Pure InsiLang input parser foundation
+
+The [candidate parser](input.insi) validates a signed 32-bit score input
+without using Swift. It returns a distinct invalid sentinel, checks the
+64-byte raw UTF-8 bound before trimming, strictly decodes UTF-8, accepts
+a leading ASCII plus or minus or Unicode minus sign, checks every
+decimal digit and rejects overflow. Its explicit whitespace set matches a complete scalar enumeration of
+Foundation's `CharacterSet.whitespacesAndNewlines` on macOS 27.3.1.
+It includes U+200B, which is not in the Unicode White_Space set. Other
+macOS versions should repeat the reference check.
+
+The [single-field entry](input-entry.insi) translates the result into
+one canonical decimal line or `invalid` and can be compiled to the
+existing macOS ARM64 callable `_insi_run` object. Use the documented
+[callable workspace convention](../../compiler/targets/apple.md#calling-a-compiled-program)
+with a private zero-filled, aligned 2 MiB workspace and at most 64
+input bytes. The Apple host will own the UTF-8 byte copy, window, state
+and accessibility controls. Do not expose arbitrary OS selectors or
+guest capabilities.
+
+The [pure corpus adapter](input-corpus.insi) and [inert reference
+fixtures](input.cases) cover 4,099 distinct byte inputs, 2,373 accepted
+and 1,726 rejected. Each non-comment fixture line has exactly two
+space-separated base64 fields, bounded corpus input and expected full
+stdout. Build the corpus source as below, using an already verified
+native InsiLang compiler on Linux:
+
+```sh
+cat stdlib/native/io.insi stdlib/native/utf8.insi stdlib/native/utf8_text.insi \
+    examples/macos-score-preview/input.insi \
+    examples/macos-score-preview/input-corpus.insi > "$work/corpus.insi"
+"$work/insic-linux-x64" < "$work/corpus.insi" > "$work/corpus"
+chmod 700 "$work/corpus"
+while read -r data expected; do
+    case "$data" in '#') continue;; esac
+    printf '%s' "$data" | base64 -d > "$work/corpus.input"
+    printf '%s' "$expected" | base64 -d > "$work/corpus.expected"
+    "$work/corpus" < "$work/corpus.input" > "$work/corpus.actual"
+    cmp "$work/corpus.expected" "$work/corpus.actual"
+done < examples/macos-score-preview/input.cases
+```
+
+The native Linux and WASI corpus results matched an independent
+decimal/Unicode oracle byte for byte, including six malformed corpus
+refusals on each target. The single-field entry passed 15 boundary and
+invalid-input cases on both targets. The macOS
+ARM64 parser object was emitted (11,584 bytes, `_insi_run` and `_start`
+exports). Both the native callable ABI probe and the separate native
+corpus executable were linked and run on Apple Silicon macOS 27.3.1,
+SDK 27.3 and deployment target macOS 13.0. All 4,099 cases matched the
+original Swift Foundation parser byte for byte; all six malformed corpus
+refusals passed. The original decoder comparison preserved BOM and
+rejected malformed UTF-8 before constructing the Swift reference input. No other
+language source or generated executable is added by this candidate.
+
+The preview still uses its verified Swift UI and parser until the
+replacement implements and tests native controls, input state,
+submission, accessibility, layout and platform visual behavior.
+
+The [fixed ABI probe generator](appkit-abi-probe.insi) is the next native
+host foundation. It emits a small ARM64 Mach-O object with only fixed
+public Objective-C runtime calls, a private bounded workspace, a call
+to the parser object's `_insi_run` export and explicit cleanup.
+It uses the fixed class `NSString` and the public selectors
+`stringWithUTF8String:`, `lengthOfBytesUsingEncoding:` and
+`UTF8String` to copy a known three-byte string into the parser's
+workspace and checks the expected result. It neither creates a window
+nor executes any guest-supplied selector.
+
+Generate this probe using the verified Linux compiler and the native
+Apple object writer:
+
+```sh
+cat stdlib/native/io.insi stdlib/native/binary.insi compiler/targets/apple.insi \
+    examples/macos-score-preview/appkit-abi-probe.insi > "$work/abi-probe.insi"
+"$work/insic-linux-x64" < "$work/abi-probe.insi" > "$work/abi-probe"
+chmod 700 "$work/abi-probe"
+"$work/abi-probe" </dev/null > "$work/abi-probe.o"
+```
+
+On an authorized Mac, after compiling the parser entry to the Apple
+ARM64 object `input.o`, the intended link and execution check is:
+
+```sh
+xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=13.0 \
+    abi-probe.o input.o -framework Foundation -framework AppKit -lobjc -o abi-probe
+./abi-probe
+```
+
+The generator has reproduced its object byte-for-byte on Linux, and
+the object header, all 12 branch relocations and every executed
+instruction were structurally checked with LLVM disassembly. The corrected parser and ABI probe were then linked and executed with
+Foundation and AppKit on Apple Silicon macOS 27.3.1, returning status
+zero. This verifies object generation and the narrow callable bridge,
+not a functioning AppKit window; future native controls,
+typed floating-point ABI calls, callbacks, state, accessibility and
+native Liquid Glass are separately gated.

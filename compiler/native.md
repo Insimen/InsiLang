@@ -642,3 +642,61 @@ and a length in its lower 32 bits. An integer view points to a length
 word followed by eight-byte lanes. Unscoped vectors live until invocation exit and
 share 49,152 words including headers. Repeated allocations consume that
 fixed capacity. Scalar operations cannot turn integers into views.
+
+## Linux x86-64 process arguments
+
+The portable Linux x86-64 compiler supports three scalar, read-only calls:
+
+| Call | Contract |
+| --- | --- |
+| `argc(0)` | Number of actual process arguments, including argument zero. The explicit operand must be zero. At most 128 arguments. |
+| `arglen(i)` | Length in bytes of argument `i` (zero-based), excluding its NUL terminator. Maximum 4,096 bytes. |
+| `argchr(i, j)` | Unsigned byte value (0–255) at byte index `j` of argument `i`. Both indices must be within their respective lengths. |
+
+Empty arguments are permitted; there is no valid byte index into an empty
+argument. Arguments are raw OS bytes, not guaranteed UTF-8. A NUL byte
+terminates an argument and cannot be passed as part of a Linux process
+argument. Invalid calls, oversized counts and accessed oversized strings
+fail with status 2 and withhold buffered stdout. Standard input and its
+existing 65,536-byte limit are unchanged. These operations neither inspect
+the environment nor open files or invoke programs.
+
+Only binaries that actually reference an argument primitive receive the
+additional entry shim. It records the kernel-provided initial stack
+pointer in the reserved input padding at 0x61fff8 (outside stdin, public
+scratch, vectors and output). Bounded argument access validates the index
+before consulting that stack, scans only the selected NUL-terminated
+string through at most 4,097 bytes, and never returns an address or a
+reference. An argument-free program keeps its existing entry and binary
+layout.
+
+Linux x86-64 and the portable [WASI backend](targets/wasm.md#process-arguments)
+now support these calls. WASI validates the whole admitted argument vector
+before stdin, with demand-grown isolated argument storage; native checks
+accessed strings on demand. Other native targets still reject these calls.
+Argument-free WASI modules retain their existing import and function-index
+layout.
+
+The initial stack address is not an ordinary scalar slot. The input
+reader can touch only 0x600000 through the oversize-detection byte
+0x610000; byte views are bounded by the admitted input length. Read,
+slice, at, find8, span8, same8, sum8 and dot8 operate on admitted views or
+read-only literal storage. Scratch indices are checked before multiplying
+by eight (get/put, including constant-index lowering); vectors and
+nominal records allocate in 0x6a0000..0x700000. The send, copy8, and error
+operations are confined to the separate 0x700000..0x800000 output buffer.
+Integer values cannot construct byte or vector views. None of these
+primitives can address the reserved pointer; server/embedded native
+extensions are not enabled by this portable target. The kernel-provided
+argument addresses remain on the initial stack above the generated call
+frames. The scan reads one byte at a time, tests for NUL before advancing,
+and fails instead of proceeding beyond byte offset 4096. Argchr then checks
+its requested index against the measured string length before reading.
+
+On Linux x86-64, the existing direct source test gate
+`bash compiler/server/test-source VERIFIED_HOST_COMPILER` builds the new
+portable emitter, runs the actual argument and guest-memory conformance
+programs, compiles refusal cases for every other portable target, and
+compares one argument-free program against pre-feature binary checksums
+for all seven targets. This is source-level verification; the other
+targets' emitted objects are not executed by this Linux gate.

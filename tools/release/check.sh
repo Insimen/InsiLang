@@ -245,9 +245,11 @@ for target in "${targets[@]}"; do
         bash "$root/tools/editor/test.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tools/test-format" "$runner" "$work/bundle/$target"
         if command -v node >/dev/null 2>&1; then
-            node "$root/compiler/tests/test-wasm-memory.cjs" "$work/bundle/$target" "$work/seed"
+            # One actual engine process hosts fresh WASI instances. The arithmetic
+            # source generator and output verifier are InsiLang, with frozen data.
+            NODE_NO_WARNINGS=1 node "$root/compiler/tests/test-wasm-memory.cjs" "$work/bundle/$target" "$work/seed"
         else
-            printf '%s\n' 'SKIP exported WASM memory high-water checks (Node.js unavailable)'
+            printf '%s\n' 'SKIP exported WASM memory and exact host oracle replay (Node.js unavailable)'
         fi
         printf 'RAN WASI Preview 1 self-rebuild and guest language check\n'
     fi

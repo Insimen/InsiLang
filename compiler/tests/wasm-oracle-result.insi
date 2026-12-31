@@ -1,0 +1,27 @@
+// Validate one actual status/stdout/stderr against frozen oracle data.
+// Frame: expected status, actual status, expected stdout length,
+// actual stdout length, expected stderr length, actual stderr length,
+// then the four byte strings in that order. Each length is one byte;
+// this fixture is for short arithmetic diagnostics, not arbitrary I/O.
+fn main(n)
+    if n<6
+        fail "short oracle result"
+    else
+        let eout=read(2)
+        let aout=read(3)
+        let eerr=read(4)
+        let aerr=read(5)
+        if n!=6+eout+aout+eerr+aerr
+            fail "bad oracle result length"
+        else
+            if read(0)!=read(1) || eout!=aout || eerr!=aerr
+                fail "oracle result mismatch"
+            else
+                let so=6+eout
+                let se=so+aout+eerr
+                let o=same8(bytes(6,eout),bytes(so,aout),eout)
+                let e=same8(bytes(so+aout,eerr),bytes(se,aerr),eerr)
+                if o==1 && e==1
+                    0
+                else
+                    fail "oracle byte mismatch"

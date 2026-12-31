@@ -18,6 +18,9 @@ checks byte-for-byte results across targets.
 Use [UTF-8 validation and counting](utf8.md) for byte views and
 [web writers](web.md) to escape HTML text, quote JSON strings or
 encode URL components. All modules use the native InsiLang compiler.
+A separate Linux x86-64 server-only module provides [named read-only file
+capabilities](../server/capability_file.md) through trusted inherited regular-file
+descriptors; it does not open paths.
 
 ## Buffered output
 

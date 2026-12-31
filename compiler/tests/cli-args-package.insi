@@ -1,0 +1,6 @@
+module app
+fn main(n)
+    let first=send(0,argc(0)+48)
+    let second=send(1,arglen(1)+48)
+    let third=send(2,argchr(1,0))
+    3

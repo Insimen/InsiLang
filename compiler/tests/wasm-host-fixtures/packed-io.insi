@@ -1,0 +1,2 @@
+fn main(n)
+    copy8(copy8(0,bytes(0,n)),"!")

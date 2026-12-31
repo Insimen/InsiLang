@@ -1,0 +1,181 @@
+// Generate a standalone ARM64 Mach-O object for the explicitly launched
+// monotonic v0 host adapter, using the public macOS libSystem ABI.
+// Include native/io.insi, native/binary.insi and targets/apple.insi.
+// No clock capability is added to InsiLang guest programs.
+//
+// Register ABI: x0..x7 are caller-saved, x19 is saved for the final write.
+// Stack frame (64 bytes): frame record 0..15; x19 16..23;
+// input byte/timespec at 24..39; result buffer 44..63.
+fn word(pos, value)
+    write_i64_le(pos, value)
+
+fn arm_runtime(pos, entry)
+    pos
+
+fn op(value)
+    put(0, write_u32_le(get(0), value))
+
+fn ops(values: [int])
+    for i in 0..len(values) with end = get(0)
+        op(at(values, i))
+
+fn movz(reg, value)
+    op(0xD2800000 + value * 32 + reg)
+
+fn movk(reg, lane, value)
+    op(0xF2800000 + lane * 0x200000 + value * 32 + reg)
+
+fn constant(reg, value)
+    let low = movz(reg, value % 65536)
+    let mid = movk(reg, 1, value / 65536 % 65536)
+    let high = movk(reg, 2, value / 4294967296 % 65536)
+    movk(reg, 3, value / 281474976710656)
+
+fn cmp_imm(reg, imm)
+    op(0xF100001F + imm * 1024 + reg * 32)
+
+fn cmp_reg(left, right)
+    op(0xEB00001F + right * 65536 + left * 32)
+
+fn branch_rel(site, dest, range)
+    let delta = (dest - site) / 4
+    delta + (delta < 0) * range
+
+// Store forward failure branches separately from external relocations.
+fn reject_if(cond)
+    let count = get(2)
+    let pair = put(200 + count, get(0) + cond * 1048576)
+    let next = put(2, count + 1)
+    op(0)
+
+fn external_call(symbol)
+    let site = get(0) - 320
+    let count = get(1)
+    let pair = put(100 + count, site + 4294967296 * (0x2D000000 + symbol))
+    let next = put(1, count + 1)
+    op(0x94000000)
+
+// ssize_t read(0, &byte, 1); EOF must produce exactly zero.
+fn read_byte(expected_count)
+    let args = ops([0xD2800000, 0x910063E1, 0xD2800022])
+    let call = external_call(1)
+    let checked = cmp_imm(0, expected_count)
+    reject_if(1)
+
+fn request_byte(value)
+    let read = read_byte(1)
+    let load = op(0x394063E3)
+    let checked = cmp_imm(3, value)
+    reject_if(1)
+
+fn request(n)
+    let prologue = ops([0xD10103FF, 0xA9007BFD, 0x910003FD, 0xF9000BF3])
+    // argc must equal one; compare W0, not unspecified upper bits.
+    let argc = op(0x7100041F)
+    let checked = reject_if(1)
+    let text = "mono-ms"
+    let all = for i in 0..len(text) with cursor = get(0)
+        request_byte(at(text,i))
+    let newline = request_byte(10)
+    read_byte(0)
+
+fn clock_sample(n)
+    // CLOCK_UPTIME_RAW (Darwin = 8) excludes time suspended, matching
+    // the uptime clock scope. A nonzero return is failure.
+    let args = ops([0xD2800100, 0x910063E1])
+    let call = external_call(2)
+    let status = op(0x7100001F)
+    let check = reject_if(1)
+    clock_validate(0)
+
+fn clock_validate(n)
+    let sec = op(0xF9400FE4)
+    let nanos = op(0xF94013E5)
+    let sec_nonnegative = cmp_imm(4,0)
+    let sec_check = reject_if(11)
+    let nano_nonnegative = cmp_imm(5,0)
+    let nano_check = reject_if(11)
+    let nano_limit = constant(6,1000000000)
+    let nano_cmp = cmp_reg(5,6)
+    let nano_bound = reject_if(10)
+    clock_convert(0)
+
+fn clock_convert(n)
+    // Ensure seconds * 1000 cannot overflow signed 64-bit.
+    let sec_limit = constant(6,9223372036854775)
+    let sec_cmp = cmp_reg(4,6)
+    let sec_bound = reject_if(12)
+    let thousand = movz(6,1000)
+    let milliseconds = op(0x9B067C84)
+    let million = constant(6,1000000)
+    let fraction = op(0x9AC608A5)
+    let sum = op(0xAB050084)
+    reject_if(6)
+
+fn decimal_result(n)
+    // Emit canonical decimal backwards into the last 20 stack bytes.
+    // This loop writes at least one digit and ends after at most 19.
+    let init = ops([0x9100FFE1, 0xD2800143, 0x39000023, 0xD2800146])
+    let loop = get(0)
+    let digits = ops([0x9AC60887, 0x9B0690E3, 0x9100C063, 0xD1000421, 0x39000023, 0xAA0703E4])
+    let next = op(0xB5000004 + 32 * branch_rel(get(0),loop,0x80000))
+    // ssize_t write(1, start, count); reject any short/error write.
+    let args = ops([0x910103E2, 0xCB010042, 0xAA0203F3, 0xD2800020])
+    let write = external_call(3)
+    let same = cmp_reg(0,19)
+    reject_if(1)
+
+fn finish(n)
+    let success = movz(0,0)
+    let skip = get(0)
+    let placeholder = op(0)
+    let failure = get(0)
+    let failed = movz(0,2)
+    let epilogue = get(0)
+    let restore = ops([0xF9400BF3, 0xA9407BFD, 0x910103FF, 0xD65F03C0])
+    let link = write_u32_le(skip,0x14000000 + branch_rel(skip,epilogue,0x4000000))
+    for i in 0..get(2) with end = link
+        patch_rejection(i,failure)
+
+fn patch_rejection(index,failure)
+    let packed = get(200+index)
+    let site = packed % 1048576
+    write_u32_le(site,0x54000000 + 32 * branch_rel(site,failure,0x80000) + packed / 1048576)
+
+fn undefined_symbol(symbols, names, index, offset, name: [byte])
+    let record = word(symbols + 16 * index, offset + 4294967296)
+    write_bytes(names + offset,name) + 1 - names
+
+fn object_tables(n)
+    let end = get(0)
+    let header = apple_header(end - 320,1,13)
+    let reloc = (end + 7) / 8 * 8
+    let count = get(1)
+    let section = apple_pair(160,reloc,count)
+    let symbols = for i in 0..count with pos = reloc
+        word(pos,get(100 + count - 1 - i))
+    object_names(symbols)
+
+fn object_names(symbols)
+    let names = symbols + 64
+    let main = apple_pair(symbols,1,271)
+    let name = write_bytes(names + 1,"_main") + 1 - names
+    let read = undefined_symbol(symbols,names,1,name,"_read")
+    let clock = undefined_symbol(symbols,names,2,read,"_clock_gettime")
+    let write = undefined_symbol(symbols,names,3,clock,"_write")
+    let size = (write + 7) / 8 * 8
+    let tables = apple_tables(symbols,names,4,size)
+    let exports = apple_pair(248,0,1)
+    let undefined = apple_pair(256,1,3)
+    names + size
+
+fn main(n)
+    if n != 0
+        fail "The monotonic adapter generator accepts no input."
+    else
+        let code = put(0,320)
+        let input = request(0)
+        let sample = clock_sample(0)
+        let output = decimal_result(0)
+        let epilogue = finish(0)
+        object_tables(0)

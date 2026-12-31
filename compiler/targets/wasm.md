@@ -96,8 +96,9 @@ cmp "$work/insic.wasm" "$work/roundtrip.wasm"
 
 ## Host contract and resource limits
 
-Each module exports `memory` and `_start`. Its only imports are
-`fd_read`, `fd_write` and `proc_exit` from `wasi_snapshot_preview1`.
+Each module exports `memory` and `_start`. Argument-free programs import only
+`fd_read`, `fd_write` and `proc_exit` from `wasi_snapshot_preview1`. Programs
+using argument primitives additionally import `args_sizes_get` and `args_get`.
 Standard input carries at most 65,536 bytes. The entry point reads to
 EOF, runs `main(n)`, then drains a prefix of up to 1 MiB on stdout.
 Partial transfers and interrupted operations are handled in a loop.
@@ -105,7 +106,7 @@ As with the native compiler, arithmetic faults or invalid views cause
 status 2 before output is drained. A failed host write can leave a
 partial stream.
 
-A browser embedding the module must provide the three WASI functions,
+A browser embedding an argument-free module must provide the three WASI functions,
 binary-safe stdin and stdout, and exit handling. The module has no DOM
 interface. It needs neither file-system grants nor network access.
 
@@ -121,7 +122,7 @@ for each region. The input base is a patched compile-time immediate; the
 output base is set only after reaching input EOF, so input views remain
 valid and output starts after the final input byte. Programs whose
 literal, input and output bytes fit in the first page can stay at one
-page. The maximum remains 33 pages, and the logical capacities are
+page. The argument-free maximum remains 33 pages, and the logical capacities are
 unchanged.
 
 | Byte range (exclusive end) | Contents |
@@ -142,6 +143,36 @@ publishing buffered output. Unwritten output and newly grown scratch
 memory remain zero-filled. Large programs may still require all 33 pages.
 Host overhead and call stack limits depend on the engine.
 
+### Process arguments
+
+Programs using `argc(0)`, `arglen(i)` or `argchr(i,j)` gain the two Preview 1
+argument imports and a bounded read-only argument region. The calls return the
+actual argument count (including argument zero), the length of one argument
+in bytes excluding its NUL, or an unsigned byte at a checked argument index
+and byte offset. `argc` requires a zero operand. The ABI admits at most
+128 arguments, 4,096 bytes each, and 524,416 total argument bytes including
+their NUL terminators. An empty argument has length zero; it has no valid
+byte index. Bytes are not necessarily valid UTF-8.
+
+Before stdin is read, the guest asks the host for sizes and grows only enough
+for the actual admitted data and tables. A valid empty list requires no call
+to `args_get`. Host pointers must describe contiguous NUL-terminated strings
+entirely inside the admitted byte interval. Oversized counts, sizes, strings,
+malformed pointers or host errors fail with status 2 without releasing output
+or reaching user code. Unlike the native lazy per-argument check, WASI validates
+the entire supplied argument vector before running the program.
+
+The argument region follows the literal pool: four bytes per pointer, four
+bytes per validated length, then argument bytes. Its total size is rounded
+up to eight bytes. Input, output, scratch and arena locations move by this
+actual delta, retaining their existing logical capacities and keeping
+argument storage outside public views and scratch slots. No address is
+returned to user code. The argument-enabled maximum is 41 pages, but small
+arguments can stay within one page; the maximum argument payload alone
+requires nine pages. Programs without source calls to these primitives retain the
+three-import layout, one/two-page initial memory, 33-page maximum and
+byte-identical executable output.
+
 ### Measure linear memory from InsiLang
 
 `mempg(0)` returns the number of currently allocated 64 KiB WebAssembly
@@ -158,8 +189,8 @@ fn main(n)
     1
 ```
 
-This example writes the page count as one byte (the portable maximum is
-33). In a normal report, multiply the result by 65,536 for the size in
+This example writes the page count as one byte (the maximum is 33 without
+argument imports, or 41 with them). In a normal report, multiply the result by 65,536 for the size in
 bytes. In the current runtime, memory can grow but cannot shrink: a
 measurement is therefore a high-water mark through that instruction.
 It is not necessarily the final high-water mark after the output drain,

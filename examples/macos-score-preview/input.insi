@@ -1,0 +1,72 @@
+// Pure InsiLang bounded score-field input parsing.
+// Include stdlib/native/utf8.insi and utf8_text.insi.
+// The sentinel 2147483648 is outside the valid signed 32-bit range.
+fn score_invalid(n)
+    2147483648
+
+// Foundation CharacterSet.whitespacesAndNewlines as measured on
+// macOS 27.3.1. Includes U+200B, unlike Unicode White_Space.
+fn score_whitespace(c)
+    ((c >= 9) * (c <= 13)) + (c == 32) + (c == 133) + (c == 160) + (c == 5760) + ((c >= 8192) * (c <= 8203)) + (c == 8232) + (c == 8233) + (c == 8239) + (c == 8287) + (c == 12288)
+
+fn score_trim_start(source: [byte], pos)
+    if pos >= len(source)
+        pos
+    else
+        let c = utf8_decode(source,pos)
+        if score_whitespace(c)
+            score_trim_start(source,pos + utf8_width(c))
+        else
+            pos
+
+fn score_trim_end(source: [byte], pos, end)
+    if pos >= len(source)
+        end
+    else
+        let c = utf8_decode(source,pos)
+        let next = pos + utf8_width(c)
+        if score_whitespace(c)
+            score_trim_end(source,next,end)
+        else
+            score_trim_end(source,next,next)
+
+// The accumulator is checked after every digit. Never multiply an
+// already out-of-range value, so a long leading-zero run is safe.
+fn score_digits(source: [byte], pos, end, magnitude, minus)
+    if pos >= end
+        magnitude * (1 - 2 * minus)
+    else
+        let digit = at(source,pos) - 48
+        if (digit < 0) + (digit > 9)
+            score_invalid(0)
+        else
+            let next = magnitude * 10 + digit
+            if next > 2147483647 + minus
+                score_invalid(0)
+            else
+                score_digits(source,pos + 1,end,next,minus)
+
+fn score_parse_number(source: [byte], start, end)
+    if start >= end
+        score_invalid(0)
+    else
+        let first = utf8_decode(source,start)
+        let signed = (first == 43) + (first == 45) + (first == 8722)
+        let minus = (first == 45) + (first == 8722)
+        let digits = start + signed * utf8_width(first)
+        if digits >= end
+            score_invalid(0)
+        else
+            score_digits(source,digits,end,0,minus)
+
+// Limit raw UTF-8 byte length before trimming or decoding.
+fn score_parse_input(source: [byte])
+    if len(source) > 64
+        score_invalid(0)
+    else
+        if utf8_valid(source)
+            let start = score_trim_start(source,0)
+            let end = score_trim_end(source,start,start)
+            score_parse_number(source,start,end)
+        else
+            score_invalid(0)
