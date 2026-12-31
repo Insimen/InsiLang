@@ -717,7 +717,7 @@ targets' emitted objects are not executed by this Linux gate.
 Portable Linux x64 may replace a fully validated terminal conditional
 with a single selected scalar operand and an otherwise identical checked
 arithmetic tree. The bounded recognizer accepts a signed comparison of
-immutable integer parameters and small decimal literals, two terminal
+immutable integer parameters and decimal literals from -256 through 255, two terminal
 arms with up to three immutable operands and the same arithmetic operators,
 and exactly one differing operand. It silently retains the ordinary
 emitted body for everything outside that subset. No speculative arithmetic
