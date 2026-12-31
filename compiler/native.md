@@ -692,3 +692,11 @@ argument addresses remain on the initial stack above the generated call
 frames. The scan reads one byte at a time, tests for NUL before advancing,
 and fails instead of proceeding beyond byte offset 4096. Argchr then checks
 its requested index against the measured string length before reading.
+
+On Linux x86-64, the existing direct source test gate
+`bash compiler/server/test-source VERIFIED_HOST_COMPILER` builds the new
+portable emitter, runs the actual argument and guest-memory conformance
+programs, compiles refusal cases for every other portable target, and
+compares one argument-free program against pre-feature binary checksums
+for all seven targets. This is source-level verification; the other
+targets' emitted objects are not executed by this Linux gate.

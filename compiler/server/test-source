@@ -249,4 +249,111 @@ if [[ $(uname -sm) == 'Linux x86_64' ]]; then
     grep -Fq 'Page commitment exceeds test bound.' "$work/error"
     printf '%s\n' 'PASS: native InsiLang peak RSS, zero/full page touches and input refusal.'
 fi
+# Read-only process arguments: test the new portable Linux emitter, not
+# the server compiler (which deliberately does not enable this capability).
+cli_args_gate() {
+    local area="$work/cli-args" target expression status mode i j k length octet escape one raw
+    local reader errors memory emitter input expected actual
+    local -a empty_args random_args
+    mkdir -p "$area/artifacts"
+    # Compare outputs without argument primitives to byte digests recorded
+    # from the verified compiler before the CLI feature was introduced.
+    for target in insic-linux-x64 insic-arm64 insic.exe libinsi.so insic-macos.o insic-ios.o insic.wasm; do
+        "$root/compiler/build-source" "$target" "$ic" > "$area/unit"
+        "$ic" < "$area/unit" > "$area/emitter-$target"
+        chmod 700 "$area/emitter-$target"
+        "$area/emitter-$target" < "$root/compiler/tests/cli-args-legacy.insi" > "$area/artifacts/$target"
+        if [[ $target != insic-linux-x64 ]]; then
+            for expression in 'argc(0)' 'arglen(0)' 'argchr(0,0)'; do
+                status=0
+                printf 'fn main(n)\n    %s\n' "$expression" | "$area/emitter-$target" > "$area/refused" 2> "$area/diagnostic" || status=$?
+                [[ $status == 2 && ! -s "$area/refused" && -s "$area/diagnostic" ]]
+            done
+        fi
+    done
+    (cd "$area/artifacts"; sha256sum --check --strict "$root/compiler/tests/cli-args-legacy.sha256")
+    emitter=$area/emitter-insic-linux-x64
+    reader=$area/reader; errors=$area/errors; memory=$area/memory
+    cat "$root/stdlib/native/io.insi" "$root/compiler/tests/cli-args.insi" | "$emitter" > "$reader"
+    "$emitter" < "$root/compiler/tests/cli-args-errors.insi" > "$errors"
+    "$emitter" < "$root/compiler/tests/cli-args-memory.insi" > "$memory"
+    chmod 700 "$reader" "$errors" "$memory"
+    input=$area/input; expected=$area/expected; actual=$area/actual
+
+    # Independent reference framing: shell only forwards real OS argv and
+    # binary stdin, including embedded newlines and non-UTF8 byte sequences.
+    cli_expect() {
+        local arg
+        {
+            printf '%s\n' "$#"
+            for arg in "$@"; do printf '%s:%s\n' "${#arg}" "$arg"; done
+            printf '%s\n' "$(wc -c < "$input")"
+            cat "$input"
+        } > "$expected"
+        (exec -a "$1" "$reader" "${@:2}") < "$input" > "$actual" 2> "$area/diagnostic"
+        [[ ! -s "$area/diagnostic" ]]
+        cmp "$expected" "$actual"
+    }
+    cli_denied() {
+        local result=0
+        "$@" < "$input" > "$actual" 2> "$area/diagnostic" || result=$?
+        [[ $result == 2 && ! -s "$actual" ]]
+    }
+    : > "$input"; cli_expect "$reader"
+    printf '\000stdin\377' > "$input"; cli_expect 'custom argv zero'
+    printf '\000' > "$input"; cli_expect "$reader" ''
+    : > "$input"; cli_expect "$reader" $'newline\r\nquote"tab\t' ' leading and trailing ' '$literal;' ''
+    raw=
+    for ((i=1; i<=255; i++)); do
+        printf -v escape '\\%03o' "$i"; printf -v one '%b' "$escape"; raw+=$one
+    done
+    { printf '\000'; printf '%s' "$raw"; } > "$input"
+    cli_expect "$reader" $'\303\251\344\270\255\360\237\230\200' "$raw"
+    : > "$input"
+    printf -v raw '%4096s' ''; cli_expect "$reader" "$raw"
+    empty_args=()
+    for ((i=0; i<127; i++)); do empty_args+=(''); done
+    cli_expect "$reader" "${empty_args[@]}"
+    head -c 65536 /dev/zero > "$input"; cli_expect "$reader" a b
+
+    # Twenty deterministic generated argument vectors. Byte values span the
+    # OS's entire non-NUL range; the runtime does not interpret them as text.
+    for ((i=0; i<20; i++)); do
+        random_args=("$reader")
+        for ((j=0; j<i; j++)); do
+            raw=; length=$(((17*i + 31*j) % 81))
+            for ((k=0; k<length; k++)); do
+                octet=$((1+(37*i+73*j+19*k)%255))
+                printf -v escape '\\%03o' "$octet"; printf -v one '%b' "$escape"; raw+=$one
+            done
+            random_args+=("$raw")
+        done
+        head -c "$i" /dev/zero > "$input"
+        cli_expect "${random_args[@]}"
+    done
+    # Buffered stdout must be withheld on every rejected argv access.
+    for mode in A B C D E F G H I; do
+        printf '%s' "$mode" > "$input"; cli_denied "$errors"
+    done
+    printf L > "$input"; cli_denied "$errors" "${empty_args[@]}" ''
+    printf -v raw '%4097s' ''
+    printf J > "$input"; cli_denied "$errors" "$raw"
+    printf K > "$input"; cli_denied "$errors" ''
+    : > "$input"; cli_denied "$reader" "$raw"; cli_denied "$reader" "${empty_args[@]}" ''
+    head -c 65537 /dev/zero > "$input"; cli_denied "$reader"
+    for expression in 'argc(0,1)' 'arglen(0,1)' 'argchr(0)' 'arglen("x")' 'argchr(0,"x")'; do
+        status=0
+        printf 'fn main(n)\n    %s\n' "$expression" | "$emitter" > "$area/refused" 2> "$area/diagnostic" || status=$?
+        [[ $status == 2 && ! -s "$area/refused" && -s "$area/diagnostic" ]]
+    done
+    head -c 65536 /dev/zero | tr '\000' Z > "$input"
+    "$memory" V < "$input" > "$actual" 2> "$area/diagnostic"
+    [[ ! -s "$area/diagnostic" ]]
+    printf '3ZV\001' | cmp - "$actual"
+    for mode in {A..T}; do cli_denied "$memory" "$mode"; done
+    printf '%s\n' 'PASS: 28 real argv cases, 15 runtime refusals, 5 arity/type refusals, 21 guest-memory checks, 7 unchanged legacy target artifacts and 18 unsupported-target refusals.'
+}
+if [[ $(uname -sm) == 'Linux x86_64' ]]; then
+    cli_args_gate
+fi
 printf '%s\n' 'PASS: 3 reproducible packed targets; raw/packed equivalence when admissible; padded source and fail-closed bounds.'
