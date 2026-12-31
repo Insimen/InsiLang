@@ -64,3 +64,14 @@ if [[ -n $runner ]]; then
 else
     replay "$here/cooperative-fixtures/cooperative.cases" 24481 27 scheduler "$work/cooperative-oracle-driver"
 fi
+# The portable channel is a separate pure module. Keep the original
+# scheduler corpus above, and run channel guards/replay in the same gate.
+cat "$root/stdlib/native/"{io,binary}.insi "$root/stdlib/compute/cooperative-channel.insi" "$here/cooperative-channel-driver.insi" | "${compiler[@]}" > "$work/channel-driver"
+cat "$root/stdlib/native/io.insi" "$root/stdlib/compute/"{cooperative,cooperative-channel}.insi "$here/cooperative-channel-guards.insi" | "${compiler[@]}" > "$work/channel-guards"
+chmod 700 "$work/channel-driver" "$work/channel-guards"
+run "$work/channel-guards" </dev/null | cmp - <(printf A)
+if [[ -n $runner ]]; then
+    replay "$here/cooperative-fixtures/cooperative-channel.cases" 2596 4 cooperative-channel "$runner" "$work/channel-driver"
+else
+    replay "$here/cooperative-fixtures/cooperative-channel.cases" 2596 4 cooperative-channel "$work/channel-driver"
+fi

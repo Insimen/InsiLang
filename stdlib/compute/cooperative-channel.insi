@@ -1,0 +1,162 @@
+// Serial cooperative FIFO: marker, capacity, state, count, head, payloads.
+// State 1 open, 2 closed (drain), 3 cancelled (abandon). No thread access.
+// All public APIs validate the region before accessing payloads.
+fn coop_chan_words(capacity)
+    if capacity<1 || capacity>256
+        -1
+    else
+        5+capacity
+
+fn coop_chan_fits(base,capacity)
+    if capacity<1 || capacity>256
+        0
+    else
+        (base>=0)*(base<=65536-5-capacity)
+
+fn coop_chan_valid(base)
+    if base<0 || base>65531
+        0
+    else
+        if get(base)!=826819395
+            0
+        else
+            let capacity=get(base+1)
+            if coop_chan_fits(base,capacity)==0
+                0
+            else
+                let state=get(base+2)
+                let count=get(base+3)
+                let head=get(base+4)
+                (state>=1)*(state<=3)*(count>=0)*(count<=capacity)*(head>=0)*(head<capacity)*((state!=3)+(state==3)*(count==0)*(head==0))
+
+fn coop_chan_clear(base,capacity)
+    for i in 0..capacity with ignored=0
+        put(base+5+i,0)
+
+fn coop_chan_init(base,capacity)
+    if coop_chan_fits(base,capacity)==0
+        -1
+    else
+        if get(base)!=0
+            -1
+        else
+            let cleared=coop_chan_clear(base,capacity)
+            let bound=put(base+1,capacity)
+            let state=put(base+2,1)
+            let count=put(base+3,0)
+            let head=put(base+4,0)
+            let marker=put(base,826819395)
+            1
+
+fn coop_chan_state(base)
+    if coop_chan_valid(base)
+        get(base+2)
+    else
+        -1
+
+fn coop_chan_count(base)
+    if coop_chan_valid(base)
+        get(base+3)
+    else
+        -1
+
+fn coop_chan_send_ready(base)
+    let state=coop_chan_state(base)
+    if state<0
+        -1
+    else
+        if state!=1
+            0-state
+        else
+            get(base+3)<get(base+1)
+
+fn coop_chan_recv_ready(base)
+    let state=coop_chan_state(base)
+    if state<0
+        -1
+    else
+        if state==3
+            -3
+        else
+            if get(base+3)>0
+                1
+            else
+                if state==2
+                    -2
+                else
+                    0
+
+// Internal helpers require a validated table and in-range offset.
+fn coop_chan_ring(offset,capacity)
+    offset-(offset>=capacity)*capacity
+
+fn coop_chan_try_send(base,value)
+    let status=coop_chan_send_ready(base)
+    if status!=1
+        status
+    else
+        let capacity=get(base+1)
+        let count=get(base+3)
+        let tail=coop_chan_ring(get(base+4)+count,capacity)
+        let stored=put(base+5+tail,value)
+        let grew=put(base+3,count+1)
+        1
+
+fn coop_chan_output(base,out)
+    if out<0 || out>65535
+        0
+    else
+        (out<base)+(out>=base+5+get(base+1))
+
+fn coop_chan_read(base,out,take)
+    if coop_chan_valid(base)==0
+        -1
+    else
+        if coop_chan_output(base,out)==0
+            -1
+        else
+            let status=coop_chan_recv_ready(base)
+            if status!=1
+                status
+            else
+                let head=get(base+4)
+                let value=get(base+5+head)
+                let stored=put(out,value)
+                if take
+                    let cleared=put(base+5+head,0)
+                    let next=put(base+4,coop_chan_ring(head+1,get(base+1)))
+                    let count=put(base+3,get(base+3)-1)
+                    1
+                else
+                    1
+
+fn coop_chan_try_recv(base,out)
+    coop_chan_read(base,out,1)
+
+fn coop_chan_peek(base,out)
+    coop_chan_read(base,out,0)
+
+fn coop_chan_close(base)
+    let state=coop_chan_state(base)
+    if state<0
+        -1
+    else
+        if state==3
+            -3
+        else
+            let closed=put(base+2,2)
+            1
+
+fn coop_chan_cancel(base)
+    let state=coop_chan_state(base)
+    if state<0
+        -1
+    else
+        if state==3
+            1
+        else
+            let cleared=coop_chan_clear(base,get(base+1))
+            let count=put(base+3,0)
+            let head=put(base+4,0)
+            let cancelled=put(base+2,3)
+            1
