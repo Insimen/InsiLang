@@ -1,0 +1,217 @@
+// Bounded semantic versions: ASCII only; three core fields in 0..2147483647.
+fn sv_digit(byte)
+    (byte >= 48) * (byte <= 57)
+
+fn sv_id_byte(byte)
+    sv_digit(byte) + (byte >= 65) * (byte <= 90) + (byte >= 97) * (byte <= 122) + (byte == 45)
+
+fn sv_scan(source: [byte], pos, digits_only)
+    if pos == len(source)
+        pos
+    else
+        let byte = at(source, pos)
+        if sv_digit(byte) + (digits_only == 0) * sv_id_byte(byte)
+            sv_scan(source, pos + 1, digits_only)
+        else
+            pos
+
+fn sv_core_field(source: [byte], start)
+    let end = sv_scan(source, start, 1)
+    let count = end - start
+    if (count == 0) + (count > 10)
+        -1
+    else
+        if (count > 1) * (at(source, start) == 48)
+            -1
+        else
+            let value = for i in 0..count with total = 0
+                total * 10 + at(source, start + i) - 48
+            if value > 2147483647
+                -1
+            else
+                end
+
+fn sv_core_next(source: [byte], start)
+    let end = sv_core_field(source, start)
+    if (end < 0) + (end == len(source))
+        -1
+    else
+        if at(source, end) == 46
+            end + 1
+        else
+            -1
+
+fn sv_core_end(source: [byte])
+    let minor = sv_core_next(source, 0)
+    if minor < 0
+        -1
+    else
+        let patch = sv_core_next(source, minor)
+        if patch < 0
+            -1
+        else
+            sv_core_field(source, patch)
+
+// Return EOF or the '+' separator, or -1 on a malformed identifier list.
+fn sv_ids(source: [byte], start, prerelease)
+    let end = sv_scan(source, start, 0)
+    if end == start
+        -1
+    else
+        let numeric = sv_scan(source, start, 1) == end
+        if prerelease * numeric * (end - start > 1) * (at(source, start) == 48)
+            -1
+        else
+            if end == len(source)
+                end
+            else
+                let delimiter = at(source, end)
+                if delimiter == 46
+                    sv_ids(source, end + 1, prerelease)
+                else
+                    if prerelease * (delimiter == 43)
+                        end
+                    else
+                        -1
+
+fn sv_build_valid(source: [byte], separator)
+    if separator < 0
+        0
+    else
+        if separator == len(source)
+            1
+        else
+            if at(source, separator) == 43
+                sv_ids(source, separator + 1, 0) == len(source)
+            else
+                0
+
+fn semver_valid(source: [byte])
+    if (len(source) < 5) + (len(source) > 128)
+        0
+    else
+        let end = sv_core_end(source)
+        if end < 0
+            0
+        else
+            if end == len(source)
+                1
+            else
+                if at(source, end) == 45
+                    sv_build_valid(source, sv_ids(source, end + 1, 1))
+                else
+                    sv_build_valid(source, end)
+
+fn sv_sign(value)
+    (value > 0) - (value < 0)
+
+fn sv_lex(left: [byte], right: [byte], i, j, lend, rend)
+    if (i == lend) + (j == rend)
+        sv_sign((lend - i) - (rend - j))
+    else
+        let difference = at(left, i) - at(right, j)
+        if difference
+            sv_sign(difference)
+        else
+            sv_lex(left, right, i + 1, j + 1, lend, rend)
+
+// Numeric identifiers have no leading zeros. Comparing length avoids overflow
+// for prerelease identifiers much larger than a machine integer.
+fn sv_numeric_order(left: [byte], right: [byte], i, j, lend, rend)
+    let difference = (lend - i) - (rend - j)
+    if difference
+        sv_sign(difference)
+    else
+        sv_lex(left, right, i, j, lend, rend)
+
+fn sv_core_order(left: [byte], right: [byte], i, j, remaining)
+    let lend = sv_scan(left, i, 1)
+    let rend = sv_scan(right, j, 1)
+    let order = sv_numeric_order(left, right, i, j, lend, rend)
+    if order
+        order
+    else
+        if remaining == 1
+            0
+        else
+            sv_core_order(left, right, lend + 1, rend + 1, remaining - 1)
+
+fn sv_pre_present(source: [byte], end)
+    if end == len(source)
+        0
+    else
+        at(source, end) == 45
+
+fn sv_pre_more(source: [byte], end)
+    if end == len(source)
+        0
+    else
+        at(source, end) == 46
+
+fn sv_identifier_order(left: [byte], right: [byte], i, j, lend, rend)
+    let lnum = sv_scan(left, i, 1) == lend
+    let rnum = sv_scan(right, j, 1) == rend
+    if lnum != rnum
+        rnum - lnum
+    else
+        if lnum
+            sv_numeric_order(left, right, i, j, lend, rend)
+        else
+            sv_lex(left, right, i, j, lend, rend)
+
+fn sv_pre_order(left: [byte], right: [byte], i, j)
+    let lend = sv_scan(left, i, 0)
+    let rend = sv_scan(right, j, 0)
+    let order = sv_identifier_order(left, right, i, j, lend, rend)
+    if order
+        order
+    else
+        let lmore = sv_pre_more(left, lend)
+        let rmore = sv_pre_more(right, rend)
+        if lmore != rmore
+            lmore - rmore
+        else
+            if lmore
+                sv_pre_order(left, right, lend + 1, rend + 1)
+            else
+                0
+
+fn semver_compare(left: [byte], right: [byte])
+    if semver_valid(left) * semver_valid(right) == 0
+        fail "Expected two valid bounded semantic versions."
+    else
+        let core = sv_core_order(left, right, 0, 0, 3)
+        if core
+            core
+        else
+            let lend = sv_core_end(left)
+            let rend = sv_core_end(right)
+            let lpre = sv_pre_present(left, lend)
+            let rpre = sv_pre_present(right, rend)
+            if lpre != rpre
+                rpre - lpre
+            else
+                if lpre
+                    sv_pre_order(left, right, lend + 1, rend + 1)
+                else
+                    0
+
+// Read a core component after validation, using indices 0 (major), 1
+// (minor), and 2 (patch). No scratch or retained parser state.
+fn sv_part_start(source: [byte], start, field)
+    if field == 0
+        start
+    else
+        sv_part_start(source, sv_scan(source, start, 1) + 1, field - 1)
+
+fn semver_part(source: [byte], field)
+    if (field < 0) + (field > 2)
+        fail "Semantic version component must be 0, 1, or 2."
+    else
+        if semver_valid(source) == 0
+            fail "Expected a valid bounded semantic version."
+        else
+            let start = sv_part_start(source, 0, field)
+            let end = sv_scan(source, start, 1)
+            for i in start..end with value = 0
+                value * 10 + at(source, i) - 48
