@@ -194,6 +194,13 @@ if command -v python3 >/dev/null 2>&1; then
 else
     printf '%s\n' 'SKIP independent memory oracle (Python 3 unavailable)'
 fi
+if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1; then
+    if [[ -n $runner ]]; then
+        bash "$root/tools/dependencies/test.sh" "$runner"
+    else
+        bash "$root/tools/dependencies/test.sh"
+    fi
+fi
 bash "$root/compiler/tests/test-bootstrap-source" "$work/seed"
 bash "$root/compiler/device/test-packagers" "$work/seed"
 if [[ -z $runner ]]; then printf '%s\n' 'SKIP WASI execution (cross-build verified)' ; fi

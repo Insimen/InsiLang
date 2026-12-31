@@ -85,7 +85,7 @@ def main(root):
     assert snapshot(base)==before
     moved=root/'relocated package';shutil.copytree(base,moved)
     assert good('--json',moved/'insi.package')==exact
-    for target in ('linux-arm64','macos-arm64-object','wasi'):
+    for target in ('linux-arm64','macos-arm64-object','wasi','windows-x64'):
         manifest(base,paths,target)
         assert json.loads(good('--json',m))==expected(['number','app'],paths,deps,target)
 
@@ -105,7 +105,7 @@ def main(root):
             nl='\r\n' if i%2 else '\n'
             rows=['// staged module','module '+n]+['use '+dep+' // direct edge' for dep in uses]+['fn value(n)','    n']
             write(graph,p,nl.join(rows)+(nl if i%3==0 else ''))
-        target=('linux-x64','wasi','linux-arm64','macos-arm64-object')[t%4]
+        target=('linux-x64','wasi','linux-arm64','macos-arm64-object','windows-x64')[t%5]
         gm=manifest(graph,paths,target)
         actual=json.loads(good('--json',gm))
         assert actual==expected(names,paths,deps,target),actual
@@ -172,7 +172,7 @@ def main(root):
     for i,p in enumerate(paths[:-1]):write(many,p,f'module m{i}\n')
     write(many,paths[-1],'module app\n')
     bad('--json',manifest(many,paths),token='16-module limit')
-    print('PASS: dependency report deterministic text/JSON, four targets, 20 DAGs, relocation, explicit graph-only scope, input/role/graph refusal and no package writes.')
+    print('PASS: dependency report deterministic text/JSON, five targets, 20 DAGs, relocation, explicit graph-only scope, input/role/graph refusal and no package writes.')
 
 
 if __name__=='__main__':
