@@ -1,0 +1,67 @@
+// Exact weighted discrete ranks without expanding conceptual repetitions.
+fn weighted_quantile_weight(total,weight)
+    if total<0 || weight<0 || weight>65535
+        -1
+    else
+        total+weight
+
+fn weighted_quantile_min(a,b)
+    if a<b
+        a
+    else
+        b
+
+fn weighted_quantile_max(a,b)
+    if a>b
+        a
+    else
+        b
+
+// Floor midpoint using quotient and signed remainder, without low+high.
+fn weighted_quantile_mid(low,high)
+    let halves=low/2+high/2
+    let remainder=low%2+high%2
+    halves+remainder/2-(remainder<0 && remainder%2!=0)
+
+fn weighted_quantile_select(values: [int],weights: [int],start,end,rank,low,high)
+    if low==high
+        low
+    else
+        let mid=weighted_quantile_mid(low,high)
+        let cumulative=for i in start..end with total=0
+            total+at(weights,i)*(at(values,i)<=mid)
+        if cumulative>rank
+            weighted_quantile_select(values,weights,start,end,rank,low,mid)
+        else
+            weighted_quantile_select(values,weights,start,end,rank,mid+1,high)
+
+fn weighted_quantile_rank(values: [int],weights: [int],start,end,rank)
+    let low=for i in start..end with value=at(values,start)
+        weighted_quantile_min(value,at(values,i))
+    let high=for i in start..end with value=at(values,start)
+        weighted_quantile_max(value,at(values,i))
+    weighted_quantile_select(values,weights,start,end,rank,low,high)
+
+fn weighted_quantile_result(values: [int],weights: [int],start,end,numerator,denominator,upper,out)
+    let total=for i in start..end with sum=0
+        weighted_quantile_weight(sum,at(weights,i))
+    if total<0
+        -2
+    else
+        if total==0
+            -3
+        else
+            let scaled=(total-1)*numerator
+            let rank=scaled/denominator+(scaled%denominator!=0)*upper
+            1+0*put(out,weighted_quantile_rank(values,weights,start,end,rank))
+
+// 1 success, -1 invalid bounds, -2 out-of-domain examined weight,
+// -3 zero total weight. Any refusal leaves the result slot unchanged.
+fn weighted_quantile_ints(values: [int],weights: [int],start,end,numerator,denominator,upper,out)
+    if len(values)>256 || len(weights)!=len(values) || start<0 || end<=start || end>len(values) || denominator<1 || denominator>65536 || numerator<0 || numerator>denominator || (upper!=0 && upper!=1) || out<0 || out>65535
+        -1
+    else
+        weighted_quantile_result(values,weights,start,end,numerator,denominator,upper,out)
+
+fn weighted_quantile_median(values: [int],weights: [int],start,end,upper,out)
+    weighted_quantile_ints(values,weights,start,end,1,2,upper,out)

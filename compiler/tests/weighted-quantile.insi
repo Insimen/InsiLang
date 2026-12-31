@@ -1,0 +1,42 @@
+fn weighted_quantile_test_clear(dummy)
+    let a=put(0,101)
+    let b=put(1,102)
+    let c=put(65534,103)
+    put(65535,-456)
+
+fn weighted_quantile_test_emit(status,out)
+    let a=write_byte(write_int(out,status),9)
+    let b=write_byte(write_int(a,get(0)),9)
+    let c=write_byte(write_int(b,get(1)),9)
+    let d=write_byte(write_int(c,get(65534)),9)
+    write_lf(write_int(d,get(65535)))
+
+fn weighted_quantile_test_call(input: [byte],pos,values: [int],weights: [int])
+    let kind=at(input,pos+4)
+    let start=read_i64_le(input,pos+5)
+    let end=read_i64_le(input,pos+13)
+    let numerator=read_i64_le(input,pos+21)
+    let denominator=read_i64_le(input,pos+29)
+    let upper=read_i64_le(input,pos+37)
+    let dest=read_i64_le(input,pos+45)
+    if kind==0
+        weighted_quantile_ints(values,weights,start,end,numerator,denominator,upper,dest)
+    else
+        weighted_quantile_median(values,weights,start,end,upper,dest)
+
+fn weighted_quantile_test_row(input: [byte],row,out)
+    let pos=row*4156
+    let count=read_u16_le(input,pos)
+    let weight_count=read_u16_le(input,pos+2)
+    let values=for i in 0..count
+        read_i64_le(input,pos+60+8*i)
+    let weights=for i in 0..weight_count
+        read_i64_le(input,pos+2108+8*i)
+    let init=weighted_quantile_test_clear(0)
+    let status=weighted_quantile_test_call(input,pos,values,weights)
+    weighted_quantile_test_emit(status,out)
+
+fn main(n)
+    let input=bytes(0,n)
+    for i in 0..n/4156 with out=0
+        weighted_quantile_test_row(input,i,out)

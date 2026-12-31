@@ -26,3 +26,11 @@ if [[ -n $runner ]]; then
 else
     python3 -I "$root/stdlib/package/test-constraint.py" "$work/constraint-check"
 fi
+
+cat "$root/stdlib/native/io.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/select.insi" "$root/stdlib/package/select-test.insi" | "${compiler[@]}" > "$work/select-check"
+chmod 700 "$work/select-check"
+if [[ -n $runner ]]; then
+    python3 -I "$root/stdlib/package/test-select.py" "$runner" "$work/select-check"
+else
+    python3 -I "$root/stdlib/package/test-select.py" "$work/select-check"
+fi

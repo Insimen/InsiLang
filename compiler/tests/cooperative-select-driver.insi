@@ -1,0 +1,61 @@
+// The test script supplies cr_command from the previously tested
+// scheduler/mailbox oracle driver, without its entry point.
+fn cs_selector(code,base,a,b)
+    if code==22
+        coop_select_init(base,a)
+    else
+        if code==23
+            coop_select_watch_ready(base,a,b)
+        else
+            if code==24
+                coop_select_watch_terminal(base,a,b)
+            else
+                if code==25
+                    coop_select_watch_result(base,a,b)
+                else
+                    if code==26
+                        coop_select_size(base)
+                    else
+                        if code==27
+                            coop_select_kind(base,a)
+                        else
+                            if code==28
+                                coop_select_base(base,a)
+                            else
+                                if code==29
+                                    coop_select_token(base,a)
+                                else
+                                    if code==30
+                                        coop_select_status(base,a)
+                                    else
+                                        if code==31
+                                            coop_select_ready_count(base)
+                                        else
+                                            if code==32
+                                                coop_select_stale_count(base)
+                                            else
+                                                if code==33
+                                                    coop_select_poll(base)
+                                                else
+                                                    if code==34
+                                                        coop_select_reset(base)
+                                                    else
+                                                        coop_select_words(a)
+
+fn cs_command(code,base,a,b)
+    if code<22
+        cr_command(code,base,a,b)
+    else
+        cs_selector(code,base,a,b)
+
+fn cs_line(data: [byte],offset,index)
+    let result=cs_command(at(data,offset),read_i64_be(data,offset+1),read_i64_be(data,offset+9),read_i64_be(data,offset+17))
+    write_lf(write_int(index,result))
+
+fn main(n)
+    if n%25
+        fail "Partial readiness selection command."
+    else
+        let data=bytes(0,n)
+        for i in 0..n/25 with cursor=0
+            cs_line(data,25*i,cursor)

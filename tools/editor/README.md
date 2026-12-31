@@ -1,13 +1,14 @@
-# Local editor diagnostics, symbols, folding and hover
+# Local editor diagnostics, symbols, folding, hover and completion
 
 `insi-editor` is a deliberately small, local stdio adapter for a trusted
 portable InsiLang compiler. It accepts Language Server Protocol (LSP)
 messages from one editor connection and publishes direct compiler
 syntax/name/type diagnostics for **one open document**, using full-text
 changes. It also returns a read-only lexical declaration outline and
-line-only folding ranges and lexical declaration hovers for that same
-buffer. It does not require or start a network service. This is not a
-complete language server or a published editor extension.
+line-only folding ranges, lexical declaration hovers and bounded
+completion of same-document declaration names for that same buffer. It
+does not require or start a network service. This is not a complete
+language server or a published editor extension.
 
 ## Run locally
 
@@ -31,8 +32,10 @@ editor is opened, written, or read by the adapter.
 
 The adapter advertises default UTF-16 positions, full-text synchronization
 (`openClose: true`, `change: 1`), `documentSymbolProvider: true` and
-`foldingRangeProvider: true` and `hoverProvider: true`. It accepts a
-client that offers UTF-16 or omits the optional encoding list; an explicit list without UTF-16 is
+`foldingRangeProvider: true`, `hoverProvider: true` and an empty
+`completionProvider` options object (manual invocation, no trigger
+characters or resolve provider). It accepts a client that offers UTF-16
+or omits the optional encoding list; an explicit list without UTF-16 is
 rejected. The supported lifecycle is:
 
 * `initialize` with capabilities, then `initialized`;
@@ -44,6 +47,8 @@ rejected. The supported lifecycle is:
   currently accepted version of the open buffer; other URIs are rejected;
 * `textDocument/hover` accepts a UTF-16 position in that same retained
   buffer and returns only lexical declaration-name information;
+* `textDocument/completion` accepts a UTF-16 cursor in that buffer and
+  returns exact-prefix lexical declaration-name completion items;
 * `textDocument/didClose` clears diagnostics and releases the current
   buffer; a subsequent open starts a new version history;
 * `shutdown` responds with `null`, followed by `exit`.
@@ -52,7 +57,7 @@ Unrelated notifications are ignored; supported-state unknown requests
 receive a method-not-supported error. Invalid or ambiguous request
 framing, unsupported incremental edits, oversized inputs and an
 unmappable compiler outcome terminate the local adapter without
-publishing a fabricated diagnostic. No completion, reference hover, definition
+publishing a fabricated diagnostic. No semantic or cross-document completion, reference hover, definition
 lookup, cross-document or workspace symbols, formatting integration,
 multi-document store, workspace/module resolver,
 semantic analysis beyond the compiler, incremental edits, cancellation,
@@ -157,6 +162,50 @@ compiler invocation, cache, or persistent worker is needed for a hover
 query. Position and source lengths are bounded to 32,768, and it scans
 only the retained text to identify the selected row.
 
+## Complete local declaration names
+
+`textDocument/completion` returns an array of literal declaration names
+from the same retained buffer. The cursor must sit at the end of a
+nonempty ASCII identifier prefix (1–48 characters) in a physical line.
+The prefix must start with an ASCII letter or underscore; a cursor inside
+an identifier, directly adjacent to a non-ASCII byte, or in an empty
+prefix produces an empty list. For conservative recovery during editing,
+any single or double quote or `//` marker before the cursor on that
+line also yields an empty list, even after a closed string. UTF-16
+positions that are invalid or split a surrogate pair return a parameter
+error; LF, CRLF and lone CR use the shared position mapper.
+
+Only declaration names recognized by the existing outline scanner are
+considered, including the exact admitted export/generic header forms.
+Names are matched by case-sensitive byte prefix and returned in source
+order, keeping the first occurrence of identical names. This is lexical
+admission rather than scope, import, type or visibility analysis. It can
+suggest a declaration before or after the cursor, including a partially
+edited header admitted by the scanner. It does not complete arguments,
+properties, snippets, keywords, or external symbols. The result is a
+plain `CompletionItem[]` with `label`, LSP kind (Function 3, Enum 13,
+Struct 22), and a `textEdit` replacing exactly the typed prefix. For
+example, assuming `fn sample(n)` appears in the buffer, a cursor after
+`    sa` on line 4 returns:
+
+```json
+{"jsonrpc":"2.0","id":59,"result":[{"label":"sample","kind":3,"textEdit":{"range":{"start":{"line":4,"character":4},"end":{"line":4,"character":6}},"newText":"sample"}}]}
+```
+
+The request accepts `textDocument` and `position`, optionally also the
+manual-invocation context `{"triggerKind":1}`. Other contexts and
+unsupported fields receive a parameter error. Unmatched prefixes,
+comments and strings produce an empty list. A wrong or closed URI yields
+an error; the current accepted version is the only source. The existing
+180-declaration bound applies during an eligible prefix query, including
+nonmatches and duplicate declarations. Excess declarations produce an
+explicit error, never a truncated list. Deduplication uses up to 180
+scratch slots and bounded comparisons against emitted labels; the largest
+valid response fits the existing 49,152-byte frame cap. There is no
+additional persistent index, file discovery or compiler execution for
+completion requests. Client display ordering may differ from the wire
+array order.
+
 ## Diagnostic meaning and resource limits
 
 The direct compiler emits `Insi E<code> at byte <offset>: <message>` on
@@ -174,10 +223,9 @@ cursor that splits Unicode/CRLF is rejected, not rounded or guessed.
 The native launcher performs only bounded stdio transport, compilation
 and temporary-file orchestration. Request parsing, URI comparison,
 initialization capabilities, synchronization/state admission decisions,
-version checks, shared lexical symbol/folding and hover scanning, JSON
-response generation, compiler diagnostic parsing and UTF-16 position conversion
-run in pure
-InsiLang modules. The editor phase,
+version checks, shared lexical symbol/folding, hover and completion
+scanning, JSON response generation, compiler diagnostic parsing and UTF-16
+position conversion run in pure InsiLang modules. The editor phase,
 current URI token and version are retained by the launcher between worker
 invocations. No untrusted content is evaluated by the shell.
 
@@ -186,8 +234,8 @@ frame body, 32,768-byte encoded JSON source-text content (before decoding),
 1,024-byte raw URI/ID string tokens, signed 32-bit request integer IDs,
 nonnegative signed 32-bit document versions, 4,096 JSON scratch slots,
 at most 4,096 bytes of compiler diagnostics, and at most 180 recognized
-declarations for either outline query. The trusted compiler is invoked
-with a 10-second wall-clock limit per document. Inputs exceeding
+declarations per outline or eligible completion query. The trusted
+compiler is invoked with a 10-second wall-clock limit per document. Inputs exceeding
 the local limits fail rather than being silently truncated. The child
 workers still use the compiler's ordinary portable memory bounds. This is
 a bounded local tool, not an OS sandbox for hostile compiler binaries or
@@ -203,11 +251,11 @@ bash tools/editor/test.sh "$WASI_RUNNER" "$INSIC_WASM"
 Python 3 is used **only for synthetic QA**. The Linux native test drives a
 real stdio session and checks exact framing, initialization, versioned
 error publication, correction, stale/equal version suppression, close,
-shutdown, malformed input refusals, retained-buffer symbol, folding and hover
+shutdown, malformed input refusals, retained-buffer symbol, folding, hover and completion
 requests, UTF-16 symbol ranges, and exact multi-line fold ranges. The real compiler checks a
 synthetic direct program with `é` and an astral character in a preceding
 comment, then the corrected program; the compiler's actual byte cursor is
 independently converted to the expected UTF-16 position. The WASI suite
 runs all three identical pure InsiLang workers and the real WASI compiler,
-with exact output, declaration count, range, Unicode bounds, exact hover content and refusal checks.
+with exact output, declaration count, range, Unicode bounds, exact hover content, completion prefix/text-edit ranges and refusal checks.
 The launcher itself is Linux/native only.

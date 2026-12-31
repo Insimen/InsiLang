@@ -1,0 +1,16 @@
+// One test call: constraint LF, then raw LF-terminated candidate list.
+fn svs_test_main(source: [byte], end)
+    let constraint = slice(source,0,end)
+    let list = slice(source,end+1,len(source)-end-1)
+    let selected = semver_select_offset(list,constraint)
+    let original = semver_selected(list,constraint)
+    let cursor = write_lf(write_int(0,selected))
+    write_lf(write_bytes(cursor,original))
+
+fn main(n)
+    let source = bytes(0,n)
+    let end = find8(source,0,n,10)
+    if end == n
+        fail "Missing constraint terminator."
+    else
+        svs_test_main(source,end)

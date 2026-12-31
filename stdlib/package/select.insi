@@ -1,0 +1,56 @@
+// Explicit finite candidate list: one LF-terminated semantic version per
+// row, at most 32 rows and 4128 bytes. Equal precedence keeps the first row.
+fn svs_end(list: [byte], pos, limit)
+    if pos == len(list)
+        fail "Expected an LF-terminated semantic version row."
+    else
+        if at(list,pos) == 10
+            pos
+        else
+            if pos == limit
+                fail "Semantic version candidate exceeds 128 bytes."
+            else
+                svs_end(list,pos+1,limit)
+
+fn svs_choose(list: [byte], pos, end, best, constraint: [byte])
+    let candidate = slice(list,pos,end-pos)
+    // A nonmatching candidate still has to be syntactically valid.
+    if semver_satisfies(candidate,constraint) == 0
+        best
+    else
+        if best < 0
+            pos
+        else
+            let bestend = svs_end(list,best,best+128)
+            let previous = slice(list,best,bestend-best)
+            if semver_compare(candidate,previous) > 0
+                pos
+            else
+                best
+
+fn svs_walk(list: [byte], constraint: [byte], pos, count, best)
+    if pos == len(list)
+        best
+    else
+        if count == 32
+            fail "Expected at most 32 semantic version candidates."
+        else
+            let end = svs_end(list,pos,pos+128)
+            let selected = svs_choose(list,pos,end,best,constraint)
+            svs_walk(list,constraint,end+1,count+1,selected)
+
+fn semver_select_offset(list: [byte], constraint: [byte])
+    if (len(list) > 4128) + (semver_constraint_valid(constraint) == 0)
+        fail "Expected a bounded version list and valid constraint."
+    else
+        svs_walk(list,constraint,0,0,-1)
+
+// Return the original version bytes, including metadata, or an empty view
+// when no candidate matches. The view borrows the caller's input.
+fn semver_selected(list: [byte], constraint: [byte]) -> [byte]
+    let selected = semver_select_offset(list,constraint)
+    if selected < 0
+        slice(list,0,0)
+    else
+        let end = svs_end(list,selected,selected+128)
+        slice(list,selected,end-selected)

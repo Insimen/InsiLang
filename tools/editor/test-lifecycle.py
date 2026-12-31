@@ -60,6 +60,16 @@ def hover_result(ident, text, line, start, end):
             'range':{'start':position(line,start),'end':position(line,end)}}}
 
 
+def completion_request(line,col,uri=URI,ident=59,context=None,ascii_only=False):
+    params={'textDocument':{'uri':uri},'position':position(line,col)}
+    if context is not None: params['context']=context
+    return request('textDocument/completion',params,ident,ascii_only)
+
+
+def completion_item(name,kind,line,start,end):
+    return {'label':name,'kind':kind,'textEdit':{'range':{'start':position(line,start),'end':position(line,end)},'newText':name}}
+
+
 def fold(first, last):
     return {'startLine': first, 'endLine': last}
 
@@ -122,7 +132,7 @@ def main():
     compile_cmd, request_cmd, diag_cmd, symbol_cmd = runner+[compiler], runner+[req], runner+[diag], runner+[symbols]
     init_resp = {'jsonrpc': '2.0', 'id': 17, 'result': {'capabilities': {
         'positionEncoding': 'utf-16', 'textDocumentSync': {'openClose': True, 'change': 1},
-        'documentSymbolProvider': True, 'foldingRangeProvider': True, 'hoverProvider': True}}}
+        'documentSymbolProvider': True, 'foldingRangeProvider': True, 'hoverProvider': True, 'completionProvider': {}}}}
     init = initialization(['utf-8', 'utf-16'])
     def state(message, phase=1, version_plus_one=0, uri=b''):
         return f'{phase}\n{version_plus_one}\n'.encode() + uri+b'\n'+message
@@ -188,6 +198,20 @@ def main():
     ):
         result=success(request_cmd,state(message,phase,3,old))
         assert result.startswith(b'reply\n') and json.loads(result.split(b'\n',1)[1])['error']['code']==code
+    completion_id='complete-é😀\n'
+    completion_query=completion_request(2,8,ident=completion_id,context={'triggerKind':1},ascii_only=True)
+    assert success(request_cmd,state(completion_query,1,3,uri_token))==b'completion\n'+raw(completion_id,True)+b'\n2\n8\n'
+    for message,phase,old,code in (
+        (completion_query,1,b'',-32602), (completion_request(2,8,'file:///not-open.insi'),1,uri_token,-32602),
+        (completion_query,0,uri_token,-32601),(completion_query,2,uri_token,-32601),
+        (completion_request(-1,8),1,uri_token,-32602),(completion_request(2,32769),1,uri_token,-32602),
+        (completion_request(2,8.5),1,uri_token,-32602),
+        (completion_request(2,8,context={'triggerKind':2,'triggerCharacter':'.'}),1,uri_token,-32602),
+        (completion_request(2,8,context={'triggerKind':3}),1,uri_token,-32602),
+        (frame(b'{"jsonrpc":"2.0","method":"textDocument/completion","id":59,"params":{"textDocument":{"uri":"a"},"position":{"line":0,"character":1},"context":{},"context":{}}}'),1,uri_token,-32602),
+    ):
+        result=success(request_cmd,state(message,phase,3,old))
+        assert result.startswith(b'reply\n') and json.loads(result.split(b'\n',1)[1])['error']['code']==code
     close = request('textDocument/didClose',{'textDocument':{'uri':URI}},ascii_only=True)
     clear = {'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':URI,'diagnostics':[]}}
     assert success(request_cmd,state(close,1,3,uri_token)) == b'close\n'+raw(clear)
@@ -245,6 +269,25 @@ def main():
     long='fn '+(' '*550)+'good(n)'
     assert hover(long,0,553)==hover_result(49,'good',0,553,557)
     refusal(symbol_cmd,b'hover\n49\n32769\n0\nfn main(n)')
+    def completion(text,line,col,ident=59):
+        body=text.encode() if isinstance(text,str) else text
+        return json.loads(success(symbol_cmd,b'completion\n'+raw(ident)+f'\n{line}\n{col}\n'.encode()+body))
+    complete_text='// é😀\r\nfn sea(n)\r\n    0\r\nexport enum search[T]\n    Item(T)\nstruct seed\n    x: int\nfn sea(n)\n    0\nfn main(n)\n    se'
+    assert completion(complete_text,10,6)==symbol_result(59,[completion_item('sea',3,10,4,6),completion_item('search',13,10,4,6),completion_item('seed',22,10,4,6)])
+    complete_unicode='fn sea(n)\n    0\n    😀 se'
+    assert completion(complete_unicode,2,9)==symbol_result(59,[completion_item('sea',3,2,7,9)])
+    assert completion(complete_unicode,2,5)['error']['code']==-32602
+    for suffix,column in [('    Se',6),('    s',4),('    se_more',6),('    sée',5),('    ése',7),('    1se',7),('    // se',9),('    "se',7),('    "x" se',10),('    '+('s'*49),53)]:
+        assert completion('fn sea(n)\n    0\n'+suffix,2,column)==symbol_result(59,[]),(suffix,column)
+    assert completion(b'fn sea(n)\n\xff',0,4)['error']['code']==-32602
+    assert completion('fn sea(n)\n    0',5,0)['error']['code']==-32602
+    names=['s'+str(i).zfill(3)+('x'*44) for i in range(180)]
+    dense_completion='\n'.join('fn '+name+'(n)' for name in names)+'\n    s'
+    largest=success(symbol_cmd,b'completion\n'+raw('x'*1000)+b'\n180\n5\n'+dense_completion.encode())
+    assert len(largest)<49152
+    assert json.loads(largest)==symbol_result('x'*1000,[completion_item(name,3,180,4,5) for name in names])
+    too_many='fn extra(n)\n'+dense_completion
+    assert completion(too_many,181,5)['error']['code']==-32602
     # Lexical outline of current module grammar, including exact export and
     # generic declaration forms. Comments, quoted strings, body-local
     # lookalikes and unsupported aliases are not declarations.
@@ -349,7 +392,7 @@ def main():
     assert len(widest.encode())==32768
     assert outline(widest)==symbol_result(29,[symbol('z',12,0,32764,0,widest)])
     assert folding(widest)==symbol_result(39,[])
-    print('PASS: exact request/diagnostic worker lifecycle, bounded Unicode document symbols, folding ranges and lexical hovers, grammar forms, range, refusal and real compiler correction.')
+    print('PASS: exact request/diagnostic worker lifecycle, bounded Unicode document symbols, folding ranges, lexical hovers and bounded completion, grammar forms, range, refusal and real compiler correction.')
     if not runner:
         host = str(Path(__file__).with_name('insi-editor'))
         command=[host,compiler]
@@ -378,13 +421,21 @@ def main():
         newer=records(success(command,b''.join([init,open_doc(SHORT,1),change_doc(TYPES,2),
              change_doc(SHORT,1),hover_request(0,6),close,shutdown,request('exit')])))
         assert newer[3]==hover_result(49,'enum Shade',0,5,10)
+        # Real stdio: a newer declaration set survives stale full-text edits.
+        newer_completion=records(success(command,b''.join([init,completion_request(0,10),open_doc(TYPES,1),
+            completion_request(2,12),change_doc(SHORT,2),change_doc(TYPES,1),completion_request(0,7),
+            close,completion_request(0,7),shutdown,request('exit')])))
+        assert newer_completion[1]==wrong(59)
+        assert newer_completion[3]==symbol_result(59,[completion_item('Point',22,2,7,12)])
+        assert newer_completion[5]==symbol_result(59,[completion_item('main',3,0,3,7)])
+        assert newer_completion[7]==wrong(59)
         # Invalid header or body cannot produce a partial response.
         refusal(command,b'Content-Len\0gth: 2\r\n\r\n{}')
         refusal(command,b'Content-Length: 99999\r\n\r\n')
         refusal(command,b'Content-Length: 3\r\n\r\n{}')
         refusal(command,b'Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}')
         refusal(command,b'Content-Length: 3\r\n\r\n{\0}')
-        print('PASS: real native stdio session with byte-counted responses, retained-buffer symbols, folding and hover, stale-version suppression and close clearing.')
+        print('PASS: real native stdio session with byte-counted responses, retained-buffer symbols, folding, hover and completion, stale-version suppression and close clearing.')
 
 if __name__ == '__main__':
     main()

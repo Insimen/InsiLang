@@ -62,7 +62,9 @@ Terminal tasks remain visible until explicitly reaped. For signed results
 published at completion, one-shot consumption and unread-result protection,
 use the optional [task result mailbox](cooperative-results.md). For explicit bounded
 join-readiness over multiple task tokens, use [task
-groups](cooperative-group.md).
+groups](cooperative-group.md). For caller-polled readiness across multiple tasks
+and result mailboxes, use [readiness
+selection](cooperative-select.md).
 
 Each dispatch scans from the row after the previous selected task and
 wraps around. If a task remains ready, it is selected within one full
