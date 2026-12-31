@@ -127,3 +127,9 @@ representable; division cannot increase a known magnitude. Division and
 remainder execution are unchanged. The proof changes neither ownership
 nor memory bounds, fuel, error handling, or the language's arithmetic
 semantics.
+
+For portable CLI argument support, slot 118 records the Linux x86-64
+target capability (zero elsewhere). Slot 127 records whether argument
+lowering has emitted a call. The Linux ELF target appends its initial
+stack-capture shim only when slot 127 is set. These compilation metadata
+slots are independent of the generated program's public scratch slots.

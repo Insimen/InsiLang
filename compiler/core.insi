@@ -518,8 +518,8 @@ fn primitive(code)
     let io = 400 * (code == 1684104562) + 480 * (code == 1684956531)
     let slot = 418 * (code == 7628135) + 448 * (code == 7632240)
 // @wasm
-    io + slot + 528 * (code == 491496043109)
-//|    io + slot + 528 * (code == 491496043109) + 600 * (code == 444267849069)
+    io + slot + 528 * (code == 491496043109)+602*(code==1667723873)+603*(code==121381889471073)+604*(code==125792669889121)
+//|    io + slot + 528 * (code == 491496043109)+602*(code==1667723873)+603*(code==121381889471073)+604*(code==125792669889121) + 600 * (code == 444267849069)
 // @end-wasm
 
 fn declare(pos, signature, kind, scoped)
@@ -544,7 +544,7 @@ fn record_entry(code, signature, kind, address)
         address
 
 fn parameter_count(address)
-    1 + (address == 448) + (address == 480)
+    1 + (address == 448) + (address == 480)+(address==604)
 
 fn extension(code, count)
     if count == 0
@@ -570,6 +570,7 @@ fn normal_call(pos, signature, code)
     if id == 0
         external_or_user(pos, signature, extension(code, get(8)))
     else
+        let supported=require((id<602)+(get(118)==1),8)
         if parameter_count(id) * 281474976710656 == signature
 // @wasm
             scalar(builtin_call(id))
