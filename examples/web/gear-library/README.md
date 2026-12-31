@@ -17,8 +17,15 @@ Open `http://127.0.0.1:38572/estimate`, choose equipment and enter 1–30 days.
 without leaving a listener running:
 
 ```sh
-python3 examples/web/gear-library/test.py ./gear-build 38572
+bash examples/web/gear-library/build.sh --verify ./gear-build 38572
 ```
+
+The loopback verification adapter uses `curl`, Bash and core utilities to
+replay [424 fixed HTTP exchanges](fixtures/http.cases); it stops the
+listener afterward. The fixtures preserve full body bytes, response header
+values and status codes after the independent semantic catalogue and pricing
+assertions passed, including all 120 item/day combinations. They contain data,
+not a Python test driver.
 
 ## App contract
 

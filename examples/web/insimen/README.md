@@ -36,13 +36,13 @@ The build preflight calls `directory_check(0)` on the entire catalogue. It rejec
 
 ## Verify
 
-Stop the running server first, then run from the repository root (Python 3 standard library is for tests only):
+Stop the running server first, then run from the repository root (Bash, core utilities and local HTTP client `curl` are test adapters):
 
 ```sh
-python3 examples/web/insimen/test.py ./directory-build 38571
-python3 examples/web/insimen/data_test.py ./directory-build/insic-linux-x64
+bash examples/web/insimen/build.sh --verify ./directory-build 38571
+bash examples/web/insimen/build.sh --verify-data ./directory-build/insic-linux-x64
 ```
 
-Use `insic-arm64` for the second command on Linux ARM64. The HTTP test launches and stops the built server. It checks list pagination, detail parity, entity escaping, content type and length, HEAD, OPTIONS, unknown resources and read-only methods over loopback. The data test compiles positive and negative catalogue configurations with the same checked seed.
+Use `insic-arm64` for the second command on Linux ARM64. The HTTP test launches and stops the built server. It checks list pagination, detail parity, entity escaping, content type and length, HEAD, OPTIONS, unknown resources and read-only methods over loopback. The [HTTP snapshots](fixtures/http.cases) preserve all 64 verified exchanges, including complete response bytes, header fields and status; they were frozen after the independent semantic assertions passed. The [data preflight fixtures](fixtures/preflight/) are InsiLang source configurations with fixed expected outcomes. They preserve all 13 positive and negative compiler preflights and 2 empty representations. The data test can also replay on WASI with `--verify-data "$WASI_RUNNER" "$INSIC_WASM"`. No Python interpreter is required.
 
 There is intentionally no login, payment flow, database synchronisation, public bind, production routing or cutover. Before integration, choose approved catalogue copy and an authoritative data source, review proxy limits and public routing, and test the actual supported environments.

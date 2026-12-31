@@ -80,9 +80,13 @@ bash examples/web/cart/test.sh "$INSIC"
 bash examples/web/cart/test.sh "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
-The Python test driver is only an independent synthetic integer oracle;
-it is not part of the example program or its runtime. Tests cover exact
-JSON output, stock and total extrema, deterministic ordering, repeated
+The inert [journal fixtures](fixtures/journal.cases) retain the independent
+integer oracle’s 19 successful cases (including the documented session) and
+29 rejected inputs. Each row records its case kind and base64 input and
+expected output bytes. The existing Bash adapter compiles the InsiLang
+program, replays the data, checks exact stdout and diagnostics, and confirms
+the checked-in session and documented output. It needs no Python interpreter.
+Tests cover exact JSON output, stock and total extrema, deterministic ordering, repeated
 operations, cancellation to empty, input and operation limits, randomized
 valid journals, and refusal without partial output. No live data,
 networking, external payment, or deployment is used.
