@@ -1,0 +1,40 @@
+// Inert fixture: counts of graph and order arrays in first two bytes,
+// signed LE i64 arrays, LE u16 version list byte count, then two LF lists.
+fn psp_test(data: [byte],count,orders,offset)
+    let dependencies=for i in 0..count
+        read_i64_le(data,2+8*i)
+    let order=for i in 0..orders
+        read_i64_le(data,2+8*(count+i))
+    let width=read_u16_le(data,offset)
+    if width>len(data)-offset-2
+        fail "Invalid selection plan fixture."
+    else
+        let versions=slice(data,offset+2,width)
+        let constraints=slice(data,offset+2+width,len(data)-offset-2-width)
+        let a=put(0,1234567)
+        let b=put(65535,9876543)
+        let first=package_selection_conflicts(versions,dependencies,order,constraints)
+        let second=package_selection_conflicts(versions,dependencies,order,constraints)
+        if first!=second || get(0)!=a || get(65535)!=b
+            fail "Selection plan state changed."
+        else
+            write_lf(write_int(0,first))
+
+fn main(n)
+    if n<4
+        fail "Invalid selection plan fixture."
+    else
+        let data=bytes(0,n)
+        let count=at(data,0)
+        let orders=at(data,1)
+        let offset=2+8*(count+orders)
+        if count>17 || orders>17 || offset>n-2
+            fail "Invalid selection plan fixture."
+        else
+            // Zero-length integer vectors cannot be constructed by the
+            // existing runtime. Preserve the graph boundary diagnostic
+            // without trying to allocate such a fixture vector.
+            if count==0 || orders==0
+                fail "Expected one to sixteen package modules and a complete order."
+            else
+                psp_test(data,count,orders,offset)
