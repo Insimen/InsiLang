@@ -324,7 +324,7 @@ fn score(n) -> int scoped
 ```
 
 The compiler permits a move only from a local created directly by an array
-literal, vector loop, or a prior move. After transfer, the previous name is
+literal, vector loop, a prior move, or a direct call to a verified owned-vector function. After transfer, the previous name is
 consumed: using it or moving it again is a compile-time E23 error.
 A bare owned local passed directly to `len` or as the first argument of
 `at` remains eligible after the scalar observation. A normal reference to a
@@ -343,6 +343,37 @@ No runtime copy or individual allocator release occurs on a move, and the
 existing scoped arena/borrowed-return contract still applies. This is a
 bounded affine local-binding rule, not a general borrow checker.
 
+
+### Explicit owned-vector results
+
+An ordinary vector result is not an ownership guarantee. A function with
+the contextual `owned` suffix can explicitly promise an unaliased,
+freshly allocated integer-vector result:
+
+```insi
+fn make(n) -> [int] owned
+    [n, n + 1]
+
+fn score(n)
+    let values = make(n)
+    let owned = move values
+    at(owned, 1)
+```
+
+Every successful terminal branch must return a direct array literal, a
+vector-producing loop, a bare state-2 local, or a direct call to a function
+whose owned-result contract was already verified. Parameters, aliases,
+grouped expressions and unverified ordinary calls are rejected as ownership
+proofs. A failing branch returns no vector. Recursive or forward calls
+cannot themselves establish a verified result contract. The suffix is valid
+only for integer-vector results and is mutually exclusive with `scoped`.
+A direct binding from a verified call allows a later checked move without
+copying. The name `owned` remains available as a local or function name.
+
+This contract is independent of scoped caller-origin provenance: it cannot
+return a borrowed argument, confer scoped call permission, or prevent the
+existing arena lifetime rules. It is not a general borrow checker, escape
+analysis, or individual deallocation guarantee.
 
 ### Nominal scalar-field structs (flat source)
 

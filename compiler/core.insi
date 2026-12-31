@@ -575,7 +575,7 @@ fn normal_call(pos, signature, code)
             reject(8)
 
 fn pending(slot, signature)
-    let safe = require((get(8)*get(71)==0)+get(slot+2560)/1024,16)
+    let safe = require((get(8)*get(71)==0)+(get(slot+2560)/1024-2*(get(slot+2560)/2048)),16)
     let site = user_call(slot, signature)
     let address = get(slot + 2)
     if address
@@ -936,10 +936,20 @@ fn declaration(pos)
     let slot = declare(start, signature, kind, scoped)
     let region = scope_begin(scoped)
     let code = body(4)
+    let verified = put(slot+2560,get(slot+2560)+2048*get(125))
     function_end(slot)
 
 fn scope_kind(kind)
     let reset = put(87,0)
+    let clear = put(125,0)
+    if keyword(get(1)) == 431198467951
+        let supported = require(kind==2,16)
+        let word = identifier(get(1))
+        0*put(125,1)
+    else
+        scoped_kind(kind)
+
+fn scoped_kind(kind)
     if keyword(get(1)) == 110386840822643
         let word = identifier(get(1))
         if letter(peek(0))
@@ -991,7 +1001,40 @@ fn body(width)
                     else
                         body_result(pos)
 
+// A direct call may establish ownership only after its declaration's
+// entire body has passed the terminal checks. Aliases and groups are not proofs.
+fn owned_call(pos)
+    if letter(char(pos))
+        if char(skip(name_end(pos,pos+48)))==40
+            let slot=find_function(pos,get(symbol_bucket(pos,0)))
+            if slot
+                get(slot+2560)/2048
+            else
+                0
+        else
+            0
+    else
+        0
+
+fn owned_terminal_local(pos)
+    if letter(char(pos))
+        let end=char(skip(name_end(pos,pos+48)))
+        if (end<0)+(end==10)+(end==13)
+            let local=find_local(pos,get(7))
+            (local!=0)*(get(47+local)==2)*(get(87+local)==2)
+        else
+            0
+    else
+        0
+
+fn owned_terminal(pos)
+    if get(125)
+        require((char(pos)==91)+owned_terminal_local(pos)+owned_call(pos),23)
+    else
+        0
+
 fn body_result(pos)
+    let proof = owned_terminal(pos)
     let kind = expression(1,0)
     let origin = require((get(87)==0)+get(111),16)
     result(kind)
@@ -1001,7 +1044,7 @@ fn binding(width, unused)
     let pos = name(get(1))
     let equals = expect(61)
     if try_start(get(1))
-        let borrowed = require(get(87)==0,16)
+        let borrowed = require((get(87)==0)*(get(125)==0),16)
         let mark = identifier(get(1))
         try_binding(width,pos,initialized(expression(1,0)))
     else
@@ -1014,10 +1057,19 @@ fn binding(width, unused)
 // @wasm
 //|        let proven = range_slot_write(local,fact*(value==0))
 // @end-wasm
-        let fresh = (char(start)==91)+(keyword(start)==7499622)+move_start(start)
-        let source = put(87+local,get(111)+2*(value==2)*fresh)
+        let source = put(87+local,binding_origin(start,value))
         let saved = bind_value(local)
         body(width)
+
+fn binding_origin(start,value)
+    if value==2
+        let fresh=(char(start)==91)+(keyword(start)==7499622)+move_start(start)+owned_call(start)
+        if fresh
+            2
+        else
+            get(111)
+    else
+        get(111)
 
 fn try_start(pos)
     if keyword(pos)==7959156

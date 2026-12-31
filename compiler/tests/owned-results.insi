@@ -1,0 +1,46 @@
+enum Choice
+    first
+    second
+    third
+fn owned(n) -> [int] owned
+    [n,66]
+fn vector(n) -> [int] owned
+    for i in 0..2
+        n+i
+fn branch(n) -> [int] owned
+    let a=owned(65)
+    if n
+        let b=move a
+        b
+    else
+        a
+fn choose(k: Choice) -> [int] owned
+    let a=vector(65)
+    match k
+        case first
+            let b=move a
+            b
+        case second
+            branch(0)
+        case third
+            [65]
+fn make(n) -> [int] owned
+    if n
+        choose(Choice.first)
+    else
+        fail "not successful"
+fn main(n)
+    let a=make(1)
+    let b=len(a)
+    let c=move a
+    let d=branch(0)
+    let e=move d
+    let f=choose(Choice.second)
+    let g=move f
+    let h=choose(Choice.third)
+    let owned=move h
+    if b==2 && at(c,0)==65 && at(e,0)==65 && at(g,0)==65 && at(owned,0)==65
+        let sent=send(0,65)
+        1
+    else
+        fail "owned result"
