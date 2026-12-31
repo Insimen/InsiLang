@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export LC_ALL=C
+export LC_ALL=C NODE_NO_WARNINGS=1
 umask 077
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd -- "$here/../.." && pwd -P)
@@ -21,10 +21,34 @@ done
 printf 'GET /chat?room=1 HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: https://example.com\r\nSec-WebSocket-Protocol: chat\r\nSec-WebSocket-Version: 13\r\n\r\n' | run "$work/websocket-upgrade" | cmp - <(printf '%s' 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=')
 printf 'GET /chat?room=1 HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: https://example.com\r\nSec-WebSocket-Protocol: chat\r\nSec-WebSocket-Version: 13\r\n\r\n' | run "$work/websocket-upgrade-bounds" | cmp - <(printf '%029d' 0 | tr 0 Z)
 printf 'GET / HTTP/1.1\r\nHost: wrong\r\n\r\n' | run "$work/websocket-upgrade-guards" | cmp - <(printf '%029d' 0 | tr 0 Z)
-if [[ -z $runner ]]; then
-    python3 "$here/test-websocket-upgrade-oracle.py" "$work/websocket-upgrade" "$work/websocket-upgrade-no-policy"
-elif [[ ${INSI_TEST_WASI_BATCH:-0} == 1 ]] && command -v node >/dev/null 2>&1; then
-    python3 "$here/test-websocket-upgrade-oracle.py" --in-process-wasi "$runner" "$work/websocket-upgrade" "$work/websocket-upgrade-no-policy"
-else
-    python3 "$here/test-websocket-upgrade-oracle.py" "$runner" "$work/websocket-upgrade" "$work/websocket-upgrade-no-policy"
+
+# Inert gzip-compressed TSV: target, cases, exit status, base64 input,
+# stdout and stderr. '-' represents empty bytes. Expected results come
+# from independent local RFC conformance models, not driver output.
+decode_flag=--decode
+if ! printf '%s' 'QQ==' | base64 "$decode_flag" >/dev/null 2>&1; then
+    decode_flag=-D
 fi
+decode_field() {
+    if [[ $1 != - ]]; then printf '%s' "$1" | base64 "$decode_flag"; fi
+}
+gzip -dc "$here/websocket-upgrade-oracle-fixtures.tsv.gz" > "$work/cases"
+batches=0 accepted=0 rejected=0
+while IFS=$'\t' read -r target cases status input output diagnostic extra; do
+    [[ -z $extra && ( $target == websocket-upgrade || $target == websocket-upgrade-no-policy ) && $cases == 1 && ( $status == 0 || $status == 2 ) ]]
+
+    decode_field "$input" > "$work/input"
+    decode_field "$output" > "$work/expected-out"
+    decode_field "$diagnostic" > "$work/expected-err"
+    rc=0
+    run "$work/$target" < "$work/input" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+    if [[ $rc != "$status" ]] || ! cmp -s "$work/expected-out" "$work/actual-out" || ! cmp -s "$work/expected-err" "$work/actual-err"; then
+        printf '%s\n' "Fixture $((batches+1)) ($target) failed: expected status $status, got $rc." >&2
+        exit 1
+    fi
+    batches=$((batches+1))
+
+    if [[ $status == 0 ]]; then accepted=$((accepted+1)); else rejected=$((rejected+1)); fi
+done < "$work/cases"
+[[ $batches == 479 && $accepted == 59 && $rejected == 420 ]]
+printf '%s\n' "PASS: $accepted exact opening accept values and $rejected fail-closed request refusals."
