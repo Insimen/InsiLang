@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Verify Linux AArch64 cross-output from x86-64. Never execute target files.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+build=$root/compiler/modules/build
+work=$(mktemp -d)
+trap 'chmod -R u+w "$work"; rm -rf -- "$work"' EXIT
+cd -- "$work"
+# Independently rebuild the existing pinned ARM64 portable compiler from
+# its exact x64-hosted source recipe. The generator runs on x64, not ARM64.
+tr a-f A-F < "$root/compiler/seeds/insic-linux-x64.hex" | basenc --base16 --decode > seed
+grep -F '  insic-linux-x64' "$root/compiler/seeds/SHA256SUMS" | sed 's/insic-linux-x64$/seed/' | sha256sum -c --strict
+chmod 700 seed
+"$root/compiler/build-source" insic-arm64 ./seed > arm64.insi
+./seed < arm64.insi > generator
+chmod 700 generator
+./generator < arm64.insi > insic-arm64
+grep -F '  insic-arm64' "$root/compiler/seeds/SHA256SUMS" | sha256sum -c --strict
+# Actual standalone AArch64 ELF: little-endian ELF64 ET_DYN, e_machine 183.
+# A direct application and its equivalent single-module package must match.
+printf 'fn main(n)\n    let written=send(0,65)\n    1\n' > direct.insi
+./generator < direct.insi > direct.arm64
+mkdir simple
+{ printf 'module app\n'; cat direct.insi; } > simple/app.insi
+printf 'format 1\ntarget linux-arm64\nentry app.insi\n' > simple/insi.package
+"$build" --package simple/insi.package -o simple.arm64
+cmp direct.arm64 simple.arm64
+header=$(od -An -v -tx1 -N20 simple.arm64 | tr -d ' \n')
+[[ $header == 7f454c46020101??????????????????0300b700 ]]
+[[ $(stat -c '%a' simple.arm64) == 700 ]]
+if command -v readelf >/dev/null 2>&1; then
+    readelf -h -l simple.arm64 > elf.txt
+    grep -F 'AArch64' elf.txt
+    grep -F '0x100' elf.txt
+    ! grep -Eq 'INTERP|DYNAMIC' elf.txt
+fi
+# Dependency order, manifest and positional equivalence, locked build and
+# cache all produce the same complete target bytes (not merely a header).
+mkdir project
+printf 'module alpha\r\nexport fn value(n)\r\n    41' > project/alpha.insi
+printf 'module beta\nuse alpha\nexport fn value(n)\n    alpha.value(n)+1\n' > project/beta.insi
+printf 'module app\nuse beta\nfn main(n)\n    let a=send(0,beta.value(n))\n    1\n' > project/app.insi
+printf 'format 1\ntarget linux-arm64\nsource beta.insi\nsource alpha.insi\nentry app.insi\n' > project/insi.package
+printf 'format 1\ntarget linux-arm64\nsource alpha.insi\nsource beta.insi\nentry app.insi\n' > project/ordered.package
+"$build" --package project/insi.package -o reverse.arm64
+"$build" --package project/ordered.package -o ordered.arm64
+"$build" --target linux-arm64 -o positional.arm64 project/{alpha,beta,app}.insi
+cmp reverse.arm64 ordered.arm64
+cmp reverse.arm64 positional.arm64
+"$build" --package project/insi.package --write-lock -o arm64.lock
+cp -R project moved
+"$build" --package moved/insi.package --write-lock -o moved.lock
+cmp arm64.lock moved.lock
+"$build" --package moved/insi.package --locked arm64.lock -o locked.arm64
+cmp reverse.arm64 locked.arm64
+# Lock covers all actual selected packer, frontend and ARM64 target sources.
+check_lock() {
+    local key=$1 path=$2 digest
+    digest=$(sha256sum < "$root/$path")
+    grep -Fxq "$key ${digest%% *}" arm64.lock
+}
+grep -Fxq 'target linux-arm64' arm64.lock
+check_lock core compiler/core.insi
+check_lock arm64 compiler/targets/arm64.insi
+for path in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/targets/{elf-arm64,linux-android}.insi; do
+    check_lock "recipe $path" "$path"
+done
+! grep -Fq "$work" arm64.lock
+! grep -Eq '^wasm |project-wasm|wasm-proof' arm64.lock
+mkdir -m 700 cache
+"$build" --package project/insi.package --locked arm64.lock --cache cache -o cold.arm64
+"$build" --package moved/insi.package --locked arm64.lock --cache cache -o warm.arm64 2> cache.log
+grep -F 'cache hit' cache.log
+cmp reverse.arm64 cold.arm64
+cmp cold.arm64 warm.arm64
+[[ $(stat -c '%a' warm.arm64) == 700 ]]
+# A real generic package exercises the existing shared namespace/specializer
+# before the ARM64 generator. Two independent builds must be identical.
+"$build" --target linux-arm64 -o generic.arm64 "$root/examples/modules/generics/"{types,app}.insi
+"$build" --target linux-arm64 -o generic-again.arm64 "$root/examples/modules/generics/"{types,app}.insi
+cmp generic.arm64 generic-again.arm64
+reject() {
+    local token=$1 rc=0; shift
+    "$build" "$@" > stdout 2> stderr || rc=$?
+    [[ $rc == 2 && ! -s stdout && ! -e refused && ! -L refused ]]
+    grep -Fq "$token" stderr
+}
+# A lock belongs to the exact selected architecture, target recipe and source.
+sed 's/target linux-arm64/target linux-x64/' project/insi.package > project/linux.package
+reject 'lock does not match' --package project/linux.package --locked arm64.lock -o refused
+sed 's/target linux-arm64/target wasi/' project/insi.package > project/wasi.package
+reject 'lock does not match' --package project/wasi.package --locked arm64.lock -o refused
+sed 's/target linux-arm64/target arm64/' project/insi.package > project/bad.package
+reject 'package error 16' --package project/bad.package -o refused
+printf 'module app\nuse beta\nfn main(n)\n    "b" + n\n' > moved/app.insi
+reject 'moved/app.insi:4: compiler error E16' --package moved/insi.package -o refused
+reject 'lock does not match' --package moved/insi.package --locked arm64.lock -o refused
+reject 'output already exists' --package project/insi.package -o reverse.arm64
+cmp reverse.arm64 ordered.arm64
+printf '%s\n' 'PASS: ARM64 pinned generator, exact ELF and complete package bytes, dependency order, generic lowering, locks/cache and original diagnostic mapping. Cross-output only; ARM64 execution not tested.'
