@@ -813,3 +813,12 @@ flat source for the enum example in testing.
 
 [CI regression checks](../../.github/workflows/module-resolver.yml) use the native
 seed. [Driver checks](test-build) also execute a cross-compiled WASI program. There is no package registry or implicit module discovery. The standalone seed still accepts flat source, not `module` directly; the driver is an integration layer, not a regenerated seed. Other host drivers and an original-column map for type errors are not yet supplied.
+
+### Graph regression cases
+
+The InsiLang graph planner is checked against 128 deterministic dependency graphs
+and nine rejected inputs. The [fixture table](graph-cases.tsv) contains four tab-separated
+fields: exit status, base64 input, stdout and stderr (a dash means empty bytes).
+The expected ordering was independently verified before freezing the fixtures.
+The package test checks every byte against the actual compiled InsiLang planner;
+it does not require a JavaScript oracle.
