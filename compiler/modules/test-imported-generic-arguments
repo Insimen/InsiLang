@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Direct imported nominal arguments preserve module and specialization identity.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+build=$root/compiler/modules/build
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+cat > models.insi <<'INSI'
+module models
+export struct Point
+    x: int
+export struct Point[T]
+    value: T
+export struct Pair[T,E]
+    first: T
+    second: E
+export enum State
+    ready
+    idle
+export enum Choice[T]
+    yes(T)
+    no
+struct Hidden
+    x: int
+struct Private[T]
+    x: T
+export fn helper[T](v: T) -> T
+    v
+INSI
+cat > other.insi <<'INSI'
+module other
+export struct Point
+    x: int
+export struct Pair[T,E]
+    first: T
+    second: E
+INSI
+cat > bridge.insi <<'INSI'
+module bridge
+use models
+export fn answer(n)
+    models.Point(65).x
+INSI
+cat > app.insi <<'INSI'
+module app
+use models
+use other
+use bridge
+enum Option[T]
+    some(T)
+    none
+enum Result[T,E]
+    ok(T)
+    err(E)
+struct Box[T]
+    value: T
+specialize Option[models.Point]
+specialize Option[models.Point[int]]
+specialize Option[other.Point]
+specialize Option[models.Pair[int,bool]]
+specialize Option[other.Pair[int,bool]]
+specialize Box[models.State]
+specialize Box[models.Choice[int]]
+specialize Result[models.Pair[int,bool],other.Point]
+fn identity[T](v: T) -> T
+    v
+specialize identity[models.Pair[int,bool]]
+fn fallback[T,E](r: Result[T,E], v:T) -> T
+    match r
+        case ok(x)
+            x
+        case err(y)
+            v
+specialize fallback[models.Pair[int,bool],other.Point]
+fn recover[T,E](r: Result[T,E]) -> Result[T,E]
+    let x=try r
+    Result[T,E].ok(x)
+specialize recover[models.Pair[int,bool],other.Point]
+fn point(x: Option[models.Point])
+    match x
+        case some(p)
+            p.x
+        case none
+            0
+fn first(x: Box[models.Choice[int]])
+    match x.value
+        case yes(v)
+            v
+        case no
+            0
+fn main(n)
+    let a=Option[models.Point].some(models.Point(65))
+    let b=Option[models.Point[int]].some(models.Point[int](65))
+    let c=Option[other.Point].some(other.Point(65))
+    let p=identity[models.Pair[ int , bool ]](models.Pair[int,bool](65,true))
+    let d=Option[models.Pair[int,bool]].some(p)
+    let e=Option[other.Pair[int,bool]].some(other.Pair[int,bool](65,true))
+    let f=Box[models.State](models.State.ready)
+    let g=Box[models.Choice[int]](models.Choice[int].yes(65))
+    let err=Result[models.Pair[int,bool],other.Point].err(other.Point(9))
+    let h=fallback[models.Pair[int,bool],other.Point](recover[models.Pair[int,bool],other.Point](err),p)
+    if bool(point(a)==65) && bool(b.some.value==65) && bool(c.some.x==65) && d.some.second && e.some.second && f.value==models.State.ready && bool(first(g)==65) && bool(h.first==65) && bool(bridge.answer(0)==65)
+        let sent=send(0,65)
+        1
+    else
+        fail "qualified nominal types"
+INSI
+"$build" -o app models.insi other.insi bridge.insi app.insi
+./app </dev/null | cmp - <(printf A)
+"$build" -o again models.insi other.insi bridge.insi app.insi
+cmp app again
+"$build" --target wasi -o app.wasm models.insi other.insi bridge.insi app.insi
+wasi_run() {
+    node --no-warnings -e '
+const {WASI}=require("node:wasi"),fs=require("node:fs");
+(async()=>{const w=new WASI({version:"preview1",returnOnExit:true});
+const m=await WebAssembly.compile(fs.readFileSync(process.argv[1]));
+const i=await WebAssembly.instantiate(m,{wasi_snapshot_preview1:w.wasiImport});
+process.exitCode=w.start(i);})().catch(e=>{console.error(e);process.exitCode=1;});' "$1"
+}
+wasi_run app.wasm </dev/null | cmp - <(printf A)
+tr a-f A-F < "$root/compiler/seeds/insic-linux-x64.hex" | basenc --base16 --decode > seed
+grep -F '  insic-linux-x64' "$root/compiler/seeds/SHA256SUMS" | sed 's/  insic-linux-x64$/  seed/' | sha256sum -c
+chmod 700 seed
+"$root/compiler/build-source" insic.wasm ./seed | ./seed > cross; chmod 700 cross
+for mode in 0 1; do
+    { cat "$root/stdlib/native/io.insi" "$root/compiler/modules/generic.insi"; printf '\nfn map_mode(n)\n    %s\n' "$mode"; } > gen"$mode".insi
+    ./seed < gen"$mode".insi > gen"$mode"; chmod 700 gen"$mode"
+    ./cross < gen"$mode".insi > gen"$mode".wasm
+    cat models.insi other.insi bridge.insi app.insi | ./gen"$mode" > out"$mode"
+    cat models.insi other.insi bridge.insi app.insi | wasi_run gen"$mode".wasm | cmp - out"$mode"
+done
+grep -F 'some(models.__IGib_Pair)' out0
+grep -F 'some(other.__IGib_Pair)' out0
+test "$(wc -c < out1)" -eq "$((4 * $(wc -l < out0)))"
+reject() {
+    local marker=$1 source=$2 rc=0
+    printf '%b' "$source" > bad.insi
+    "$build" -o rejected models.insi other.insi bridge.insi bad.insi >stdout 2>stderr || rc=$?
+    [[ $rc -eq 2 && ! -s stdout && ! -e rejected ]]
+    grep -Fq -- "$marker" stderr
+}
+prefix='module app\nuse models\nuse other\nenum Opt[T]\n    some(T)\n    none\n'
+reject 'generic error 20' "$prefix"'specialize Opt[models.Pair[int,bool]]\nspecialize Opt[models.Pair[ int , bool ]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$prefix"'specialize Opt[models.Hidden]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$prefix"'specialize Opt[models.Private[int]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$prefix"'specialize Opt[models.Missing]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$prefix"'specialize Opt[models.helper[int]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$prefix"'specialize Opt[models.Pair[int]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$prefix"'specialize Opt[models.Choice]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$prefix"'specialize Opt[models.Pair[Point,bool]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$prefix"'fn main(n)\n    let x=Opt[models.Point].some(models.Point(1))\n    x.some.x\n'
+reject 'generic error 12' 'module app\nuse bridge\nstruct Phantom[T]\n    value:int\nspecialize Phantom[models.Point]\nfn main(n)\n    n\n'
+reject 'generic error 12' 'module app\nuse models\nstruct Phantom[T]\n    value:int\nspecialize Phantom[models.Fake]\nfn main(n)\n    n\n'
+reject 'generic error 12' 'module app\nuse models\nstruct Phantom[T]\n    value:int\nspecialize Phantom[models.Private[int]]\nfn main(n)\n    n\n'
+reject 'compiler error E16' "$prefix"'specialize Opt[models.Point]\nfn main(n)\n    let x=Opt[models.Point].some(other.Point(1))\n    n\n'
+reject 'compiler error E8' "$prefix"'specialize Opt[models.Point]\nspecialize Opt[other.Point]\nfn take(x:Opt[models.Point])\n    1\nfn main(n)\n    take(Opt[other.Point].some(other.Point(1)))\n'
+reject 'compiler error E16' "$prefix"'specialize Opt[models.Pair[int,bool]]\nfn main(n)\n    let x=Opt[models.Pair[int,bool]].some(other.Pair[int,bool](1,true))\n    n\n'
+reject 'module error 34' "$prefix"'specialize Opt[models.Point]\nexport fn leak(x:Opt[models.Point])\n    1\nfn main(n)\n    n\n'
+reject 'generic error 30' "$prefix"'specialize Opt[models.__IGib_Pair]\nfn main(n)\n    n\n'
+printf '%s\n' 'PASS: direct imported ordinary and composed scalar nominal arguments, module/arity identity, private/admission failures, native/WASI lowering/maps.'
