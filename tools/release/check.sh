@@ -195,28 +195,100 @@ for target in "${targets[@]}"; do
         printf 'RAN WASI Preview 1 self-rebuild and guest language check\n'
     fi
 done
-if command -v python3 >/dev/null 2>&1; then
-    if [[ -n $runner ]]; then
-        if command -v node >/dev/null 2>&1; then
-            python3 "$root/compiler/tests/test-differential-expressions.py" --in-process-wasi "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
-        else
-            python3 "$root/compiler/tests/test-differential-expressions.py" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
+# Replay the fixed independently calculated compiler fixtures. No oracle program
+# or source generation is needed inside the repository.
+insi_replay_differential() (
+    set -euo pipefail
+    export LC_ALL=C NODE_NO_WARNINGS=1
+    umask 077
+    root=$1
+    native=$2
+    runner=${3:-}
+    wasm=${4:-}
+    [[ -n $runner && -n $wasm || -z $runner && -z $wasm ]]
+    fixture=$root/compiler/tests/differential-fixtures
+    tmp=$(mktemp -d)
+    trap 'rm -rf -- "$tmp"' EXIT
+    if printf '' | base64 --decode >/dev/null 2>&1; then flag=--decode; else flag=-D; fi
+    decode() {
+        if [[ $1 != - ]]; then printf '%s' "$1" | base64 "$flag"; fi
+    }
+    payload=$fixture/memory-payloads.bin
+    payload_size=$(wc -c < "$payload")
+    [[ $payload_size -eq 197379 ]]
+    section() {
+        local start=$1 count=$2
+        [[ $start =~ ^(0|[1-9][0-9]{0,5})$ && $count =~ ^(0|[1-9][0-9]{0,5})$ ]] || exit 2
+        (( start <= payload_size && count <= payload_size-start )) || exit 2
+        if (( count )); then
+            dd if="$payload" bs=1 skip="$start" count="$count" 2>/dev/null
         fi
-    else
-        python3 "$root/compiler/tests/test-differential-expressions.py" "$work/bundle/$host"
-    fi
+    }
+    compile_twice() {
+        local target=$1 source=$2 stem=$3
+        cat -- "$root/stdlib/native/io.insi" > "$tmp/source"
+        printf '\n' >> "$tmp/source"
+        cat -- "$source" >> "$tmp/source"
+        if [[ $target == native ]]; then
+            "$native" < "$tmp/source" > "$tmp/$stem" 2> "$tmp/stderr1"
+            "$native" < "$tmp/source" > "$tmp/$stem-again" 2> "$tmp/stderr2"
+        else
+            "$runner" "$wasm" < "$tmp/source" > "$tmp/$stem" 2> "$tmp/stderr1"
+            "$runner" "$wasm" < "$tmp/source" > "$tmp/$stem-again" 2> "$tmp/stderr2"
+        fi
+        [[ -s "$tmp/$stem" && ! -s "$tmp/stderr1" && ! -s "$tmp/stderr2" ]]
+        cmp "$tmp/$stem" "$tmp/$stem-again"
+        chmod 700 "$tmp/$stem"
+    }
+    verify_case() {
+        local target=$1 stem=$2 expected=$3 label=$4 rc=0
+        [[ $expected == 0 || $expected == 2 ]] || exit 2
+        if [[ $target == native ]]; then
+            "$tmp/$stem" < "$tmp/input" > "$tmp/actual" 2> "$tmp/stderr" || rc=$?
+        else
+            "$runner" "$tmp/$stem" < "$tmp/input" > "$tmp/actual" 2> "$tmp/stderr" || rc=$?
+        fi
+        if [[ $expected != "$rc" || -s "$tmp/stderr" ]] || ! cmp -s "$tmp/expected" "$tmp/actual"; then
+            printf 'differential %s %s %s: exit or output mismatch (expected exit %s, got %s)\n' "$target" "$stem" "$label" "$expected" "$rc" >&2
+            exit 1
+        fi
+    }
+    targets=(native)
+    if [[ -n $runner ]]; then targets+=(WASI); fi
+    for target in "${targets[@]}"; do
+        comparisons=0; faults=0; compilations=0
+        for source in "$fixture"/expressions-*.insi; do
+            stem=${source##*/}; stem=${stem%.insi}
+            compile_twice "$target" "$source" "$stem"
+            compilations=$((compilations+2))
+            while IFS=$'\t' read -r status wire output label; do
+                [[ -n $label ]]
+                decode "$wire" > "$tmp/input"
+                decode "$output" > "$tmp/expected"
+                verify_case "$target" "$stem" "$status" "$label"
+                comparisons=$((comparisons+1)); faults=$((faults+(status==2)))
+            done < "$fixture/$stem.tsv"
+        done
+        [[ $comparisons == 642 && $faults == 143 && $compilations == 20 ]]
+        printf 'PASS: 95 expression, branch, fold and scope cases; %s independent runtime comparisons (%s checked faults), %s deterministic compilation passes; %s\n' "$comparisons" "$faults" "$compilations" "$target"
+        compile_twice "$target" "$root/compiler/tests/memory-differential.insi" memory
+        comparisons=0; faults=0
+        while IFS=$'\t' read -r status wire in_pos in_len output out_pos out_len label; do
+            [[ -n $label ]]
+            { decode "$wire"; section "$in_pos" "$in_len"; } > "$tmp/input"
+            { decode "$output"; section "$out_pos" "$out_len"; } > "$tmp/expected"
+            verify_case "$target" memory "$status" "$label"
+            comparisons=$((comparisons+1)); faults=$((faults+(status==2)))
+        done < "$fixture/memory.tsv"
+        [[ $comparisons == 149 && $faults == 46 ]]
+        printf 'PASS: %s memory comparisons (%s boundary refusals), 2 deterministic compilation passes; %s\n' "$comparisons" "$faults" "$target"
+    done
+)
+
+if [[ -n $runner ]]; then
+    insi_replay_differential "$root" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
 else
-    printf '%s\n' 'SKIP independent expression oracle (Python 3 unavailable)'
-fi
-if command -v python3 >/dev/null 2>&1; then
-    if [[ -n $runner ]] && command -v node >/dev/null 2>&1; then
-        python3 "$root/compiler/tests/test-memory-differential.py" "$work/bundle/$host" "$work/bundle/insic.wasm"
-    else
-        python3 "$root/compiler/tests/test-memory-differential.py" "$work/bundle/$host"
-        printf '%s\n' 'SKIP WASI memory oracle (runner or Node.js unavailable)'
-    fi
-else
-    printf '%s\n' 'SKIP independent memory oracle (Python 3 unavailable)'
+    insi_replay_differential "$root" "$work/bundle/$host"
 fi
 if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1; then
     if [[ -n $runner ]]; then
