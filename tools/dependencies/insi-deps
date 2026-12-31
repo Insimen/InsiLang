@@ -5,7 +5,7 @@ export LC_ALL=C
 umask 077
 usage() {
     printf '%s\n' 'Usage: insi-deps [--text|--json] MANIFEST' \
-        'Linux x86-64 host. Reports direct dependencies and stable build order; no compilation of package bodies or writes to the package.'
+        'Linux x86-64 or Apple Silicon macOS host. Reports direct dependencies and stable build order; no compilation of package bodies or writes to the package.'
 }
 die() { printf 'insi-deps: %s\n' "$*" >&2; exit 2; }
 mode=text
@@ -15,60 +15,181 @@ case ${1:-} in
     -*) usage >&2; exit 2;;
 esac
 [[ $# == 1 && -n $1 ]] || die 'expected one manifest'
-[[ $(uname -sm) == 'Linux x86_64' ]] || die 'Linux x86-64 host required'
+case $(uname -sm) in
+    'Linux x86_64') host=linux;;
+    'Darwin arm64') host=macos;;
+    *) die 'Linux x86-64 or native Apple Silicon macOS host required';;
+esac
 path_text() { [[ $1 != *$'\n'* && $1 != *$'\r'* ]] || die 'line break in path'; }
+
+# BSD command output is line-terminated. Read the complete result through
+# a NUL sentinel and remove only its one terminator, never trailing path LF.
+capture_line() {
+    local destination=$1 captured
+    shift
+    IFS= read -r -d '' captured < <("$@" && printf '\0') || die 'cannot read exact system command result'
+    [[ $captured == *$'\n' ]] || die 'invalid system command result'
+    captured=${captured%$'\n'}
+    path_text "$captured"
+    printf -v "$destination" '%s' "$captured"
+}
+physical_path() {
+    local destination=$1 path=$2 resolved
+    path_text "$path"
+    if [[ $host == linux ]]; then
+        IFS= read -r -d '' resolved < <(realpath -e -z -- "$path") || die 'input path does not exist'
+    else
+        # Supply an ordinary operand, not a potentially option-like name.
+        if [[ $path != /* ]]; then path=./$path; fi
+        [[ -e $path ]] || die 'input path does not exist'
+        capture_line resolved /usr/bin/perl -MCwd=abs_path -e 'my $p=abs_path($ARGV[0]); defined($p) or exit 2; print $p, "\n";' "$path"
+    fi
+    path_text "$resolved"
+    printf -v "$destination" '%s' "$resolved"
+}
+
+# macOS uses its system Cwd path resolver without GNU realpath flags. Walk
+# provided path's components. The OS's /tmp and /var aliases may resolve to
+# their verified /private counterparts; all other package symlinks refuse.
+macos_logical_path() {
+    local destination=$1 path=$2 absolute cwd part current= candidate alias_path
+    local -a parts
+    if [[ $path == /* ]]; then
+        absolute=$path
+    else
+        capture_line cwd pwd -P
+        absolute=${cwd%/}/$path
+    fi
+    IFS=/ read -r -a parts <<< "$absolute"
+    for part in "${parts[@]-}"; do
+        case $part in
+            ''|.) ;;
+            ..) current=${current%/*};;
+            *)
+                candidate=$current/$part
+                if [[ -L $candidate ]]; then
+                    case $candidate in
+                        /tmp|/var)
+                            physical_path alias_path "$candidate"
+                            [[ $alias_path == "/private$candidate" ]] || die "unexpected system path alias: $candidate"
+                            current=$alias_path;;
+                        *)
+                            # Never open the target; even a resolved LF/CR
+                            # identity is explicitly rejected by physical_path.
+                            if [[ -e $candidate ]]; then physical_path alias_path "$candidate"; fi
+                            die "expected regular input without symlink traversal: $path";;
+                    esac
+                else
+                    current=$candidate
+                fi;;
+        esac
+    done
+    printf -v "$destination" '%s' "${current:-/}"
+}
 resolve_plain() {
     local dest=$1 path=$2 logical physical
     path_text "$path"
-    IFS= read -r -d '' logical < <(realpath -s -z -- "$path") || die 'cannot resolve input path'
-    IFS= read -r -d '' physical < <(realpath -e -z -- "$path") || die 'input path does not exist'
-    path_text "$logical"; path_text "$physical"
+    if [[ $host == linux ]]; then
+        IFS= read -r -d '' logical < <(realpath -s -z -- "$path") || die 'cannot resolve input path'
+    else
+        macos_logical_path logical "$path"
+    fi
+    physical_path physical "$path"
+    path_text "$logical"
     [[ $logical == "$physical" && -f $physical && -r $physical ]] || die "expected regular input without symlink traversal: $path"
     printf -v "$dest" '%s' "$physical"
 }
+if [[ $host == macos ]]; then
+    # These are installed system utilities, not optional downloads.
+    for system_tool in xxd shasum perl xcode-select xcrun; do
+        [[ -x /usr/bin/$system_tool ]] || die "required macOS system tool unavailable: $system_tool"
+    done
+fi
 resolve_plain manifest "$1"
-package_dir=$(dirname -- "$manifest"); package_dir=${package_dir%/}
-path_text "${BASH_SOURCE[0]}"
-IFS= read -r -d '' driver < <(realpath -e -z -- "${BASH_SOURCE[0]}") || die 'cannot resolve trusted tool path'
-path_text "$driver"
-IFS= read -r -d '' root < <(realpath -e -z -- "$(dirname -- "$driver")/../..") || die 'cannot resolve checkout'
-path_text "$root"
-path_text "${TMPDIR:-/tmp}"
-IFS= read -r -d '' temporary_root < <(realpath -e -z -- "${TMPDIR:-/tmp}") || die 'cannot resolve temporary directory'
-path_text "$temporary_root"
+package_dir=$(dirname "$manifest"); package_dir=${package_dir%/}
+physical_path driver "${BASH_SOURCE[0]}"
+physical_path root "$(dirname "$driver")/../.."
+physical_path temporary_root "${TMPDIR:-/tmp}"
 [[ -d $temporary_root ]] || die 'temporary root is not a directory'
-work=$(mktemp -d -- "${temporary_root%/}/.insi-deps.XXXXXXXX") || die 'cannot create private temporary directory'
-trap 'rm -rf -- "$work"' EXIT
+work=$(mktemp -d "${temporary_root%/}/.insi-deps.XXXXXXXX") || die 'cannot create private temporary directory'
+trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# Linux keeps its existing GNU timeout. Darwin has a system Perl (also
+# used by shasum); its alarm survives direct exec of the trusted command.
+# No shell interpretation of command arguments; no timer subprocess.
+run_limited() {
+    local seconds=$1
+    shift
+    if [[ $host == linux ]]; then
+        timeout "$seconds" "$@"
+    else
+        /usr/bin/perl -e 'alarm(shift @ARGV); exec {$ARGV[0]} @ARGV; exit 127;' "$seconds" "$@"
+    fi
+}
+link_apple() {
+    local object=$1 output=$2
+    [[ -s $object ]] || return 2
+    run_limited 30 /usr/bin/xcrun ld -arch arm64 -platform_version macos 13.0 "$sdk_version" \
+        -syslibroot "$sdk" -e _start "$object" -lSystem -o "$output"
+}
+compile_worker() {
+    local output=$1
+    if [[ $host == linux ]]; then
+        run_limited 30 "$work/insic" > "$output" || return $?
+    else
+        run_limited 30 "$work/insic" > "$output.o" || return $?
+        link_apple "$output.o" "$output" || return $?
+    fi
+    [[ -s $output ]] || return 2
+    chmod 700 "$output"
+}
 snapshot() {
     local from=$1 to=$2 max=$3
-    head -c "$((max+1))" -- "$from" > "$to" || die 'cannot read input snapshot'
+    head -c "$((max+1))" "$from" > "$to" || die 'cannot read input snapshot'
     (( $(wc -c < "$to") <= max )) || die "input exceeds limit: $from"
 }
 snapshot "$manifest" "$work/manifest" 16384
 
 # Execute only the verified native seed and trusted tool workers. This
 # builds the existing manifest and graph algorithms, not package sources.
-name=insic-linux-x64
-tr a-f A-F < "$root/compiler/seeds/$name.hex" | basenc --base16 --decode > "$work/insic" || die 'cannot decode compiler seed'
+if [[ $host == linux ]]; then
+    name=insic-linux-x64
+    seed="$work/insic"
+    tr a-f A-F < "$root/compiler/seeds/$name.hex" | basenc --base16 --decode > "$seed" || die 'cannot decode compiler seed'
+    actual=$(sha256sum < "$seed") || die 'cannot hash compiler seed'
+else
+    name=insic-macos.o
+    seed="$work/$name"
+    /usr/bin/xxd -r -p "$root/compiler/seeds/$name.hex" > "$seed" || die 'cannot decode compiler object'
+    actual=$(/usr/bin/shasum -a 256 < "$seed") || die 'cannot hash compiler object'
+fi
 expected=$(awk -v name="$name" '$2 == name {print $1}' "$root/compiler/seeds/SHA256SUMS") || die 'cannot read seed manifest'
 [[ $expected =~ ^[a-f0-9]{64}$ ]] || die 'missing or ambiguous compiler checksum'
-actual=$(sha256sum < "$work/insic") || die 'cannot hash compiler seed'
 [[ $actual == "$expected  -" ]] || die 'compiler seed checksum mismatch'
+if [[ $host == macos ]]; then
+    # Verify the object before linking or executing anything from it.
+    # Do not request installations or alter xcode-select/SDK preferences.
+    capture_line developer /usr/bin/xcode-select -p
+    [[ -d $developer ]] || die 'installed Xcode command-line tools required'
+    capture_line sdk /usr/bin/xcrun --sdk macosx --show-sdk-path
+    capture_line sdk_version /usr/bin/xcrun --sdk macosx --show-sdk-version
+    [[ -d $sdk && $sdk_version =~ ^[0-9]+([.][0-9]+){0,2}$ ]] || die 'installed macOS SDK required'
+    link_apple "$seed" "$work/insic" || die 'cannot link verified Apple compiler object'
+fi
 chmod 700 "$work/insic"
-cp -- "$root/compiler/modules/graph.insi" "$work/graph-source"
+cp "$root/compiler/modules/graph.insi" "$work/graph-source"
 # Reuse the real graph functions with a trusted-only entry rename.
 # No edits to the locked compiler recipe or to user source.
 [[ $(grep -xc 'fn main(n)' "$work/graph-source") == 1 ]] || die 'graph entry recipe changed'
 sed 's/^fn main(n)$/fn graph_plan(n)/' "$work/graph-source" > "$work/graph-helpers"
-cat "$root/stdlib/native/io.insi" "$root/compiler/modules/package.insi" | timeout 30 "$work/insic" > "$work/plan-reader" || die 'cannot build package parser'
+cat "$root/stdlib/native/io.insi" "$root/compiler/modules/package.insi" | compile_worker "$work/plan-reader" || die 'cannot build package parser'
 for tool in role graph; do
-    cat "$root/stdlib/native/io.insi" "$work/graph-helpers" "$root/tools/dependencies/$tool.insi" | timeout 30 "$work/insic" > "$work/$tool" || die "cannot build $tool worker"
+    cat "$root/stdlib/native/io.insi" "$work/graph-helpers" "$root/tools/dependencies/$tool.insi" | compile_worker "$work/$tool" || die "cannot build $tool worker"
 done
-cat "$root/stdlib/native/"{io,utf8,utf8_text,web}.insi "$root/tools/dependencies/report.insi" | timeout 30 "$work/insic" > "$work/render" || die 'cannot build report renderer'
-chmod 700 "$work/"{plan-reader,role,graph,render}
-timeout 10 "$work/plan-reader" < "$work/manifest" > "$work/plan" || die 'package manifest rejected'
+cat "$root/stdlib/native/"{io,utf8,utf8_text,web}.insi "$root/tools/dependencies/report.insi" | compile_worker "$work/render" || die 'cannot build report renderer'
+run_limited 10 "$work/plan-reader" < "$work/manifest" > "$work/plan" || die 'package manifest rejected'
 target= total=0 count=0 entry_seen=0
 : > "$work/bundle"
 while IFS=' ' read -r key value extra; do
@@ -85,7 +206,7 @@ while IFS=' ' read -r key value extra; do
             resolve_plain source "$package_dir/$value"
             [[ $source == "$package_dir/$value" ]] || die 'unexpected package source path'
             snapshot "$source" "$work/part" 65536
-            module=$(timeout 10 "$work/role" < "$work/part") || die "expected one module in $value"
+            module=$(run_limited 10 "$work/role" < "$work/part") || die "expected one module in $value"
             [[ $module =~ ^[A-Za-z_][A-Za-z0-9_]{0,47}$ ]] || die 'unexpected checked module name'
             if [[ $key == entry ]]; then
                 [[ $module == app ]] || die 'entry must declare module app'
@@ -100,13 +221,13 @@ while IFS=' ' read -r key value extra; do
             fi
             total=$((total+$(wc -c < "$work/part")))
             ((total<=65536)) || die 'combined source exceeds 65536 bytes'
-            cat -- "$work/part" >> "$work/bundle"
+            cat "$work/part" >> "$work/bundle"
             count=$((count+1));;
         *) die 'unexpected checked plan row';;
     esac
 done < "$work/plan"
 [[ -n $target && $entry_seen == 1 && $count -gt 0 ]] || die 'missing package entry'
-timeout 10 "$work/graph" < "$work/bundle" > "$work/graph-report" || die 'dependency graph rejected'
-{ printf '%s\n' "$mode"; cat "$work/plan" "$work/graph-report"; } | timeout 10 "$work/render" > "$work/report" || die 'dependency report rejected'
+run_limited 10 "$work/graph" < "$work/bundle" > "$work/graph-report" || die 'dependency graph rejected'
+{ printf '%s\n' "$mode"; cat "$work/plan" "$work/graph-report"; } | run_limited 10 "$work/render" > "$work/report" || die 'dependency report rejected'
 [[ -s $work/report ]] || die 'empty dependency report'
-cat -- "$work/report"
+cat "$work/report"

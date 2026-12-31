@@ -82,6 +82,13 @@ def main(root):
     assert good(m)==text.encode()
     assert good('--text','insi.package',cwd=base)==text.encode()
     assert good('--json',m)==exact
+    if sys.platform=='darwin':
+        physical=str(m.resolve())
+        for prefix in ('/private/tmp/','/private/var/'):
+            if physical.startswith(prefix):
+                alias=Path(physical[len('/private'):])
+                assert good('--json',alias)==exact
+                assert good('--json',physical)==exact
     assert snapshot(base)==before
     moved=root/'relocated package';shutil.copytree(base,moved)
     assert good('--json',moved/'insi.package')==exact
@@ -163,6 +170,12 @@ def main(root):
     (invalid/'a.insi').unlink();(invalid/'a.insi').symlink_to(odd.name)
     bad('--json',m,token='line break in path')
     (invalid/'a.insi').unlink()
+    odd_cr=invalid/'carriage.insi\r';odd_cr.write_text('module a\n')
+    (invalid/'a.insi').symlink_to(odd_cr.name)
+    bad('--json',m,token='line break in path')
+    (invalid/'a.insi').unlink()
+    raw_manifest=invalid/'raw.package\n';raw_manifest.write_bytes(m.read_bytes())
+    bad('--json',raw_manifest,token='line break in path')
     write(invalid,'a.insi','module a\n'+' '*65536)
     bad('--json',m,token='input exceeds limit')
     m=fill('module a\n'+' '*32768,'module b\n'+' '*32768,'module app\n')
