@@ -1,0 +1,28 @@
+fn position_test_line(data: [byte], index, output)
+    let p = lsp_utf16_position(data, index)
+    let a = write_byte(write_int(output, index), 58)
+    let b = write_byte(write_int(a, lsp_position_line(p)), 44)
+    let c = write_byte(write_int(b, lsp_position_column(p)), 58)
+    write_lf(write_int(c, lsp_utf16_offset(data, lsp_position_line(p), lsp_position_column(p))))
+
+fn position_test_all(data: [byte])
+    let n = len(data)
+    if n < 32
+        for i in 0..n+1 with output = 0
+            position_test_line(data, i, output)
+    else
+        position_test_line(data, n, position_test_line(data, 0, 0))
+
+fn position_test_invalid(data: [byte], output)
+    let a = write_lf(write_int(output, lsp_utf16_offset(data, 0, 3)))
+    let b = write_lf(write_int(a, lsp_utf16_offset(data, 0, 5)))
+    let c = write_lf(write_int(b, lsp_utf16_offset(data, -1, 0)))
+    let d = write_lf(write_int(c, lsp_utf16_offset(data, 0, -1)))
+    let e = write_lf(write_int(d, lsp_utf16_offset(data, 65537, 0)))
+    let f = write_lf(write_int(e, lsp_utf16_offset(data, 0, 65537)))
+    let g = write_lf(write_int(f, lsp_utf16_position(data, -1)))
+    write_lf(write_int(g, lsp_utf16_position(data, len(data) + 1)))
+
+fn main(n)
+    let data = bytes(0, n)
+    position_test_invalid(data, position_test_all(data))
