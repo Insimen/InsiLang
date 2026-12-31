@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Verify macOS ARM64 cross-produced objects on Linux; no linking/execution.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+build=$root/compiler/modules/build
+work=$(mktemp -d)
+trap 'chmod -R u+w "$work"; rm -rf -- "$work"' EXIT
+cd -- "$work"
+# Reproduce the current pinned Mach-O compiler object independently.
+tr a-f A-F < "$root/compiler/seeds/insic-linux-x64.hex" | basenc --base16 --decode > seed
+grep -F '  insic-linux-x64' "$root/compiler/seeds/SHA256SUMS" | sed 's/insic-linux-x64$/seed/' | sha256sum -c --strict
+chmod 700 seed
+"$root/compiler/build-source" insic-macos.o ./seed > macos.insi
+./seed < macos.insi > generator
+chmod 700 generator
+./generator < macos.insi > insic-macos.o
+grep -F '  insic-macos.o' "$root/compiler/seeds/SHA256SUMS" | sha256sum -c --strict
+printf 'fn main(n)\n    let written=send(0,65)\n    1\n' > direct.insi
+./generator < direct.insi > direct.o
+mkdir simple
+{ printf 'module app\n'; cat direct.insi; } > simple/app.insi
+printf 'format 1\ntarget macos-arm64-object\nentry app.insi\n' > simple/insi.package
+"$build" --package simple/insi.package -o simple.o
+cmp direct.o simple.o
+[[ $(stat -c '%a' simple.o) == 600 ]]
+# Inspect actual object structure independently using Python's stdlib (QA
+# only). No LLVM, system SDK, linker, runtime or downloaded tools required.
+python3 -I - simple.o <<'PY'
+import pathlib, struct, sys
+b = pathlib.Path(sys.argv[1]).read_bytes()
+assert 1344 < len(b) <= 1048576
+# MH_MAGIC_64, CPU_TYPE_ARM64, subtype 0, MH_OBJECT, four load commands.
+assert struct.unpack_from('<8I', b) == (0xfeedfacf, 0x0100000c, 0, 1, 4, 280, 0, 0)
+# One __TEXT,__text section: RX, 16-byte alignment, no relocations.
+cmd, size, name, vmaddr, vmsize, off, count, maxprot, initprot, nsects, flags = struct.unpack_from('<II16sQQQQiiII', b, 32)
+assert (cmd, size, name, vmaddr, off, maxprot, initprot, nsects, flags) == (0x19, 152, bytes(16), 0, 320, 5, 5, 1, 0)
+assert vmsize == count and count >= 1024
+sect, seg, addr, length, offset, align, reloff, nreloc, sectionflags, r1, r2, r3 = struct.unpack_from('<16s16sQQ8I', b, 104)
+assert (sect.rstrip(b'\0'),seg.rstrip(b'\0'),addr,length,offset,align,reloff,nreloc,sectionflags,r1,r2,r3) == (b'__text',b'__TEXT',0,count,320,4,0,0,1024,0,0,0)
+# LC_BUILD_VERSION: macOS platform 1, minimum OS 13.0, SDK unspecified.
+assert struct.unpack_from('<6I', b, 184) == (0x32,24,1,13<<16,0,0)
+cmd, size, symoff, nsyms, stroff, strsize = struct.unpack_from('<6I', b, 208)
+assert (cmd,size,nsyms,strsize) == (2,24,2,24)
+assert symoff == (off+count+7)//8*8 and stroff == symoff+32 and stroff+strsize == len(b)
+assert struct.unpack_from('<20I', b, 232) == (11,80,0,0,0,2,2,0,0,0,0,0,0,0,0,0,0,0,0,0)
+strings = b[stroff:stroff+strsize]
+symbols = []
+for i in range(nsyms):
+    name, kind, section, desc, value = struct.unpack_from('<IBBHQ', b, symoff+16*i)
+    assert 0 < name < len(strings) and (kind,section,desc) == (0x0f,1,0)
+    symbols.append((strings[name:].split(b'\0',1)[0], value))
+assert symbols == [(b'_insi_run',0),(b'_start',768)]
+print('PASS: independent Mach-O ARM64 MH_OBJECT structure, macOS 13 platform, RX text, callable and terminal symbols; no undefined symbols or relocations.')
+PY
+if command -v file >/dev/null 2>&1; then file simple.o | grep -F 'Mach-O 64-bit arm64 object'; fi
+# Ordinary dependency order, manifest/positional equality, locks and cache.
+mkdir project
+printf 'module alpha\r\nexport fn value(n)\r\n    41' > project/alpha.insi
+printf 'module beta\nuse alpha\nexport fn value(n)\n    alpha.value(n)+1\n' > project/beta.insi
+printf 'module app\nuse beta\nfn main(n)\n    let a=send(0,beta.value(n))\n    1\n' > project/app.insi
+printf 'format 1\ntarget macos-arm64-object\nsource beta.insi\nsource alpha.insi\nentry app.insi\n' > project/insi.package
+printf 'format 1\ntarget macos-arm64-object\nsource alpha.insi\nsource beta.insi\nentry app.insi\n' > project/ordered.package
+"$build" --package project/insi.package -o reverse.o
+"$build" --package project/ordered.package -o ordered.o
+"$build" --target macos-arm64-object -o positional.o project/{alpha,beta,app}.insi
+cmp reverse.o ordered.o
+cmp reverse.o positional.o
+"$build" --package project/insi.package --write-lock -o macos.lock
+cp -R project moved
+"$build" --package moved/insi.package --write-lock -o moved.lock
+cmp macos.lock moved.lock
+"$build" --package moved/insi.package --locked macos.lock -o locked.o
+cmp reverse.o locked.o
+check_lock() {
+    local key=$1 path=$2 digest
+    digest=$(sha256sum < "$root/$path")
+    grep -Fxq "$key ${digest%% *}" macos.lock
+}
+grep -Fxq 'target macos-arm64-object' macos.lock
+check_lock core compiler/core.insi
+check_lock arm64 compiler/targets/arm64.insi
+for path in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/targets/{apple,macos}.insi; do
+    check_lock "recipe $path" "$path"
+done
+! grep -Fq "$work" macos.lock
+! grep -Eq '^wasm |project-wasm|wasm-proof|elf-arm64|linux-android' macos.lock
+mkdir -m 700 cache
+"$build" --package project/insi.package --locked macos.lock --cache cache -o cold.o
+"$build" --package moved/insi.package --locked macos.lock --cache cache -o warm.o 2> cache.log
+grep -F 'cache hit' cache.log
+cmp reverse.o cold.o
+cmp cold.o warm.o
+[[ $(stat -c '%a' warm.o) == 600 ]]
+# Generic module fixture exercises the same namespace/lowering pipeline.
+"$build" --target macos-arm64-object -o generic.o "$root/examples/modules/generics/"{types,app}.insi
+"$build" --target macos-arm64-object -o generic-again.o "$root/examples/modules/generics/"{types,app}.insi
+cmp generic.o generic-again.o
+reject() {
+    local token=$1 rc=0; shift
+    "$build" "$@" > stdout 2> stderr || rc=$?
+    [[ $rc == 2 && ! -s stdout && ! -e refused && ! -L refused ]]
+    grep -Fq "$token" stderr
+}
+for target in linux-x64 linux-arm64 wasi; do
+    sed "s/target macos-arm64-object/target $target/" project/insi.package > project/other.package
+    reject 'lock does not match' --package project/other.package --locked macos.lock -o refused
+done
+sed 's/target macos-arm64-object/target macos-arm64/' project/insi.package > project/bad.package
+reject 'package error 16' --package project/bad.package -o refused
+printf 'module app\nuse beta\nfn main(n)\n    "b" + n\n' > moved/app.insi
+reject 'moved/app.insi:4: compiler error E16' --package moved/insi.package -o refused
+reject 'lock does not match' --package moved/insi.package --locked macos.lock -o refused
+reject 'output already exists' --package project/insi.package -o reverse.o
+cmp reverse.o ordered.o
+printf '%s\n' 'PASS: macOS ARM64 pinned generator, exact Mach-O package bytes, dependency order, generic lowering, locks/cache and original diagnostic mapping. Object output only; macOS linking/execution not tested.'

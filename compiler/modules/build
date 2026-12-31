@@ -65,7 +65,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 usage() {
-    printf '%s\n' 'Usage: build [--target linux-x64|linux-arm64|wasi] -o NEW_OUTPUT [--] SOURCE...' \
+    printf '%s\n' 'Usage: build [--target linux-x64|linux-arm64|macos-arm64-object|wasi] -o NEW_OUTPUT [--] SOURCE...' \
         '       build --package MANIFEST [--locked LOCK] -o NEW_OUTPUT' \
         '       build --package MANIFEST --locked LOCK --cache PRIVATE_DIR -o NEW_OUTPUT' \
         '       build --package MANIFEST --write-lock -o NEW_LOCK' \
@@ -92,7 +92,7 @@ while (( $# )); do
         *) break ;;
     esac
 done
-[[ $target == linux-x64 || $target == linux-arm64 || $target == wasi ]] || die "unsupported target: $target"
+[[ $target == linux-x64 || $target == linux-arm64 || $target == macos-arm64-object || $target == wasi ]] || die "unsupported target: $target"
 [[ -n $out ]] || { usage >&2; exit 2; }
 path_text "$out"
 if [[ -n $package ]]; then
@@ -184,13 +184,15 @@ if [[ -n $package ]]; then
     set -- "${resolved[@]}"
 fi
 # The selected cross-target recipe is snapshotted before lock comparison.
-# Preserve the existing WASI recipe inputs and order; ARM64 uses its own
-# portable ELF backend and the two common lexical packing tools.
-if [[ $target == wasi || $target == linux-arm64 ]]; then
+# Preserve existing target recipe inputs and order; each target uses the
+# portable backend and its actual lexical packing tools.
+if [[ $target == wasi || $target == linux-arm64 || $target == macos-arm64-object ]]; then
     if [[ $target == wasi ]]; then
         cross_files=(compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten,project-wasm}.insi compiler/core.insi compiler/targets/{wasm,wasm-proof}.insi)
-    else
+    elif [[ $target == linux-arm64 ]]; then
         cross_files=(compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/core.insi compiler/targets/{arm64,elf-arm64,linux-android}.insi)
+    else
+        cross_files=(compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/core.insi compiler/targets/{arm64,apple,macos}.insi)
     fi
     for file in "${cross_files[@]}"; do
         mkdir -p "$work/snapshot/$(dirname "$file")"
@@ -219,6 +221,12 @@ if (( record )); then
             lock_digest core "$work/snapshot/compiler/core.insi"
             lock_digest arm64 "$work/snapshot/compiler/targets/arm64.insi"
             for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/targets/{elf-arm64,linux-android}.insi; do
+                lock_digest "recipe $file" "$work/snapshot/$file"
+            done
+        elif [[ $target == macos-arm64-object ]]; then
+            lock_digest core "$work/snapshot/compiler/core.insi"
+            lock_digest arm64 "$work/snapshot/compiler/targets/arm64.insi"
+            for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/targets/{apple,macos}.insi; do
                 lock_digest "recipe $file" "$work/snapshot/$file"
             done
         fi
@@ -489,6 +497,14 @@ elif [[ $target == linux-arm64 ]]; then
     "$ic" < "$work/arm64.insi" > "$work/to-arm64"
     chmod 700 "$work/to-arm64"
     ic="$work/to-arm64"
+elif [[ $target == macos-arm64-object ]]; then
+    # The verified x86-64 seed compiles this portable Mach-O generator.
+    # Output is a relocatable object, not a linked or executable application.
+    # The system linker is a separate explicit step on an Apple host.
+    "$work/snapshot/compiler/build-source" insic-macos.o "$ic" > "$work/macos.insi"
+    "$ic" < "$work/macos.insi" > "$work/to-macos"
+    chmod 700 "$work/to-macos"
+    ic="$work/to-macos"
 fi
 if "$ic" < "$work/flat" > "$work/program" 2> "$work/diagnostic"; then :; else
     rc=$?; cat "$work/diagnostic" >&2
