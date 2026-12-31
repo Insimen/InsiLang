@@ -117,6 +117,9 @@ intentional changes.
 Compile [catalog.insi](catalog.insi) after the store. Include
 [compact.insi](compact.insi) for full validation and rebuilding.
 `catalog_open(0)` validates the last 64-byte commit record on FD 3.
+For an append, it also checks that the immediately preceding commit
+record is valid and has exactly the previous global revision. A compact
+root has no predecessor to check.
 `catalog_select(key)` reads the three 528-byte directory nodes on one
 path and opens only the requested shard. A missing path opens an empty
 shard. Ordinary `db_find`, `db_lower` and conditional writes then apply.
@@ -138,7 +141,9 @@ on stdout. The delta contains a new IDB1 image of the affected shard,
 three updated directory nodes and a commit record. The storage cost is
 the new shard length plus 1,648 bytes per edit batch. The old file remains
 readable until a writer publishes the delta. Never append a delta to a
-different base, even if its global revision matches. Use a stable lock
+different base, even if its global revision matches. An equal-length
+wrong-revision base now fails the parent check; the checksum and revision
+are not cryptographic proof of base identity. Use a stable lock
 around preparation and publication, synchronize the new data and record a
 known-good file size for recovery. The [command example](../../examples/db/README.md)
 shows private single-writer experiments.
@@ -154,4 +159,7 @@ total byte length, global revision, previous length, updated shard,
 live row count, changed shard length and checksum. Each directory node
 contains an identity, 64 absolute byte offsets and its checksum. A zero
 offset denotes a missing subtree. All referenced data must precede
-its parent.
+its parent. Scalar slots 769–993 are reserved for catalog traversal,
+including the immediate-parent trailer. The check does not recursively
+validate obsolete historical commits; `catalog_scan` validates the
+reachable records.
