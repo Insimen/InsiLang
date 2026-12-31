@@ -1,0 +1,8 @@
+// Raw header value supplied as input. Refusal is observable by exit status
+// and absence of a response; acceptance emits only the 28-byte field value.
+fn main(n)
+    let end=ws_accept_key(bytes(0,n),0,0)
+    if end<0
+        fail "Invalid WebSocket key."
+    else
+        end

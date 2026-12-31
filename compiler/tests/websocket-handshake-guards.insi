@@ -1,0 +1,39 @@
+// Exercise every invalid boundary without relying on fatal output suppression.
+fn ws_hs_guard_check(key: [byte],base)
+    let init=for i in 0..26 with ignored=0
+        put(base+i,1000+i)
+    let before=put(base-1,333)
+    let after=put(base+26,444)
+    let invalid=ws_accept_key("dGhlIHNhbXBsZSBub25jZR==",0,base)
+    let bad_scratch_low=ws_accept_key(key,0,-1)
+    let bad_scratch_high=ws_accept_key(key,0,65511)
+    let bad_output_low=ws_accept_key(key,-1,base)
+    let bad_output_high=ws_accept_key(key,1048549,base)
+    let same=for i in 0..26 with ok=0
+        ok+(get(base+i)==1000+i)
+    if (invalid==-1)*(bad_scratch_low==-1)*(bad_scratch_high==-1)*(bad_output_low==-1)*(bad_output_high==-1)*(same==26)*(get(base-1)==333)*(get(base+26)==444)
+        1
+    else
+        fail "Invalid input changed scratch or returned success."
+
+fn ws_hs_guard_valid(key: [byte])
+    let before=put(65509,555)
+    let first=send(0,65)
+    let end=ws_accept_key(key,1,65510)
+    let tail=send(end,90)
+    if (end==29)*(get(65509)==555)
+        end+1
+    else
+        fail "WebSocket output or adjacent scratch was corrupted."
+
+fn main(n)
+    let key="dGhlIHNhbXBsZSBub25jZQ=="
+    let ok=ws_hs_guard_check(key,100)
+    if ok
+        if n
+            let marker=send(0,65)
+            1
+        else
+            ws_hs_guard_valid(key)
+    else
+        fail "WebSocket guard failed."
