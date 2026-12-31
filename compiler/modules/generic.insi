@@ -5,10 +5,14 @@
 // 7=function template context, 8=generated function count, 9=generated struct count.
 // 11=ordinary type count in current module, 12=private template count,
 // 13=global explicit specialization count, 14=first specialization in module.
+// 15=current module name, 16=exported nominal declaration count, 17=direct imports.
+// 1000..1015 direct imports, 1024..1203 exported module/name/arity records.
 // 100..159 ordinary type names; 200..763 template name, declaration offset and arity;
 // 800..979 specialization template and two argument keys; -1=int, -2=bool, 0=absent.
 // Argument >=4194304 encodes a local scalar nominal instance as
 // 4194304 + 8*source-name-key + scalar-instance-code (1..6).
+// Qualified arguments >=67108864 encode 67108864 + 8*(128*start+span)
+// + scalar-instance-code (0 for an ordinary nominal type), without nesting.
 fn gen_error(code,pos)
     let a = write_int(copy8(0,"GEN "),code)
     let b = write_int(write_byte(a,32),pos)
@@ -174,13 +178,21 @@ fn gen_arg_same(a,b)
     if a<=0 || b<=0
         a==b
     else
-        if a>=4194304 || b>=4194304
-            if a>=4194304 && b>=4194304
-                (a%8==b%8)*gen_same((a-4194304)/8,(b-4194304)/8)
+        if a>=67108864 || b>=67108864
+            if a>=67108864 && b>=67108864
+                let x=(a-67108864)/8
+                let y=(b-67108864)/8
+                (a%8==b%8)*same8(bytes(x/128,x%128),bytes(y/128,y%128),0)
             else
                 0
         else
-            gen_same(a,b)
+            if a>=4194304 || b>=4194304
+                if a>=4194304 && b>=4194304
+                    (a%8==b%8)*gen_same((a-4194304)/8,(b-4194304)/8)
+                else
+                    0
+            else
+                gen_same(a,b)
 
 fn gen_spec_step(template,a,b,i,found)
     if gen_same(template,get(800+3*i)) && gen_arg_same(a,get(801+3*i)) && gen_arg_same(b,get(802+3*i))
@@ -262,16 +274,79 @@ fn gen_inner_arg(key,p,end)
             else
                 gen_inner_finish(key,template,a,close,end)
 
+fn gen_import_find(key)
+    for i in 0..get(17) with found=0
+        gen_find_step(key,1000+i,found,i+1)
+
+fn gen_export_step(module,key,arity,i,found)
+    let slot=1024+3*i
+    if gen_same(module,get(slot)) && gen_same(key,get(slot+1)) && get(slot+2)==arity
+        i+1
+    else
+        found
+
+fn gen_export_find(module,key,arity)
+    for i in 0..get(16) with found=0
+        gen_export_step(module,key,arity,i,found)
+
+fn gen_qualified_pack(module,key,code,stop)
+    let first=module/64
+    let span=key/64+key%64-first
+    (67108864+8*(128*first+span)+code)*1048576+stop
+
+fn gen_qualified_finish(module,key,code,close,end)
+    if close>=end || gen_ch(close)!=93
+        gen_error(11,close)
+    else
+        if gen_export_find(module,key,1+int(code>=3))==0
+            gen_error(12,key/64)
+        else
+            gen_qualified_pack(module,key,code,close+1)
+
+fn gen_qualified_second(module,key,a,p,end)
+    let q=gen_gap(p,end)
+    let scalar=gen_key(q)
+    let b=gen_scalar(scalar,0)
+    let close=gen_gap(q+scalar%64,end)
+    gen_qualified_finish(module,key,3+2*(a-1)+b-1,close,end)
+
+fn gen_qualified_scalar(module,key,p,end)
+    let q=gen_gap(p,end)
+    let scalar=gen_key(q)
+    let a=gen_scalar(scalar,0)
+    let close=gen_gap(q+scalar%64,end)
+    if gen_ch(close)==44
+        gen_qualified_second(module,key,a,close+1,end)
+    else
+        gen_qualified_finish(module,key,a,close,end)
+
+fn gen_qualified_arg(module,dot,end)
+    let key=gen_guard(gen_key(dot+1))
+    if gen_import_find(module)==0 || gen_same(module,get(15))
+        gen_error(12,module/64)
+    else
+        let stop=key/64+key%64
+        if gen_ch(stop)==91
+            gen_qualified_scalar(module,key,stop+1,end)
+        else
+            if gen_export_find(module,key,0)==0
+                gen_error(12,key/64)
+            else
+                gen_qualified_pack(module,key,0,stop)
+
 fn gen_parse_arg(p,end,instance)
     let q=gen_gap(p,end)
     let key=gen_guard(gen_key(q))
     let stop=q+key%64
-    if gen_ch(stop)==91
+    if gen_ch(stop)==91 || gen_ch(stop)==46
         let parameter=instance>0 && (gen_eq(key,"T") || gen_has_second(instance) && gen_eq(key,"E"))
         if parameter
             gen_error(12,q)
         else
-            gen_inner_arg(key,stop+1,end)
+            if gen_ch(stop)==91
+                gen_inner_arg(key,stop+1,end)
+            else
+                gen_qualified_arg(key,stop,end)
     else
         gen_arg_key(key,instance)*1048576+stop
 
@@ -369,10 +444,24 @@ fn gen_arg_text(arg)
     if arg<0
         gen_scalar_text(0-arg-1)
     else
-        if arg>=4194304
-            gen_special((arg-4194304)/8,arg%8)
+        if arg>=67108864
+            gen_qualified_text(arg)
         else
-            gen_append(gen_view(arg))
+            if arg>=4194304
+                gen_special((arg-4194304)/8,arg%8)
+            else
+                gen_append(gen_view(arg))
+
+fn gen_qualified_text(arg)
+    let packed=(arg-67108864)/8
+    let first=packed/128
+    let span=packed%128
+    if arg%8
+        let dot=find8(bytes(0,get(0)),first,first+span,46)
+        let prefix=gen_append(bytes(first,dot+1-first))
+        gen_special(gen_key(dot+1),arg%8)
+    else
+        gen_append(bytes(first,span))
 
 fn gen_parameter(key,code,first)
     let parameter = (code>0 && gen_eq(key,"T")) || (code>0 && gen_has_second(code) && gen_eq(key,"E"))
@@ -731,13 +820,47 @@ fn gen_specialize(p,e,end)
         else
             gen_specialize_end(p,e,end,key,a,0,close)
 
+fn gen_remember_export(p,key,arity)
+    if get(15) && (gen_at(p,get(0),"export struct ") || gen_at(p,get(0),"export enum "))
+        let n=get(16)
+        if n>=60
+            gen_error(20,key/64)
+        else
+            let module=put(1024+3*n,get(15))
+            let name=put(1025+3*n,key)
+            let count=put(1026+3*n,arity)
+            put(16,n+1)
+    else
+        0
+
+fn gen_module_name(p,end)
+    let q=gen_gap(p,end)
+    if q<end && gen_head(gen_ch(q))
+        gen_key(q)
+    else
+        0
+
+fn gen_remember_import(p,end)
+    let key=gen_module_name(p+4,end)
+    let n=get(17)
+    if key && n<16
+        let name=put(1000+n,key)
+        put(17,n+1)
+    else
+        0
+
 fn gen_reset_scope(p,end)
     if gen_at(p,end,"module ")
         let reset_types = put(11,0)
         let reset_templates = put(12,0)
+        let current=put(15,gen_module_name(p+7,end))
+        let imports=put(17,0)
         put(14,get(13))
     else
-        0
+        if gen_at(p,end,"use ")
+            gen_remember_import(p,end)
+        else
+            0
 
 fn gen_row(p)
     let e = gen_line_end(p)
@@ -752,9 +875,11 @@ fn gen_row(p)
         if gen_ch(j)==91
             let arity = gen_header_arity(j,end,0)
             let remembered = gen_remember_template(p,key,arity)
+            let exported=gen_remember_export(p,key,arity)
             gen_expand(p,key,j,e,arity)
         else
             let remembered = gen_remember_type(key)
+            let exported=gen_remember_export(p,key,0)
             let copied = gen_emit_line(p,e,0)
             e+(e<get(0))
     else

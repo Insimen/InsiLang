@@ -247,13 +247,13 @@ consumes one of the existing 32 enum, 28 struct, or 256 function slots.
 Nominal values use the same immutable arena as other native types.
 A specialized function can call itself or another already specialized local
 function with its concrete type arguments, including generic results. The build rejects duplicates,
-unknown or forward types, qualified arguments, generated identifiers, and
+unknown or forward types, inaccessible qualified arguments, generated identifiers, and
 incorrect argument arity or scalar-only duplication. Exporting the specialized type in a
 public signature is not supported. Scalar generic functions and exported
 scalar templates retain their previous behavior. Function bodies must still
 compile for the original scalar variants, and only explicitly admitted nominal
-instances are available; cross-module generic arguments, unbounded recursive
-instantiation, and arbitrary type inference remain outside this contract. Native and WASI lower the same
+instances are available. Direct imported nominal arguments are described below;
+unbounded recursive instantiation and arbitrary type inference remain outside this contract. Native and WASI lower the same
 source and source-location map. Run `compiler/modules/test-nominal-generics`
 for the conformance fixture and negative cases.
 
@@ -291,13 +291,61 @@ arguments, projections and all terminal match arms.
 The inner template must be a previously declared private local enum or
 struct with its exact scalar argument arity; write its name immediately
 before `[`. This supports one level of nesting, not arbitrary recursive
-generic trees, inferred types, forward/qualified types or a generic
-function used as a type. The outer private specialization must still be
+generic trees, inferred or forward types, or a generic
+function used as a type. Direct imported scalar nominal instances are described below. The outer private specialization must still be
 declared explicitly before use. Neither private concrete instance may be
 exported through a public signature. The existing specialization,
 declaration and source limits apply unchanged; no new runtime representation
 or type erasure is introduced. See `compiler/modules/test-composed-generics`
 for native/WASI type and source-map conformance tests.
+
+### Direct imported nominal arguments
+
+A private local template may be explicitly specialized with an already
+exported nominal type from a directly imported module, including a concrete
+scalar generic enum or struct from that module:
+
+```insi
+module models
+export struct Point
+    x: int
+export struct Pair[T,E]
+    left: T
+    right: E
+
+module app
+use models
+enum Option[T]
+    some(T)
+    none
+specialize Option[models.Point]
+specialize Option[models.Pair[int,bool]]
+fn main(n)
+    let first = Option[models.Point].some(models.Point(65))
+    let pair = models.Pair[int,bool](65,true)
+    let second = Option[models.Pair[int,bool]].some(pair)
+    let sent = send(0,first.some.x)
+    1
+```
+
+Use the qualified spelling `module.Type` or `module.Type[int,bool]` with no
+space around the dot or before the bracket. The module must already be
+declared, directly imported with `use`, and must export that exact nominal
+name and arity. Ordinary and scalar generic declarations of the same base
+name are distinct. The preprocessor verifies the argument even if a template
+does not use it. The module resolver and concrete compiler then enforce
+visibility and precise type identity. Identically named types from separate
+modules, or different scalar combinations, are not interchangeable. Spaces
+inside an inner bracket do not create a different specialization.
+
+The outer specialization still belongs to its declaring module; it is
+private, explicitly admitted, ordered, and cannot specialize another
+module's template. Private, missing, forward or transitively imported
+arguments and function names used as types are refused. Only concrete
+scalar instances of imported nominal templates are supported, not imported
+non-scalar specializations, arbitrary nested generics, unbounded inference,
+or runtime type dispatch. The argument and declaration limits remain
+unchanged. See `compiler/modules/test-imported-generic-arguments`.
 
 ### Recoverable result propagation
 
