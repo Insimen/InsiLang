@@ -38,6 +38,11 @@ Expect `Hello, InsiLang!` followed by a line feed. Continue with
 the [sales report](../examples/general/README.md), [language guide](../compiler/native.md#modular-language),
 [standard library](../stdlib/README.md), [AI examples](../examples/ai/README.md)
 or [rebuilding the compiler](../compiler/targets/README.md).
+For several source files, the [local module/package build](../compiler/modules/README.md#build-in-one-command)
+on Linux x86-64 supports `linux-x64`, `linux-arm64`, `windows-x64`,
+`macos-arm64-object` and `wasi`. Cross-compilation produces target files;
+macOS objects require separate system linking, and target execution must
+be verified on the appropriate host or runtime.
 
 ## Other platforms
 

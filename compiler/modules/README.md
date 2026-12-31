@@ -528,6 +528,24 @@ is separate. Cloud cross-compilation tests verify the object structure and
 exact bytes, not macOS link or execution. No iOS, simulator, signing or
 application bundle is produced by this target.
 
+For an ordinary Windows x64 console PE32+ executable, use:
+
+```sh
+compiler/modules/build --target windows-x64 -o grade.exe compiler/modules/result.insi examples/modules/{grade,app}.insi
+```
+
+The same Linux x86-64 driver compiles the existing verified
+[portable Windows generator](../targets/windows.md) from snapshotted
+InsiLang sources, then writes the PE executable directly. It does not
+require Wine, a Windows SDK, an external linker or a target runtime, and
+it does not execute the Windows output. The file is mode 600 on the Linux
+host and can be transferred to an independently authorized Windows x64
+host for native verification. This is the existing bounded console
+profile, with its documented fixed-image-base and runtime limitations;
+it does not provide a GUI, Windows exception unwinding or a hardened,
+stable general Windows application environment. Cross-build inspection
+and deterministic PE bytes are not native Windows execution evidence.
+
 Each cross-target package lock covers its frontend, packing tools,
 complete assembly recipe and selected backend files.
 
@@ -557,7 +575,7 @@ cmp answer locked-answer
 
 The first two directives are `format 1` and a target directive:
 `target linux-x64`, `target linux-arm64`, `target macos-arm64-object`,
-or `target wasi`. List zero or more `source` files in dependency order, then
+`target windows-x64` or `target wasi`. List zero or more `source` files in dependency order, then
 exactly one `entry`. Each file supplies one module; only the entry supplies
 `module app`. Paths refer to the manifest's directory, not the shell's
 working directory. Paths are case-sensitive ASCII relative paths up to
@@ -573,9 +591,10 @@ The manifest fits 16 KiB and 64 path rows; the resolver still applies its own
 to replace an existing lock. `--locked` compares the lock against the exact
 manifest bytes, path order, original source snapshots, decoded seed and
 selected build/compiler files (including the exact source recipe for the
-selected WASI, Linux ARM64 or macOS ARM64 object generator). The existing
-lock format and checks for Linux x86-64, Linux ARM64 and WASI are unchanged; locks from a previous driver or parser
-revision must be regenerated because their exact toolchain bytes have
+selected WASI, Linux ARM64, macOS ARM64 object or Windows x64 generator).
+The existing lock format and checks for Linux x86-64, Linux ARM64, macOS
+ARM64 objects and WASI are unchanged; locks from a previous driver or
+parser revision must be regenerated because their exact toolchain bytes have
 changed. No stale lock is accepted just to preserve compatibility.
 The launcher executes a private, read-only snapshot of the build driver,
 so a concurrent checkout replacement cannot assign a new driver digest to
@@ -614,8 +633,21 @@ read/execute text section, symbol tables and relocation count (Python 3 is
 used only for this structural QA), compares complete direct, positional,
 dependency-ordered, locked and cached object bytes, and checks ordinary
 generic lowering and source-mapped errors. It does not link or run the
-object. Existing Linux x86-64 and WASI package tests remain available via
-`bash compiler/modules/test-package`.
+object. Test the Windows x64 cross-output path separately on Linux x86-64:
+
+```sh
+bash compiler/modules/test-package-windows-x64
+```
+
+The test independently reproduces the pinned Windows compiler using the
+verified x86-64 seed, inspects the ordinary PE32+ machine, console
+subsystem, deterministic timestamp and section layout (Python 3 is used
+only for structural QA), compares complete direct, positional,
+dependency-ordered, locked and cached executable bytes, and checks
+ordinary generic lowering and source-mapped compiler errors. It never
+runs a Windows artifact. Native Windows execution remains a separate
+verification step. Existing Linux x86-64 and WASI package tests remain
+available via `bash compiler/modules/test-package`.
 ### Reuse a successful locked build
 
 The optional local cache avoids repeating dependency planning,

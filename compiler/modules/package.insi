@@ -95,7 +95,7 @@ fn target_row(row: [byte])
     if get(2) != 1
         reject(12)
     else
-        if (len(row) != 16 || same8(row, "target linux-x64", 0) == 0) && (len(row) != 11 || same8(row, "target wasi", 0) == 0) && (len(row) != 18 || same8(row, "target linux-arm64", 0) == 0) && (len(row) != 25 || same8(row, "target macos-arm64-object", 0) == 0)
+        if (len(row) != 16 || same8(row, "target linux-x64", 0) == 0) && (len(row) != 11 || same8(row, "target wasi", 0) == 0) && (len(row) != 18 || same8(row, "target linux-arm64", 0) == 0) && (len(row) != 25 || same8(row, "target macos-arm64-object", 0) == 0) && (len(row) != 18 || same8(row, "target windows-x64", 0) == 0)
             reject(16)
         else
             let stage = put(2, 2)
