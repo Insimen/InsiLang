@@ -1,0 +1,10 @@
+// Caller-visible output must remain unchanged on rejection.
+fn main(n)
+    let fill=for i in 0..29 with ignored=0
+        send(i,90)
+    let guard=put(65427,999)
+    let invalid=ws_upgrade_accept(n,"/chat?room=1","server.example.com","https://example.com","chat",1,65428)
+    if (invalid==-1)*(get(65427)==999)
+        29
+    else
+        fail "Invalid upgrade changed output contract."
