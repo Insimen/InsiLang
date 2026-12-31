@@ -1,0 +1,6 @@
+fn main(n)
+    let result=ws_upgrade_accept(n,"/","localhost:8080","","",0,0)
+    if result<0
+        fail "Invalid WebSocket upgrade."
+    else
+        result

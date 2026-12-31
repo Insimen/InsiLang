@@ -1,0 +1,6 @@
+fn main(n)
+    let result=ws_upgrade_accept(n,"/chat?room=1","server.example.com","https://example.com","chat",0,65428)
+    if result<0
+        fail "Invalid WebSocket upgrade."
+    else
+        result

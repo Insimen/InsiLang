@@ -1,0 +1,233 @@
+// Strict, single-message HTTP/1.1 WebSocket opening request subset.
+// Requires native/io, web/views, web/request and websocket-handshake.
+// Caller owns 66 scalar slots for validation; 92 for accept generation.
+// HTTP helper metadata uses 65520..65535. No socket or authentication.
+
+fn wsu_name_valid(data: [byte],start,end)
+    if start>=end
+        0
+    else
+        let bad=for i in start..end with n=0
+            n+http_bad(at(data,i),0)
+        bad==0
+
+fn wsu_value_valid(data: [byte],start,end)
+    let bad=for i in start..end with n=0
+        n+http_bad(at(data,i),1)
+    bad==0
+
+// ASCII DNS names and IPv4-shaped names, optional decimal port.
+// No empty labels, ambiguous whitespace, userinfo, brackets or path.
+fn wsu_dns_byte(c)
+    http_letter(c)+http_digit(c)+(c==45)==0
+
+fn wsu_dns(data: [byte],start,end)
+    if start>=end
+        0
+    else
+        let stop=find8(data,start,end,46)
+        if stop-start<1 || stop-start>63 || at(data,start)==45 || at(data,stop-1)==45
+            0
+        else
+            let bad=for i in start..stop with n=0
+                n+wsu_dns_byte(at(data,i))
+            if bad
+                0
+            else
+                if stop==end
+                    1
+                else
+                    wsu_dns(data,stop+1,end)
+
+fn wsu_authority(data: [byte],start,end)
+    let colon=find8(data,start,end,58)
+    if colon-start>253 || wsu_dns(data,start,colon)==0
+        0
+    else
+        if colon==end
+            1
+        else
+            let port=decimal_up_to(slice(data,colon+1,end-colon-1),65535)
+            port>0
+
+fn wsu_origin(value: [byte])
+    let n=len(value)
+    if n>8 && same8(slice(value,0,8),"https://",0)
+        wsu_authority(value,8,n)
+    else
+        if n>7 && same8(slice(value,0,7),"http://",0)
+            wsu_authority(value,7,n)
+        else
+            0
+
+fn wsu_kind(key: [byte])
+    1*same8(key,"Host",1)+2*same8(key,"Connection",1)+3*same8(key,"Upgrade",1)+4*same8(key,"Sec-WebSocket-Version",1)+5*same8(key,"Sec-WebSocket-Key",1)+6*same8(key,"Origin",1)+7*same8(key,"Sec-WebSocket-Protocol",1)+8*same8(key,"Content-Length",1)+9*(same8(key,"Transfer-Encoding",1)+same8(key,"Expect",1)+same8(key,"Sec-WebSocket-Extensions",1)+same8(key,"Sec-WebSocket-Accept",1))
+
+fn wsu_bit(kind)
+    if kind==0
+        0
+    else
+        for i in 1..kind with bit=1
+            bit*2
+
+fn wsu_present(mask,kind)
+    (mask/wsu_bit(kind))%2
+
+fn wsu_prior_token(data: [byte],base,stop,token: [byte],fold)
+    if base>=stop
+        0
+    else
+        let comma=find8(data,base,stop,44)
+        let first=http_trim(base,comma,0)
+        let last=http_trim(first,comma,1)
+        if same8(bytes(first,last-first),token,fold)
+            1
+        else
+            wsu_prior_token(data,comma+1,stop,token,fold)
+
+// Return 0 or 1 for a well-formed list depending on target presence, -1
+// for empty, malformed, duplicate or more than 16 tokens.
+fn wsu_tokens(data: [byte],start,end,target: [byte],fold,count,base)
+    if count>=16 || start>=end
+        -1
+    else
+        let comma=find8(data,start,end,44)
+        let first=http_trim(start,comma,0)
+        let last=http_trim(first,comma,1)
+        if wsu_name_valid(data,first,last)==0
+            -1
+        else
+            let token=bytes(first,last-first)
+            if wsu_prior_token(data,base,start,token,fold)
+                -1
+            else
+                let match=same8(token,target,fold)
+                if comma==end
+                    match
+                else
+                    let rest=wsu_tokens(data,comma+1,end,target,fold,count+1,base)
+                    if rest<0
+                        -1
+                    else
+                        match+rest
+
+fn wsu_value(data: [byte],kind,start,end,host: [byte],origin: [byte],protocol: [byte],scratch)
+    let value=bytes(start,end-start)
+    if kind==1
+        wsu_authority(data,start,end)*same8(value,host,1)
+    else
+        if kind==2
+            (wsu_tokens(data,start,end,"upgrade",1,0,start)==1)*(wsu_tokens(data,start,end,"close",1,0,start)==0)
+        else
+            if kind==3
+                same8(value,"websocket",1)
+            else
+                if kind==4
+                    same8(value,"13",0)
+                else
+                    if kind==5
+                        let good=ws_accept_key_valid(value)
+                        good+0*put(scratch+1,start*good)
+                    else
+                        if kind==6
+                            (len(origin)>0)*wsu_origin(value)*same8(value,origin,0)
+                        else
+                            if kind==7
+                                (len(protocol)>0)*(wsu_tokens(data,start,end,protocol,0,0,start)==1)
+                            else
+                                if kind==8
+                                    decimal_up_to(value,0)==0
+                                else
+                                    kind==0
+
+fn wsu_match_field(key: [byte],packed)
+    let first=packed/8192
+    let colon=packed%8192
+    same8(bytes(first,colon-first),key,1)
+
+fn wsu_duplicate(key: [byte],fields,scratch)
+    let matches=for i in 0..fields with count=0
+        count+wsu_match_field(key,get(scratch+2+i))
+    matches>0
+
+fn wsu_field(data: [byte],start,end,fields,host: [byte],origin: [byte],protocol: [byte],scratch)
+    let colon=find8(data,start,end,58)
+    if colon==end || wsu_name_valid(data,start,colon)==0 || wsu_value_valid(data,colon+1,end)==0
+        0
+    else
+        let key=bytes(start,colon-start)
+        if wsu_duplicate(key,fields,scratch)
+            0
+        else
+            let kind=wsu_kind(key)
+            let first=http_trim(colon+1,end,0)
+            let last=http_trim(first,end,1)
+            let valid=wsu_value(data,kind,first,last,host,origin,protocol,scratch)
+            if valid
+                let record=put(scratch+2+fields,start*8192+colon)
+                let mask=put(scratch,get(scratch)+wsu_bit(kind)*(kind>0))
+                1
+            else
+                0
+
+fn wsu_complete(mask,origin: [byte],protocol: [byte])
+    (mask%32==31)*(wsu_present(mask,6)==(len(origin)>0))*(wsu_present(mask,7)==(len(protocol)>0))
+
+fn wsu_headers(data: [byte],start,fields,host: [byte],origin: [byte],protocol: [byte],scratch)
+    let end=find8(data,start,len(data),13)
+    if end+2>len(data)
+        -1
+    else
+        if at(data,end+1)!=10
+            -1
+        else
+            if end==start
+                if end+2==len(data) && wsu_complete(get(scratch),origin,protocol)
+                    get(scratch+1)
+                else
+                    -1
+            else
+                if fields>=64
+                    -1
+                else
+                    if wsu_field(data,start,end,fields,host,origin,protocol,scratch)
+                        wsu_headers(data,end+2,fields+1,host,origin,protocol,scratch)
+                    else
+                        -1
+
+// Returns exact key offset into input (positive), or -1 on rejection.
+// target is exact origin-form request target including any query.
+// host is required exact authority (case-insensitive). Empty origin or
+// protocol requires the corresponding header to be absent; nonempty
+// policies require an exact Origin/offer (protocol case sensitive).
+fn ws_upgrade_validate(n,target: [byte],host: [byte],origin: [byte],protocol: [byte],scratch)
+    if n<1 || n>8192 || scratch<0 || scratch>65520-66 || len(host)<1 || len(target)<1
+        -1
+    else
+        let data=bytes(0,n)
+        let end=find8(data,0,n,13)
+        if end<14 || end+2>n
+            -1
+        else
+            if at(data,end+1)!=10 || same8(bytes(0,4),"GET ",0)==0
+                -1
+            else
+                let status=http_line(data,end,0)
+                if status!=200 || get(65520)!=1 || same8(bytes(get(65521),get(65524)-get(65521)),target,0)==0
+                    -1
+                else
+                    let mask=put(scratch,0)
+                    let key=put(scratch+1,0)
+                    wsu_headers(data,end+2,0,host,origin,protocol,scratch)
+
+// Returns output end or -1. No output at all unless the entire request
+// and policy validate; result is only the 28-byte Sec-WebSocket-Accept.
+fn ws_upgrade_accept(n,target: [byte],host: [byte],origin: [byte],protocol: [byte],out,scratch)
+    if scratch<0 || scratch>65520-92 || out<0 || out>1048576-28
+        -1
+    else
+        let key=ws_upgrade_validate(n,target,host,origin,protocol,scratch)
+        if key<0
+            -1
+        else
+            ws_accept_key(bytes(key,24),out,scratch+66)

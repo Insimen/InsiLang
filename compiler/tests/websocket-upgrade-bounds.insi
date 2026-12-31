@@ -1,0 +1,20 @@
+// Exercise invalid output and scratch offsets on a fully valid request.
+fn main(n)
+    let target="/chat?room=1"
+    let host="server.example.com"
+    let origin="https://example.com"
+    let protocol="chat"
+    let fill=for i in 0..29 with ignored=0
+        send(i,90)
+    let guard=put(65427,999)
+    let a=ws_upgrade_accept(n,target,host,origin,protocol,-1,65428)
+    let b=ws_upgrade_accept(n,target,host,origin,protocol,1048549,65428)
+    let c=ws_upgrade_accept(n,target,host,origin,protocol,1,-1)
+    let d=ws_upgrade_accept(n,target,host,origin,protocol,1,65429)
+    let e=ws_upgrade_validate(n,target,host,origin,protocol,65455)
+    let f=ws_upgrade_validate(n,target,host,origin,protocol,-1)
+    let g=ws_upgrade_validate(n,target,host,origin,protocol,65454)
+    if (a==-1)*(b==-1)*(c==-1)*(d==-1)*(e==-1)*(f==-1)*(g>0)*(get(65427)==999)
+        29
+    else
+        fail "Upgrade bounds failed."
