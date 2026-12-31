@@ -1,0 +1,47 @@
+// QA protocol: eight raw selector bytes then the exact field byte view.
+// mode, present, required, lower, upper, slot selector, unused, unused.
+fn form_test_min(selector)
+    if selector==255
+        -9223372036854775807-1
+    else
+        selector-128
+
+fn form_test_max(selector)
+    if selector==255
+        9223372036854775807
+    else
+        selector-128
+
+fn form_test_slot(selector)
+    if selector==255
+        65536
+    else
+        if selector==254
+            65535
+        else
+            100
+
+fn form_test_run(data: [byte], mode, present, required, lower, upper, slot)
+    if mode==0
+        form_identifier(data,present,required,lower,upper)
+    else
+        if mode==1
+            form_text(data,present,required,lower,upper)
+        else
+            if mode==3
+                form_text(data,present,required,0,4096)
+            else
+                if mode==4
+                    form_integer(data,present,required,form_test_min(lower),form_test_max(upper),-1)
+                else
+                    form_integer(data,present,required,form_test_min(lower),form_test_max(upper),form_test_slot(slot))
+
+fn main(n)
+    if n<8
+        fail "Expected test record."
+    else
+        let saved = put(100,707)
+        let high = put(65535,707)
+        let result = form_test_run(bytes(8,n-8),read(0),read(1),read(2),read(3),read(4),read(5))
+        let a = write_int(0,result)
+        write_lf(write_int(write_byte(a,44),get(100+65435*(read(5)==254))))

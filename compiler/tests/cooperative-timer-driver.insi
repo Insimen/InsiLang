@@ -1,0 +1,92 @@
+fn ct_scheduler(code,base,a,b)
+    if code==0
+        coop_init(base,a)
+    else
+        if code==1
+            coop_spawn(base)
+        else
+            if code==2
+                coop_next(base)
+            else
+                if code==3
+                    coop_state(base,a)
+                else
+                    if code==4
+                        coop_yield(base,a)
+                    else
+                        if code==5
+                            coop_block(base,a)
+                        else
+                            if code==6
+                                coop_sleep_until(base,a,b)
+                            else
+                                if code==7
+                                    coop_complete(base,a)
+                                else
+                                    if code==8
+                                        coop_wake(base,a)
+                                    else
+                                        if code==9
+                                            coop_cancel(base,a)
+                                        else
+                                            if code==10
+                                                coop_reap(base,a)
+                                            else
+                                                coop_advance(base,a)
+
+fn ct_timer(code,base,a,b)
+    if code==12
+        coop_timer_init(base,a,b)
+    else
+        if code==13
+            coop_timer_words(a)
+        else
+            if code==14
+                coop_timer_schedule(base,a,b)
+            else
+                if code==15
+                    coop_timer_now(base)
+                else
+                    if code==16
+                        coop_timer_advance(base,a)
+                    else
+                        if code==17
+                            coop_timer_state(base,a)
+                        else
+                            if code==18
+                                coop_timer_task(base,a)
+                            else
+                                if code==19
+                                    coop_timer_deadline(base,a)
+                                else
+                                    if code==20
+                                        coop_timer_ready(base,a)
+                                    else
+                                        if code==21
+                                            coop_timer_due_count(base)
+                                        else
+                                            if code==22
+                                                coop_timer_next(base)
+                                            else
+                                                if code==23
+                                                    coop_timer_cancel(base,a)
+                                                else
+                                                    coop_timer_reap(base,a)
+
+fn ct_command(code,base,a,b)
+    if code<12
+        ct_scheduler(code,base,a,b)
+    else
+        ct_timer(code,base,a,b)
+
+fn ct_line(data: [byte],offset,index)
+    let result=ct_command(at(data,offset),read_i64_be(data,offset+1),read_i64_be(data,offset+9),read_i64_be(data,offset+17))
+    write_lf(write_int(index,result))
+
+fn main(n)
+    if n%25
+        fail "Partial logical timer command."
+    else
+        let data=bytes(0,n)
+        for i in 0..n/25 with cursor=0
+            ct_line(data,25*i,cursor)

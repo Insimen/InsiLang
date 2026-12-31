@@ -1,0 +1,70 @@
+// Small explicit package DAGs. One bit per manifest index (0..15).
+fn impact_bit(index)
+    for lane in 0..index with value = 1
+        value * 2
+
+fn impact_contains(mask, bit)
+    mask / bit % 2
+
+fn impact_overlap(left, right)
+    if (left == 0) + (right == 0)
+        0
+    else
+        if (left % 2) * (right % 2)
+            1
+        else
+            impact_overlap(left / 2, right / 2)
+
+// The final manifest index is app; no module may depend on it.
+fn impact_mask_valid(dependencies: [int], index, appbit)
+    let mask = at(dependencies, index)
+    if (mask < 0) + (mask >= appbit)
+        0
+    else
+        impact_contains(mask, impact_bit(index)) == 0
+
+fn impact_ready(dependencies: [int], index, done, remaining, rank, found)
+    if found >= 0
+        found
+    else
+        let bit = impact_bit(index)
+        if impact_contains(done, bit) + ((index == len(dependencies) - 1) * (rank != len(dependencies) - 1))
+            -1
+        else
+            if impact_overlap(at(dependencies, index), remaining)
+                -1
+            else
+                index
+
+// Recheck the caller-provided order against the existing stable package
+// planner rule: first ready manifest index; app is always last.
+fn impact_step(dependencies: [int], order: [int], rank, state, all)
+    let done = state % 65536
+    let affected = state / 65536
+    let remaining = all - done
+    let selected = for index in 0..len(dependencies) with found = -1
+        impact_ready(dependencies, index, done, remaining, rank, found)
+    if (selected < 0) + (selected != at(order, rank))
+        fail "Invalid or noncanonical package dependency order."
+    else
+        let bit = impact_bit(selected)
+        let add = (impact_contains(affected, bit) == 0) * impact_overlap(at(dependencies, selected), affected)
+        done + bit + 65536 * (affected + add * bit)
+
+fn dependency_impact_mask(dependencies: [int], order: [int], changed)
+    let count = len(dependencies)
+    if (count < 1) + (count > 16) + (len(order) != count)
+        fail "Expected one to sixteen package modules and a complete order."
+    else
+        let limit = impact_bit(count)
+        if (changed < 0) + (changed >= limit)
+            fail "Changed module mask outside the package graph."
+        else
+            let valid = for index in 0..count with ok = 1
+                ok * impact_mask_valid(dependencies, index, limit / 2)
+            if valid == 0
+                fail "Invalid package dependency mask."
+            else
+                let state = for rank in 0..count with state = changed * 65536
+                    impact_step(dependencies, order, rank, state, limit - 1)
+                state / 65536

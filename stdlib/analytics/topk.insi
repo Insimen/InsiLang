@@ -1,0 +1,79 @@
+// Stable top-k of signed-word scores. The caller reserves k scalar slots
+// containing only selected source indices, in final rank order.
+fn topk_before(source: [int],i,j,descending)
+    let a=at(source,i)
+    let b=at(source,j)
+    if a==b
+        i<j
+    else
+        if descending==1
+            a>b
+        else
+            a<b
+
+// Maintain a worst-first heap. Moving indices preserves their tie order.
+fn topk_rise(source: [int],base,slot,item,descending)
+    if slot==0
+        put(base,item)
+    else
+        let parent=(slot-1)/2
+        let previous=get(base+parent)
+        if topk_before(source,previous,item,descending)
+            let moved=put(base+slot,previous)
+            topk_rise(source,base,parent,item,descending)
+        else
+            put(base+slot,item)
+
+fn topk_child(source: [int],base,left,size,descending)
+    if left+1==size
+        left
+    else
+        left+topk_before(source,get(base+left),get(base+left+1),descending)
+
+fn topk_sink(source: [int],base,slot,size,item,descending)
+    let left=2*slot+1
+    if left>=size
+        put(base+slot,item)
+    else
+        let child=topk_child(source,base,left,size,descending)
+        let previous=get(base+child)
+        if topk_before(source,item,previous,descending)
+            let moved=put(base+slot,previous)
+            topk_sink(source,base,child,size,item,descending)
+        else
+            put(base+slot,item)
+
+fn topk_consider(source: [int],base,k,item,descending)
+    if topk_before(source,item,get(base),descending)
+        topk_sink(source,base,0,k,item,descending)
+    else
+        item
+
+fn topk_extract(source: [int],base,last,descending)
+    let tail=get(base+last)
+    let moved=put(base+last,get(base))
+    topk_sink(source,base,0,last,tail,descending)
+
+fn topk_fill(source: [int],start,end,k,descending,base)
+    let initialized=for i in 0..k with state=0
+        topk_rise(source,base,i,start+i,descending)
+    let selected=for i in start+k..end with state=0
+        topk_consider(source,base,k,i,descending)
+    let sorted=for i in 1..k with state=0
+        topk_extract(source,base,k-i,descending)
+    1
+
+// Return 1 on success, -1 on invalid arguments; no writes on refusal.
+// descending=1 selects the largest scores, 0 selects the smallest.
+// The original absolute index resolves ties (earlier index first).
+fn topk_ints(source: [int],start,end,k,descending,base)
+    if len(source)>256 || start<0 || end<start || end>len(source) || k<0 || k>256 || base<0 || base>65535 || (descending!=0 && descending!=1)
+        -1
+    else
+        if k>end-start || k>65536-base
+            -1
+        else
+            if k==0
+                1
+            else
+                topk_fill(source,start,end,k,descending,base)

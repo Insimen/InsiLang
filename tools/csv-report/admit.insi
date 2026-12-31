@@ -1,0 +1,110 @@
+// CSV table admission. 264 CSV scratch words at 0; 512-bucket map at
+// 264..1291; ordered ID set at 1292..1549; 256 four-word rows at
+// 1550..2573, plus signed total at 2574. No writes to external storage.
+fn table_error(code, record)
+    let a=write_int(copy8(0,"CSV-REPORT-E"),code)
+    let b=write_int(copy8(a," record "),record)
+    error(write_lf(b))
+
+fn table_header_field(source: [byte], index, label: [byte])
+    let slot=csv_field_slot(0,index)
+    if slot<0
+        0
+    else
+        let first=get(slot)
+        let stop=get(slot+1)
+        same8(slice(source,first,stop-first),label,0)
+
+fn table_header(source: [byte])
+    let status=csv_record(source,0,0)
+    if status!=1
+        table_error(3,0)
+    else
+        if csv_count(0)!=3 || table_header_field(source,0,"id")==0 || table_header_field(source,1,"name")==0 || table_header_field(source,2,"count")==0
+            table_error(3,0)
+        else
+            csv_next(0)
+
+// Check the lexical bound BEFORE parsing: at most ten digits, so no
+// arithmetic overflow is possible in parse_decimal. Quotes are parsed
+// by csv_record; their raw interior must consist solely of ASCII digits.
+fn table_number(source: [byte], index, digits, allow_minus, code, record)
+    let slot=csv_field_slot(0,index)
+    let first=get(slot)
+    let stop=get(slot+1)
+    if first>=stop
+        table_error(code,record)
+    else
+        let minus=int(allow_minus && at(source,first)==45)
+        let from=first+minus
+        let length=stop-from
+        if length<1 || length>digits
+            table_error(code,record)
+        else
+            if span8(source,from,stop,48,57)!=stop
+                table_error(code,record)
+            else
+                parse_decimal(source,first,stop)
+
+fn table_admit(source: [byte], record)
+    if csv_count(0)!=3
+        table_error(5,record)
+    else
+        let id=table_number(source,0,10,0,6,record)
+        if id<1 || id>2147483647
+            table_error(6,record)
+        else
+            let slot=csv_field_slot(0,1)
+            let len=csv_field_length(0,1)
+            if len<1 || len>256
+                table_error(7,record)
+            else
+                let count=table_number(source,2,7,1,8,record)
+                if count< -1000000 || count>1000000
+                    table_error(8,record)
+                else
+                    if map_has(264,id)
+                        table_error(9,record)
+                    else
+                        let row=map_size(264)
+                        let a=map_set(264,id,row)
+                        let b=oset_insert(1292,id)
+                        if a!=1 || b!=1
+                            table_error(10,record)
+                        else
+                            let base=1550+4*row
+                            let p=put(base,get(slot))
+                            let q=put(base+1,get(slot+1))
+                            let r=put(base+2,get(slot+3))
+                            let s=put(base+3,count)
+                            put(2574,get(2574)+count)
+
+fn table_step(source: [byte], cursor, record)
+    if cursor==len(source)
+        cursor
+    else
+        let status=csv_record(source,cursor,0)
+        if status!=1
+            table_error(4,record)
+        else
+            let applied=table_admit(source,record)
+            csv_next(0)
+
+fn table_validate(n)
+    if n>61440
+        table_error(1,0)
+    else
+        let source=bytes(0,n)
+        if utf8_valid(source)==0
+            table_error(2,0)
+        else
+            let first=table_header(source)
+            let initialized=map_init(264,512)
+            let order=oset_init(1292,256)
+            let total=put(2574,0)
+            let cursor=for i in 0..256 with pos=first
+                table_step(source,pos,i+1)
+            if cursor!=n
+                table_error(11,257)
+            else
+                oset_size(1292)
