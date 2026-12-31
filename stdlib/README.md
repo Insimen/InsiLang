@@ -12,6 +12,7 @@ below give the source order and point to examples and memory limits.
 | [JSON](json/README.md) | Validate UTF-8, navigate nested objects and arrays, read exact integers |
 | [CSV](native/csv.md) | Bounded record parsing, quoted fields and deterministic escaping |
 | [Threshold summaries](analytics/README.md) | Exact ranged byte and signed32 threshold counts and sums |
+| [Streaming integer statistics](analytics/stream-stats.md) | Mergeable signed16 count, sum, extrema and exact variance |
 | [Editor protocol framing](editor/README.md) | Bounded LSP framing and UTF-16 position mapping; no transport or language server |
 | [Collections](collections/README.md) | Integer maps, ordered sets, ring queues and priority queues |
 | [Named records](../compiler/records/README.md) | Generate checked record fields at build time |
@@ -22,6 +23,7 @@ below give the source order and point to examples and memory limits.
 | [Parallel computation](compute/README.md) | Range jobs, exact integer aggregates and bounded file processing |
 | [Worker channels](compute/channel.md) and [fan-in](compute/fanin.md) | Bounded signed-word messages, per-producer FIFO and cancellation on Linux x86-64 server |
 | [Browser components](../examples/browser/README.md) | HTTPS URLs, response framing, HTML trees, selectors and navigation |
+| [Semantic versions](package/README.md) | Validate, inspect and order bounded package versions offline |
 | [Configuration](config/README.md) | Typed settings backed by input views |
 
 The [sales report](../examples/general/README.md) combines JSON, named

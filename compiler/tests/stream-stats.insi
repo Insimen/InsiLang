@@ -1,0 +1,65 @@
+fn stream_test_repeat(base,n,value)
+    for i in 0..n with status=1
+        stream_push(base,value)
+
+fn stream_test_call(op,arg)
+    if op==1
+        stream_push(10,arg)
+    else
+        if op==2
+            stream_push(20,arg)
+        else
+            if op==3
+                stream_merge(10,20)
+            else
+                if op==4
+                    stream_variance(10,arg,30)
+                else
+                    if op==5
+                        stream_test_repeat(10,arg,-32768)
+                    else
+                        if op==6
+                            stream_test_repeat(20,arg,32767)
+                        else
+                            if op==7
+                                stream_merge(10,arg)
+                            else
+                                if op==8
+                                    stream_variance(10,0,arg)
+                                else
+                                    if op==9
+                                        stream_init(arg)
+                                    else
+                                        if op==10
+                                            stream_push(arg,1)
+                                        else
+                                            -99
+
+fn stream_test_emit_state(base,out)
+    for j in 0..5 with p=out
+        write_byte(write_int(p,get(base+j)),9)
+
+fn stream_test_emit(op,arg,out)
+    let status=stream_test_call(op,arg)
+    let a=write_byte(write_int(out,status),9)
+    let b=stream_test_emit_state(10,a)
+    let c=stream_test_emit_state(20,b)
+    let d=write_byte(write_int(c,get(30)),9)
+    let e=write_byte(write_int(d,get(31)),9)
+    let guard=get(9)+get(15)+get(19)+get(25)+get(29)+get(32)
+    write_lf(write_int(e,guard))
+
+fn main(n)
+    let input=bytes(0,n)
+    let a=stream_init(10)
+    let b=stream_init(20)
+    let c=put(30,123)
+    let d=put(31,-456)
+    let g0=put(9,101)
+    let g1=put(15,101)
+    let g2=put(19,101)
+    let g3=put(25,101)
+    let g4=put(29,101)
+    let g5=put(32,101)
+    for i in 0..n/9 with out=0
+        stream_test_emit(at(input,i*9),read_i64_le(input,i*9+1),out)

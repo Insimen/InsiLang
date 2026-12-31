@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Fixed direct composition of existing pure InsiLang libraries.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+cat "$root/stdlib/native/"{io,utf8,utf8_text,web}.insi \
+    "$root/stdlib/json/"{parse,query}.insi \
+    "$root/stdlib/collections/"{map,ordered_set}.insi \
+    "$root/tools/catalog-query/"{filter,report}.insi

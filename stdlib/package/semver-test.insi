@@ -1,0 +1,44 @@
+// Test protocol: mode v/c/0/1/2, tab, left, tab, right, newline.
+// Mode r is followed by arbitrary raw version bytes, without delimiters.
+fn test_find(source: [byte], pos, byte)
+    if pos == len(source)
+        pos
+    else
+        if at(source, pos) == byte
+            pos
+        else
+            test_find(source, pos + 1, byte)
+
+fn test_line(source: [byte], pos, end)
+    let left = pos + 2
+    let separator = test_find(source, left, 9)
+    if separator >= end
+        fail "Malformed test row."
+    else
+        if at(source, pos) == 118
+            semver_valid(slice(source, left, separator - left))
+        else
+            if at(source, pos) == 99
+                semver_compare(slice(source, left, separator - left), slice(source, separator + 1, end - separator - 1))
+            else
+                semver_part(slice(source, left, separator - left), at(source, pos) - 48)
+
+fn test_rows(source: [byte], pos, output)
+    if pos == len(source)
+        output
+    else
+        let end = test_find(source, pos, 10)
+        if end == len(source)
+            fail "Missing test row terminator."
+        else
+            let value = test_line(source, pos, end)
+            test_rows(source, end + 1, write_lf(write_int(output, value)))
+
+fn main(n)
+    if n == 0
+        fail "Missing test mode."
+    else
+        if at(bytes(0, n), 0) == 114
+            write_lf(write_int(0, semver_valid(bytes(1, n - 1))))
+        else
+            test_rows(bytes(0, n), 0, 0)
