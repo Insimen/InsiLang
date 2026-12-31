@@ -114,27 +114,38 @@ on first use, sharing one body per operation. Complete groups use
 64-bit loads and the remaining bytes use bounded scalar loops. The
 helpers require no SIMD extension, bulk-memory extension or new imports.
 
-Linear memory starts at three WebAssembly pages (192 KiB) and grows on demand,
-up to the original limit of 33 pages of 64 KiB each. Small programs writing
-output can use four pages (256 KiB). The compiler checks the exclusive byte
-endpoint and the logical region limit before growth; an unsuccessful grow
-terminates without publishing buffered output. Unwritten output and newly grown
-scratch memory remain zero-filled. The available scratch, vector arena, input
-and output capacities have not changed. Large programs may still require all
-33 pages. Host overhead and call stack limits depend on the engine.
+Linear memory starts at one page (64 KiB), or two if required for the
+literal segment, and grows on demand. The compiler packs literal bytes,
+input and output consecutively rather than reserving separate full pages
+for each region. The input base is a patched compile-time immediate; the
+output base is set only after reaching input EOF, so input views remain
+valid and output starts after the final input byte. Programs whose
+literal, input and output bytes fit in the first page can stay at one
+page. The maximum remains 33 pages, and the logical capacities are
+unchanged.
 
-| Pages, inclusive | Contents |
+| Byte range (exclusive end) | Contents |
 | --- | --- |
-| 0 | One WASI I/O vector and the completed byte count |
-| 1 | Input |
-| 2 | Literal text and failure messages |
-| 3–18 | Output (up to 1 MiB) |
-| 19–26 | 65,536 signed 64-bit scratch slots |
-| 27–32 | Integer vector arena, including lengths |
+| 0–16 | WASI I/O vector and completed byte count |
+| 16–16+literal length | Literal pool (up to 64 KiB) |
+| Input base–input base+input length | Input (up to 64 KiB) |
+| Output base–output base+1 MiB | Buffered output, grown on demand |
+| 1,179,664–1,703,952 | 65,536 signed 64-bit scratch slots |
+| 1,703,952–2,097,168 | Integer vector arena, including lengths |
+
+The input reader requests only the writable bytes available within the
+current memory and the remaining input limit, grows before an end-of-page
+probe, retries interrupted transfers, and rejects an invalid reported
+count. A 65,537th input byte is rejected before user code runs. All endpoints
+are bounded before memory growth; an unsuccessful grow terminates without
+publishing buffered output. Unwritten output and newly grown scratch
+memory remain zero-filled. Large programs may still require all 33 pages.
+Host overhead and call stack limits depend on the engine.
 
 Run `node compiler/tests/test-wasm-memory.cjs PATH_TO_VERIFIED_WASM_COMPILER`
-to verify initial and high-water pages, full-capacity sparse output, scratch and
-arena boundaries, and output withholding.
+to verify initial and high-water pages, full-capacity sparse output, scratch
+and arena boundaries, literal integrity, partial and interrupted I/O,
+and output withholding.
 
 The backend counts column-zero function declarations before emitting code.
 The function table reserves entries for all declared functions and at most
@@ -143,7 +154,7 @@ with at most five padding bytes accommodates unused kernel entries. This
 removes the old fixed-size executable prefix. Three-byte padded unsigned LEB128
 fields hold section lengths, function sizes and patched calls. All scalar
 values and view handles use i64. Module globals hold the input size, arena
-cursor and call budget. The frontend's [language limits](../native.md)
+cursor, call budget and dynamic output base. The frontend's [language limits](../native.md)
 apply, with an additional cap of 17,536 recorded text spans per unit.
 The compiler records spans from scratch slot 65,535 down through 48,000.
 The call table starts at 2,048. Each forward call uses one slot.

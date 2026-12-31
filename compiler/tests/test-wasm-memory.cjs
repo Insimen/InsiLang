@@ -32,23 +32,74 @@ function invoke(module, input) {
     fs.closeSync(stdin); fs.closeSync(stdout); fs.closeSync(stderr);
   }
 }
+// A controlled Preview 1 host verifies every I/O vector against the live
+// memory, and models short reads/writes and EINTR. No network or OS I/O.
+function invokePartial(module,input,options={}) {
+  let instance, pos=0, reads=0, writes=0, exit=0;
+  const stdout=[],stderr=[], chunks=[1,17,1023,8191,4096];
+  const stopped={};
+  function io(iovs,count,nbytes) {
+    assert.equal(count,1);
+    const memory=instance.exports.memory.buffer;
+    const view=new DataView(memory);
+    assert.ok(iovs+8<=memory.byteLength && nbytes+4<=memory.byteLength);
+    const start=view.getUint32(iovs,true),size=view.getUint32(iovs+4,true);
+    assert.ok(size>0 && start+size<=memory.byteLength,
+      "I/O vector outside committed memory: "+start+"+"+size);
+    return {memory,view,start,size};
+  }
+  const imports={wasi_snapshot_preview1:{
+    fd_read(fd,iovs,count,nbytes) {
+      assert.equal(fd,0);
+      const v=io(iovs,count,nbytes);
+      reads++;
+      if (reads%7===1) return 27;
+      if (options.overreport && reads===2) {
+        v.view.setUint32(nbytes,v.size+1,true);
+        return 0;
+      }
+      const n=Math.min(input.length-pos,v.size,chunks[reads%chunks.length]);
+      new Uint8Array(v.memory,v.start,n).set(input.subarray(pos,pos+n));
+      pos+=n;
+      v.view.setUint32(nbytes,n,true);
+      return 0;
+    },
+    fd_write(fd,iovs,count,nbytes) {
+      assert.ok(fd===1 || fd===2);
+      const v=io(iovs,count,nbytes);
+      writes++;
+      if (writes%5===1) return 27;
+      const n=Math.min(v.size,chunks[writes%chunks.length]);
+      (fd===1?stdout:stderr).push(Buffer.from(new Uint8Array(v.memory,v.start,n)));
+      v.view.setUint32(nbytes,n,true);
+      return 0;
+    },
+    proc_exit(code) {exit=code;throw stopped;}
+  }};
+  instance=new WebAssembly.Instance(module,imports);
+  const initial=instance.exports.memory.buffer.byteLength/65536;
+  try { instance.exports._start(); }
+  catch (e) {if (e!==stopped) throw e;}
+  return {exit,initial,pages:instance.exports.memory.buffer.byteLength/65536,
+    output:Buffer.concat(stdout),error:Buffer.concat(stderr),reads,writes};
+}
 function compile(src) {
   const r = invoke(compiler, Buffer.from(src));
   assert.equal(r.exit, 0, r.error.toString());
   return new WebAssembly.Module(r.output);
 }
-function check(name, src, input, output, pages) {
+function check(name, src, input, output, pages, initial=1) {
   const r = invoke(compile(src), input);
   assert.equal(r.exit, 0, name + ": " + r.error);
-  assert.equal(r.initial, 3, name + " initial pages");
+  assert.equal(r.initial, initial, name + " initial pages");
   assert.equal(r.pages, pages, name + " high-water pages");
   assert.deepEqual(r.output, output, name + " output");
   assert.equal(r.error.length, 0, name);
   console.log("PASS", name, "pages", pages);
 }
-function refuse(name, src, input, pages, message) {
+function refuse(name, src, input, pages, message, initial=1) {
   const r = invoke(compile(src), input);
-  assert.equal(r.initial, 3, name);
+  assert.equal(r.initial, initial, name);
   assert.equal(r.exit, 2, name);
   assert.equal(r.pages, pages, name);
   assert.equal(r.output.length, 0, name + " withheld output");
@@ -57,25 +108,59 @@ function refuse(name, src, input, pages, message) {
 }
 try {
   const none = Buffer.alloc(0);
-  check("scalar-no-output", "fn main(n)\n    0\n", none, none, 3);
-  check("small-output", "fn main(n)\n    let a=send(0,65)\n    1\n", none, Buffer.from("A"), 4);
-  check("literal-copy", 'fn main(n)\n    copy8(0,"InsiLang")\n', none, Buffer.from("InsiLang"), 4);
+  check("scalar-no-output", "fn main(n)\n    0\n", none, none, 1);
+  check("small-output", "fn main(n)\n    let a=send(0,65)\n    1\n", none, Buffer.from("A"), 1);
+  check("literal-copy", 'fn main(n)\n    copy8(0,"InsiLang")\n', none, Buffer.from("InsiLang"), 1);
   const full = Buffer.alloc(1048576);
-  check("zero-filled-output", "fn main(n)\n    1048576\n", none, full, 19);
+  check("zero-filled-output", "fn main(n)\n    1048576\n", none, full, 17);
   full[0] = 65; full[full.length - 1] = 255;
-  check("sparse-full-output", "fn main(n)\n    let a=send(1048575,255)\n    let b=send(0,65)\n    1048576\n", none, full, 19);
+  check("sparse-full-output", "fn main(n)\n    let a=send(1048575,255)\n    let b=send(0,65)\n    1048576\n", none, full, 17);
   const input = Buffer.alloc(65536, 83);
-  check("input-ceiling-and-literal", 'fn main(n)\n    let a=send(0,read(n-1))\n    copy8(1,"!")\n', input, Buffer.from("S!"), 4);
-  refuse("input-over-ceiling", "fn main(n)\n    1\n", Buffer.alloc(65537), 3, "");
+  check("input-ceiling-and-literal", 'fn main(n)\n    let a=send(0,read(n-1))\n    copy8(1,"!")\n', input, Buffer.from("S!"), 2);
+  refuse("input-over-ceiling", "fn main(n)\n    1\n", Buffer.alloc(65537), 2, "");
   check("dynamic-scratch-and-zero-fill", "fn main(n)\n    let i=65534+read(0)\n    let a=put(i,77)\n    let b=send(0,get(i))\n    let c=send(1,get(i-1))\n    2\n", Buffer.from([1]), Buffer.from([77,0]), 27);
-  check("fixed-scratch-and-vector", "fn main(n)\n    let a=put(65535,73)\n    let v=[4,5,6]\n    let b=send(0,get(65535))\n    let c=send(1,at(v,2))\n    2\n", none, Buffer.from([73,6]), 28);
+  check("fixed-scratch-and-vector", "fn main(n)\n    let a=put(65535,73)\n    let v=[4,5,6]\n    let b=send(0,get(65535))\n    let c=send(1,at(v,2))\n    2\n", none, Buffer.from([73,6]), 27);
   const arena = "fn large(n)\n    let a=for i in 0..256\n        i\n    at(a,255)\nfn small(n)\n    let a=for i in 0..64\n        i\n    at(a,63)\nfn fill(n)\n    for i in 0..191 with r=0\n        r+large(i)\n";
   check("arena-exact-ceiling", arena + "fn main(n)\n    let x=fill(n)\n    let y=small(n)\n    let a=send(0,y)\n    1\n", none, Buffer.from([63]), 33);
   refuse("arena-over-ceiling", arena + "fn main(n)\n    let x=fill(n)\n    let y=small(n)\n    let z=small(n)\n    0\n", none, 33, "");
-  refuse("output-over-ceiling", "fn main(n)\n    1048577\n", none, 3, "");
-  refuse("write-over-ceiling", "fn main(n)\n    let a=send(1048576,65)\n    1\n", none, 3, "");
-  refuse("scratch-over-ceiling", "fn main(n)\n    let a=put(read(0)+65535,10)\n    1\n", Buffer.from([1]), 3, "");
-  refuse("error-pool-and-withheld-output", 'fn main(n)\n    let a=send(0,65)\n    fail "refused"\n', none, 4, "refused\n");
+  refuse("output-over-ceiling", "fn main(n)\n    1048577\n", none, 1, "");
+  refuse("write-over-ceiling", "fn main(n)\n    let a=send(1048576,65)\n    1\n", none, 1, "");
+  refuse("scratch-over-ceiling", "fn main(n)\n    let a=put(read(0)+65535,10)\n    1\n", Buffer.from([1]), 1, "");
+  refuse("error-pool-and-withheld-output", 'fn main(n)\n    let a=send(0,65)\n    fail "refused"\n', none, 1, "refused\n");
+  // Literal/input/output regions pack together after the small I/O header.
+  const copied = compile('fn main(n)\n    copy8(copy8(0,bytes(0,n)),"!")\n');
+  for (const size of [0,1,32750,65518,65519,65520,65536,65537]) {
+    const data=Buffer.alloc(size,0x5a);
+    const r=invokePartial(copied,data);
+    assert.equal(r.initial,1);
+    if (size<=65536) {
+      assert.equal(r.exit,0);
+      assert.deepEqual(r.output,Buffer.concat([data,Buffer.from("!")]));
+      assert.equal(r.error.length,0);
+      const expectedPages=Math.max(1,Math.ceil((17+size+size+1)/65536),
+        Math.ceil((17+size+1)/65536));
+      assert.equal(r.pages,expectedPages,"partial I/O boundary "+size);
+    } else {
+      assert.equal(r.exit,2);
+      assert.equal(r.output.length,0);
+    }
+    assert.ok(r.reads>=2);
+  }
+  const overreported=invokePartial(copied,none,{overreport:true});
+  assert.equal(overreported.exit,2);
+  assert.equal(overreported.output.length,0);
+  const largeLiteral="Z".repeat(96);
+  const many=Array.from({length:400},(_,i)=>
+    "fn p"+i+"(n)\n    copy8(0,\""+largeLiteral+"\")\n").join("")+
+    "fn main(n)\n    let x=p399(n)\n    copy8(x,bytes(0,n))\n";
+  const largeInput=Buffer.alloc(65536,0x41);
+  check("large-literal-and-input-regions",many,largeInput,
+    Buffer.concat([Buffer.from(largeLiteral),largeInput]),3);
+  const largePartial=invokePartial(compile(many),largeInput);
+  assert.equal(largePartial.exit,0);
+  assert.deepEqual(largePartial.output,Buffer.concat([Buffer.from(largeLiteral),largeInput]));
+  assert.equal(largePartial.pages,3);
+  console.log("PASS packed I/O: short transfer, EINTR, false count, page boundaries and literal integrity");
   // Independent exact-integer oracle. The left value passes through a user
   // call; the right is alternately a literal, a parenthesized expression,
   // a variable, and another user call. A run must either produce the exact
@@ -241,7 +326,7 @@ try {
     "    let e=f0(f510(a+b+c+d))\r\n"+
     "    let z=send(0,e)\r\n"+
     "    copy8(1,\"!\")\r\n";
-  check("maximum-declarations-and-all-kernels", max, none, Buffer.from([70,33]), 4);
+  check("maximum-declarations-and-all-kernels", max, none, Buffer.from([70,33]), 1);
   const small = compile("fn main(n)\n    0\n");
   assert.equal(WebAssembly.Module.customSections(small,"InsiLang").length,1);
   assert.ok(WebAssembly.Module.customSections(small,"InsiLang")[0].byteLength <= 5);
