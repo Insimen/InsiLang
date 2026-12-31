@@ -448,6 +448,7 @@ jobs:
           bash compiler/server/tests/test-scoped-effects.sh ./server1
           bash compiler/tests/test-local-move.sh ./server1
           INSI_OWNED_SERVER=1 bash compiler/tests/test-owned-results.sh ./server1
+          INSI_BORROW_SERVER=1 bash compiler/tests/test-verified-borrow.sh ./server1
           bash compiler/server/tests/test-atomic-words.sh ./server1 ./stage1
           bash compiler/server/tests/test-channel.sh ./server1
           bash compiler/server/tests/test-fanin.sh ./server1
