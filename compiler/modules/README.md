@@ -431,7 +431,10 @@ a separate file, not a link into the cache. Corrupt, writable or linked
 entries fail closed without replacing them or silently rebuilding.
 Existing output paths remain errors.
 
-Use a dedicated cache populated only by your own trusted builds. The
+Use a dedicated cache populated only by your own trusted builds. Keep the
+checkout, output parent, and temporary directory (`TMPDIR`) trusted and
+prefer private directories owned by the caller. The driver is not a
+sandbox for shared or adversarial filesystem parents. The
 digest detects inconsistent or damaged entries; it does not authenticate
 a downloaded artifact, defend against an attacker with your own user
 permissions, or guarantee power-loss durability. Never use a shared or
