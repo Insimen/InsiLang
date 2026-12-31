@@ -49,7 +49,8 @@ Expected output: `Hello, InsiLang!`
 
 On another host, choose a [platform seed](compiler/seeds/README.md).
 For several source files, see the [module build](compiler/modules/README.md#build-in-one-command)
-for Linux x64 and WASI.
+for Linux x64 and WASI. Use the [verified formatter](tools/format/README.md)
+to check or format complete portable programs without editing the input.
 
 ## What you can build
 

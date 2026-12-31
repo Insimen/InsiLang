@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Read-only verified formatter for complete portable programs.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+usage() {
+    printf '%s\n' 'Usage: tools/format/insi-format --check SOURCE.insi' \
+        '       tools/format/insi-format --stdout SOURCE.insi' \
+        'Linux x86-64/ARM64, Bash and GNU coreutils. Never edits the input.' \
+        '--check exits 0 if unchanged, 1 if formatting differs, 2 on refusal.'
+}
+die() { printf 'insi-format: %s\n' "$*" >&2; exit 2; }
+case ${1:-} in
+    --help|-h) [[ $# == 1 ]] || die 'too many arguments'; usage; exit 0 ;;
+esac
+[[ $# == 2 && ( $1 == --check || $1 == --stdout ) ]] || { usage >&2; exit 2; }
+mode=$1
+source_file=$2
+[[ -f $source_file && -r $source_file ]] || die 'source must be a readable regular file'
+[[ $(uname -s) == Linux ]] || die 'the verified wrapper currently requires Linux'
+case $(uname -m) in
+    x86_64) host=insic-linux-x64 ;;
+    aarch64|arm64) host=insic-arm64 ;;
+    *) die 'unsupported native build host' ;;
+esac
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+work=$(mktemp -d) || die 'cannot create a private temporary directory'
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# Snapshot the source exactly once and bound it before any compilation.
+head -c 65537 -- "$source_file" > "$work/source" || die 'could not read input'
+(( $(wc -c < "$work/source") <= 65536 )) || die 'source exceeds portable input limit'
+expected=$(awk -v name="$host" '$2 == name {print $1}' "$root/compiler/seeds/SHA256SUMS") || die 'cannot read seed manifest'
+[[ $expected =~ ^[a-f0-9]{64}$ ]] || die 'missing or ambiguous compiler checksum'
+tr a-f A-F < "$root/compiler/seeds/$host.hex" | basenc --base16 --decode > "$work/insic" || die 'could not decode compiler seed'
+actual=$(sha256sum < "$work/insic") || die 'could not hash compiler'
+[[ ${actual%% *} == "$expected" ]] || die 'compiler seed checksum mismatch'
+chmod 700 "$work/insic" || die 'could not prepare compiler'
+# Verify the original complete program, but do not run it.
+"$work/insic" < "$work/source" > "$work/before" || die 'original program rejected; nothing emitted'
+[[ -s $work/before ]] || die 'compiler emitted no original executable'
+"$work/insic" < "$root/compiler/tools/format.insi" > "$work/formatter" || die 'could not build formatter'
+chmod 700 "$work/formatter" || die 'could not prepare formatter'
+"$work/formatter" < "$work/source" > "$work/formatted" || die 'formatter refused input; nothing emitted'
+# A lexical rule is never grounds to accept changed code generation.
+"$work/insic" < "$work/formatted" > "$work/after" || die 'formatted program rejected; nothing emitted'
+cmp -s -- "$work/before" "$work/after" || die 'formatted executable differs; nothing emitted'
+if [[ $mode == --check ]]; then
+    if cmp -s -- "$work/source" "$work/formatted"; then
+        exit 0
+    else
+        printf '%s\n' 'insi-format: source needs formatting' >&2
+        exit 1
+    fi
+else
+    cat -- "$work/formatted"
+fi
