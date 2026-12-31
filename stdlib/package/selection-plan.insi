@@ -1,0 +1,77 @@
+// Validate explicit selected package versions against a bounded DAG.
+// Include semver.insi, constraint.insi and impact.insi first.
+// No package discovery, resolution, artifact authorization or mutation.
+fn psp_end(source: [byte],pos,maximum)
+    if pos>=len(source)
+        fail "Invalid package selection plan."
+    else
+        let end=find8(source,pos,len(source),10)
+        if end==len(source) || end<=pos || end-pos>maximum
+            fail "Invalid package selection plan."
+        else
+            end
+
+fn psp_validate_version(versions: [byte],pos)
+    let end=psp_end(versions,pos,128)
+    if semver_valid(slice(versions,pos,end-pos))==0
+        fail "Invalid package selection plan."
+    else
+        end+1
+
+fn psp_validate_versions(versions: [byte],count)
+    let end=for index in 0..count with pos=0
+        psp_validate_version(versions,pos)
+    if end!=len(versions)
+        fail "Invalid package selection plan."
+    else
+        end
+
+// All version rows have already been checked when this is called.
+fn psp_version_at(versions: [byte],index) -> [byte]
+    let start=for i in 0..index with pos=0
+        psp_end(versions,pos,128)+1
+    let end=psp_end(versions,start,128)
+    slice(versions,start,end-start)
+
+// State = (cursor*65+edge count)*65536 + dependent conflict bitmap.
+// At most 64 edges and 33536 constraint bytes; fits within signed i64.
+fn psp_edge(versions: [byte],clauses: [byte],mask,dependent,dependency,state)
+    if impact_contains(mask,impact_bit(dependency))==0
+        state
+    else
+        let packed=state/65536
+        let cursor=packed/65
+        let count=packed%65
+        if count>=64
+            fail "Invalid package selection plan."
+        else
+            let end=psp_end(clauses,cursor,523)
+            let constraint=slice(clauses,cursor,end-cursor)
+            if semver_constraint_valid(constraint)==0
+                fail "Invalid package selection plan."
+            else
+                let matched=semver_satisfies(psp_version_at(versions,dependency),constraint)
+                let conflicts=state%65536
+                let bit=impact_bit(dependent)
+                let new_conflict=(matched==0)*(impact_contains(conflicts,bit)==0)*bit
+                ((end+1)*65+count+1)*65536+conflicts+new_conflict
+
+fn psp_edges(versions: [byte],clauses: [byte],dependencies: [int],dependent,state)
+    let mask=at(dependencies,dependent)
+    for dependency in 0..len(dependencies) with next=state
+        psp_edge(versions,clauses,mask,dependent,dependency,next)
+
+// Canonical graph validation is reused unchanged, including its exact
+// diagnostics. No normal return is possible until all input rows are checked.
+fn package_selection_conflicts(versions: [byte],dependencies: [int],order: [int],clauses: [byte])
+    let graph=dependency_impact_mask(dependencies,order,0)
+    if len(versions)>2064 || len(clauses)>33536
+        fail "Invalid package selection plan."
+    else
+        let checked=psp_validate_versions(versions,len(dependencies))
+        let state=for dependent in 0..len(dependencies) with next=0
+            psp_edges(versions,clauses,dependencies,dependent,next)
+        if state/65536/65!=len(clauses)
+            fail "Invalid package selection plan."
+        else
+            state%65536

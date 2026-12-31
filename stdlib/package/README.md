@@ -185,6 +185,47 @@ building block for explicit offline dependency planning, not a dependency
 solver, registry, artifact authorization, installation or execution layer.
 Exact version keys still require independent artifact digests.
 
+## Validate a selected dependency plan
+
+Include `selection-plan.insi` after `semver.insi`, `constraint.insi`
+and `impact.insi`. The API
+`package_selection_conflicts(versions, dependencies, order, clauses)`
+checks an explicit, already-selected version for each package against
+every direct dependency constraint. It validates the complete canonical
+graph using the existing graph validator: one to sixteen manifest indices,
+final application entry, no self edges, cycles or dependency on the app.
+The stable order is the same first-ready manifest order as the package
+dependency planner.
+
+- `versions`: immutable LF-terminated exact version bytes, one per manifest
+  index, at most 2,064 bytes, with no empty/extra rows.
+- `dependencies` and `order`: immutable integer views with one value per
+  manifest index. Each dependency mask follows the existing graph contract.
+- `clauses`: immutable LF-terminated constraints, exactly one per set
+  dependency edge in source-index then dependency-index order. At most
+  64 edges and 33,536 bytes including LF. An edgeless graph requires
+  an empty list. Each row uses the existing bounded semver grammar.
+
+Returns zero if every dependency constraint is satisfied, or a 16-bit
+bitmap of dependent package indices with one or more unsatisfied direct
+constraints. A malformed graph retains its existing diagnostic, and a
+malformed version/constraint list fails with
+`Invalid package selection plan.` The result is only returned after
+checking every graph edge and validating every selected version, even
+after a conflict. The caller must preserve the manifest/constraint
+ordering; this positional plan cannot authenticate the source of a
+constraint or a version key.
+
+The API scans at most 16 by 16 index pairs and 64 edge rows, carrying
+only bounded scalar cursor, edge count and conflict mask. It performs
+no scratch/output writes, retained allocation, file, registry or network
+operation, version selection, installation, execution or backtracking.
+It does not verify a resolved artifact/digest or authorize a package
+lock. This is a validation boundary for a future deterministic offline
+multi-package resolver. The fixture driver checks zero-length vector
+counts before allocation because the current runtime cannot construct
+empty integer vectors; other graph boundaries run through the validator.
+
 ## Verify
 
 Use the pinned local compiler as described in the [compiler
