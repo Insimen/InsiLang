@@ -1,0 +1,39 @@
+fn quantile_test_clear(dummy)
+    let a=put(0,101)
+    let b=put(1,102)
+    let c=put(65534,103)
+    put(65535,-456)
+
+fn quantile_test_emit(status,out)
+    let a=write_byte(write_int(out,status),9)
+    let b=write_byte(write_int(a,get(0)),9)
+    let c=write_byte(write_int(b,get(1)),9)
+    let d=write_byte(write_int(c,get(65534)),9)
+    write_lf(write_int(d,get(65535)))
+
+fn quantile_test_call(input: [byte],pos,values: [int])
+    let kind=at(input,pos+2)
+    let start=read_i64_le(input,pos+3)
+    let end=read_i64_le(input,pos+11)
+    let numerator=read_i64_le(input,pos+19)
+    let denominator=read_i64_le(input,pos+27)
+    let upper=read_i64_le(input,pos+35)
+    let dest=read_i64_le(input,pos+43)
+    if kind==0
+        quantile_ints(values,start,end,numerator,denominator,upper,dest)
+    else
+        quantile_median(values,start,end,upper,dest)
+
+fn quantile_test_row(input: [byte],row,out)
+    let pos=row*2106
+    let count=read_u16_le(input,pos)
+    let values=for i in 0..count
+        read_i64_le(input,pos+58+8*i)
+    let init=quantile_test_clear(0)
+    let status=quantile_test_call(input,pos,values)
+    quantile_test_emit(status,out)
+
+fn main(n)
+    let input=bytes(0,n)
+    for i in 0..n/2106 with out=0
+        quantile_test_row(input,i,out)

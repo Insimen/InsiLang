@@ -1,0 +1,50 @@
+// Exact bounded order statistics of signed64 integer readings.
+// Rank is floor/ceil((length-1)*numerator/denominator), zero based.
+// The input is never rearranged; exactly one output slot is used.
+fn quantile_min(a,b)
+    if a<b
+        a
+    else
+        b
+
+fn quantile_max(a,b)
+    if a>b
+        a
+    else
+        b
+
+// floor((low+high)/2) without ever adding the full-width endpoints.
+fn quantile_mid(low,high)
+    let halves=low/2+high/2
+    let remainder=low%2+high%2
+    halves+remainder/2-(remainder<0 && remainder%2!=0)
+
+fn quantile_select(source: [int],start,end,rank,low,high)
+    if low==high
+        low
+    else
+        let mid=quantile_mid(low,high)
+        let count=for i in start..end with total=0
+            total+(at(source,i)<=mid)
+        if count>rank
+            quantile_select(source,start,end,rank,low,mid)
+        else
+            quantile_select(source,start,end,rank,mid+1,high)
+
+fn quantile_rank(source: [int],start,end,rank)
+    let low=for i in start..end with value=at(source,start)
+        quantile_min(value,at(source,i))
+    let high=for i in start..end with value=at(source,start)
+        quantile_max(value,at(source,i))
+    quantile_select(source,start,end,rank,low,high)
+
+fn quantile_ints(source: [int],start,end,numerator,denominator,upper,out)
+    if len(source)>256 || start<0 || end<=start || end>len(source) || denominator<1 || denominator>65536 || numerator<0 || numerator>denominator || (upper!=0 && upper!=1) || out<0 || out>65535
+        -1
+    else
+        let scaled=(end-start-1)*numerator
+        let rank=scaled/denominator+(scaled%denominator!=0)*upper
+        1+0*put(out,quantile_rank(source,start,end,rank))
+
+fn quantile_median(source: [int],start,end,upper,out)
+    quantile_ints(source,start,end,1,2,upper,out)
