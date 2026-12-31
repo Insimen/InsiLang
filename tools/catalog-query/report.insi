@@ -1,0 +1,92 @@
+// JSON response, rendered after all input rows have been validated.
+fn catalog_field(out,name: [byte])
+    write_byte(write_json_string(out,name),58)
+
+fn catalog_next_field(out,name: [byte])
+    catalog_field(write_byte(out,44),name)
+
+fn catalog_number(out,name: [byte],value)
+    write_int(catalog_next_field(out,name),value)
+
+fn catalog_min(a,b)
+    if a<b
+        a
+    else
+        b
+
+fn catalog_begin_item(out,rank,start)
+    if rank==start
+        write_byte(out,123)
+    else
+        write_byte(write_byte(out,44),123)
+
+fn catalog_bool(out,value)
+    if value
+        write_bytes(out,"true")
+    else
+        write_bytes(out,"false")
+
+fn catalog_write_kind(out,kind)
+    if kind==1
+        write_json_string(out,"service")
+    else
+        write_json_string(out,"product")
+
+// Decode one validated title scalar and write canonical JSON text using
+// the existing UTF-8 and escape writers. Preserve Unicode, but not the
+// input's optional JSON escape spelling.
+fn catalog_write_scalar(out,scalar)
+    if scalar<128
+        web_json_byte(out,scalar)
+    else
+        write_utf8_scalar(out,scalar)
+
+fn catalog_title_write_step(raw: [byte],i,state)
+    let pos=state/2097152
+    if i!=pos
+        state
+    else
+        let unit=json_unit(raw,i,at(raw,i))
+        let width=unit/2097152
+        let scalar=unit-width*2097152
+        (i+width)*2097152+catalog_write_scalar(state%2097152,scalar)
+
+fn catalog_write_title(out,node)
+    let raw=json_raw(node)
+    let start=write_byte(out,34)
+    let state=for i in 1..len(raw)-1 with cursor=2097152+start
+        catalog_title_write_step(raw,i,cursor)
+    write_byte(state%2097152,34)
+
+fn catalog_render_item(rank,start,out)
+    let key=oset_at(10244,rank)
+    let id=key%2147483648
+    let node=map_get(8192,id,0)
+    let a=write_int(catalog_field(catalog_begin_item(out,rank,start),"id"),id)
+    let b=catalog_write_kind(catalog_next_field(a,"kind"),catalog_kind(json_key(node,"kind")))
+    let c=catalog_write_title(catalog_next_field(b,"title"),json_key(node,"title"))
+    let d=catalog_number(c,"price_minor",json_integer(json_key(node,"price_minor"),0))
+    let e=catalog_bool(catalog_next_field(d,"available"),json_boolean(json_key(node,"available"),0))
+    write_byte(e,125)
+
+fn catalog_header(total,page,size,count)
+    let version=write_json_string(catalog_field(write_byte(0,123),"version"),"catalog-query-v1")
+    let a=catalog_number(version,"total",total)
+    let b=catalog_number(a,"page",page)
+    let c=catalog_number(b,"page_size",size)
+    let d=catalog_number(c,"pages",(total+size-1)/size)
+    let e=catalog_number(d,"count",count)
+    write_byte(catalog_next_field(e,"items"),91)
+
+fn catalog_report(total)
+    let page=get(10763)
+    let size=get(10764)
+    let start=catalog_min((page-1)*size,total)
+    let count=catalog_min(size,total-start)
+    let list=catalog_header(total,page,size,count)
+    let end=for i in start..start+count with out=list
+        catalog_render_item(i,start,out)
+    write_lf(write_bytes(end,"]}"))
+
+fn main(n)
+    catalog_report(catalog_analyze(n))

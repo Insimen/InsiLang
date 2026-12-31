@@ -1,0 +1,1 @@
+{"version":"catalog-query-v1","total":3,"page":1,"page_size":2,"pages":2,"count":2,"items":[{"id":101,"kind":"service","title":"Desain dasar","price_minor":150000,"available":true},{"id":107,"kind":"service","title":"Sesi konsultasi","price_minor":150000,"available":true}]}

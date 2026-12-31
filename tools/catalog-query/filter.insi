@@ -1,0 +1,176 @@
+// Offline catalog query. JSON slots 0..8191; ID map 8192..10243
+// (1024 buckets); ordered keys 10244..10757 (512 matches); query
+// fields 10758..10764. All data comes from one immutable input document.
+fn catalog_error(code,item)
+    let label=copy8(0,"CATALOG-E")
+    let number=write_int(label,code)
+    let prefix=copy8(number," item ")
+    error(write_lf(write_int(prefix,item)))
+
+fn catalog_kind(node)
+    if json_equals(node,"all")
+        0
+    else
+        if json_equals(node,"service")
+            1
+        else
+            if json_equals(node,"product")
+                2
+            else
+                -1
+
+fn catalog_availability(node)
+    if json_equals(node,"any")
+        0
+    else
+        if json_equals(node,"available")
+            1
+        else
+            if json_equals(node,"unavailable")
+                2
+            else
+                -1
+
+fn catalog_sort(node)
+    if json_equals(node,"id_asc")
+        1
+    else
+        if json_equals(node,"price_asc")
+            2
+        else
+            if json_equals(node,"price_desc")
+                3
+            else
+                0
+
+fn catalog_save_query(kind,availability,low,high,sort,page,size)
+    let a=put(10758,kind)
+    let b=put(10759,availability)
+    let c=put(10760,low)
+    let d=put(10761,high)
+    let e=put(10762,sort)
+    let f=put(10763,page)
+    put(10764,size)
+
+fn catalog_query(query)
+    if json_kind(query)!=7 || json_count(query)!=7
+        catalog_error(3,0)
+    else
+        let kind=catalog_kind(json_key(query,"kind"))
+        let availability=catalog_availability(json_key(query,"availability"))
+        let low=json_integer(json_key(query,"min_price"),-1)
+        let high=json_integer(json_key(query,"max_price"),-1)
+        let sort=catalog_sort(json_key(query,"sort"))
+        let page=json_integer(json_key(query,"page"),-1)
+        let size=json_integer(json_key(query,"page_size"),-1)
+        if kind<0 || availability<0 || low<0 || high<low || high>1000000000 || sort==0 || page<1 || page>1000000 || size<1 || size>100
+            catalog_error(4,0)
+        else
+            catalog_save_query(kind,availability,low,high,sort,page,size)
+
+// Admit nonempty printable title scalars, including UTF-8 and valid JSON
+// escapes. Raw token length is bounded separately from decoded text.
+fn catalog_title_step(raw: [byte],i,state)
+    if state<0 || i!=state
+        state
+    else
+        let unit=json_unit(raw,i,at(raw,i))
+        let width=unit/2097152
+        let scalar=unit-width*2097152
+        if unit<0 || scalar<32 || (scalar>=127 && scalar<=159)
+            -1
+        else
+            i+width
+
+fn catalog_title_valid(node)
+    if json_kind(node)!=5
+        0
+    else
+        let raw=json_raw(node)
+        let size=len(raw)
+        if size<=2 || size>258
+            0
+        else
+            let state=for i in 1..size-1 with cursor=1
+                catalog_title_step(raw,i,cursor)
+            state==size-1
+
+fn catalog_match(kind,price,available)
+    let selected=get(10758)
+    let state=get(10759)
+    (selected==0 || selected==kind) && (state==0 || state==1 && available==1 || state==2 && available==0) && price>=get(10760) && price<=get(10761)
+
+// Composite keys are unique because IDs are positive and <2^31. The
+// maximum possible key is below 2.15e18; ties always prefer smaller IDs.
+fn catalog_key(id,price)
+    let sort=get(10762)
+    if sort==1
+        id
+    else
+        if sort==2
+            price*2147483648+id
+        else
+            (1000000000-price)*2147483648+id
+
+fn catalog_store(node,id,kind,price,available,item)
+    if map_has(8192,id)
+        catalog_error(10,item)
+    else
+        if map_set(8192,id,node)!=1
+            catalog_error(11,item)
+        else
+            if catalog_match(kind,price,available)
+                if oset_insert(10244,catalog_key(id,price))!=1
+                    catalog_error(11,item)
+                else
+                    1
+            else
+                0
+
+fn catalog_item(node,item)
+    if json_kind(node)!=7 || json_count(node)!=5
+        catalog_error(5,item)
+    else
+        let id=json_integer(json_key(node,"id"),-1)
+        let kind=catalog_kind(json_key(node,"kind"))
+        let title=json_key(node,"title")
+        let price=json_integer(json_key(node,"price_minor"),-1)
+        let available=json_boolean(json_key(node,"available"),-1)
+        if id<1 || id>2147483647
+            catalog_error(6,item)
+        else
+            if kind<1 || catalog_title_valid(title)==0
+                catalog_error(7,item)
+            else
+                if price<0 || price>1000000000
+                    catalog_error(8,item)
+                else
+                    if available<0
+                        catalog_error(9,item)
+                    else
+                        catalog_store(node,id,kind,price,available,item)
+
+fn catalog_next(parent,child,item)
+    let admitted=catalog_item(child,item)
+    json_next(parent,child)
+
+fn catalog_analyze(n)
+    if n>61440
+        catalog_error(2,0)
+    else
+        let root=json_parse(0,n,0,8192)
+        let items=json_key(root,"items")
+        let query=json_key(root,"query")
+        if json_kind(root)!=7 || json_count(root)!=3 || json_equals(json_key(root,"version"),"catalog-query-v1")==0 || json_kind(items)!=6
+            catalog_error(1,0)
+        else
+            let count=json_count(items)
+            if count>512
+                catalog_error(12,513)
+            else
+                let chosen=catalog_query(query)
+                let table=map_init(8192,1024)
+                let order=oset_init(10244,512)
+                let parsed=for i in 0..count with child=json_first(items)
+                    catalog_next(items,child,i+1)
+                oset_size(10244)
