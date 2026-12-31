@@ -121,3 +121,10 @@ The optional WASI suite verifies the checkout's WASI compiler seed and
 compiles the same pure InsiLang workers; it tests exact report output
 and malformed internal record rejection. Python is used only in the
 synthetic tests.
+
+The worker conformance table (`workers-conformance.tsv`) contains inert records: ordinal, trusted worker name,
+expected exit status and base64-encoded input, stdout and stderr (a dash
+denotes zero bytes). The prior independent reference checked every case on
+WASI before freezing the exact result. The existing
+Bash adapter replays every case and compares the exit status and both byte
+streams. The previous case generator is not executed by this replay.
