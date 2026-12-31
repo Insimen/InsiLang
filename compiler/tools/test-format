@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Formatter conformance with a verified compiler, or explicit WASI runner.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+work=$(mktemp -d "${TMPDIR:-/tmp}/insi-format.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+case $# in
+    1) compiler=("$1"); runner=;;
+    2) compiler=("$1" "$2"); runner=$1;;
+    *) printf '%s\n' 'usage: test-format VERIFIED_NATIVE_COMPILER' '       test-format WASI_RUNNER VERIFIED_WASI_COMPILER' >&2; exit 2;;
+esac
+run() {
+    if [[ -n $runner ]]; then "$runner" "$1"; else "$1"; fi
+}
+"${compiler[@]}" < "$root/compiler/tools/format.insi" > "$work/formatter"
+test -s "$work/formatter"
+chmod 700 "$work/formatter"
+# Source formatting has exact documented whitespace and comment semantics.
+printf ' // quote " stays\r\nfn main( n )\r\n    let data  =[ 65 ,66 ] \r\n    let value = at(data,0)+1\r\n    let text="x  // = y"  // exact  \t\r\n   \r\n    value' > "$work/source"
+printf ' // quote " stays\nfn main(n)\n    let data = [65, 66]\n    let value = at(data, 0) + 1\n    let text = "x  // = y" // exact  \t\n\n    value\n' > "$work/expected"
+run "$work/formatter" < "$work/source" > "$work/formatted"
+cmp "$work/formatted" "$work/expected"
+run "$work/formatter" < "$work/formatted" | cmp - "$work/formatted"
+# Verify exact complete binaries across syntax features and source styles.
+equivalence() {
+    local input=$1
+    "${compiler[@]}" < "$input" > "$work/original-object"
+    run "$work/formatter" < "$input" > "$work/canonical"
+    "${compiler[@]}" < "$work/canonical" > "$work/canonical-object"
+    cmp "$work/original-object" "$work/canonical-object"
+    run "$work/formatter" < "$work/canonical" | cmp - "$work/canonical"
+}
+equivalence "$work/source"
+for file in language bool payload match nested-nominal try-result borrowed-arena     provenance-arena call-provenance local-move-observe local-move-branches     local-move-matches local-move-nested local-move-scoped-branches; do
+    equivalence "$root/compiler/tests/$file.insi"
+done
+# Never silently turn separated punctuation into an operator or range.
+for expr in '1 / / 2' 'n = = 1' '1 . . 2' 'n & & n' 'n | | n'; do
+    printf 'fn main(n)\n    %s\n' "$expr" > "$work/bad-source"
+    run "$work/formatter" < "$work/bad-source" > "$work/bad-formatted"
+    for f in "$work/bad-source" "$work/bad-formatted"; do
+        rc=0
+        "${compiler[@]}" < "$f" > "$work/rejected" 2> "$work/err" || rc=$?
+        test "$rc" = 2
+        test ! -s "$work/rejected"
+    done
+done
+reject() {
+    local rc=0
+    run "$work/formatter" < "$1" > "$work/rejected" 2> "$work/err" || rc=$?
+    test "$rc" = 2
+    test ! -s "$work/rejected"
+}
+for expression in '  1' '\t1' '    "unterminated' '    "contains\tcontrol"' '    1\r' '    1\000' '    1;'; do
+    printf 'fn main(n)\n%b\n' "$expression" > "$work/bad"
+    # The bare-CR case must not acquire a valid CRLF terminator.
+    if [[ $expression == '    1\r' ]]; then
+        printf 'fn main(n)\n    1\r' > "$work/bad"
+    fi
+    reject "$work/bad"
+done
+printf '// text\000\n' > "$work/bad"
+reject "$work/bad"
+printf 'fn main(n)\n    "%s"\n' "$(printf 'a%.0s' {1..97})" > "$work/bad"
+reject "$work/bad"
+printf 'fn main(n)\n    %s\n' "$(printf 'a%.0s' {1..65})" > "$work/bad"
+reject "$work/bad"
+# Full portable boundary: exactly 65,535 input bytes plus a final LF.
+{ printf '//'; head -c 65533 /dev/zero | tr '\000' x; } > "$work/max"
+run "$work/formatter" < "$work/max" > "$work/max-out"
+test "$(wc -c < "$work/max-out")" -eq 65536
+{ cat "$work/max"; printf '\n'; } | cmp - "$work/max-out"
+run "$work/formatter" < "$work/max-out" | cmp - "$work/max-out"
+# A final LF past the portable bound fails without output.
+{ cat "$work/max"; printf 'x'; } > "$work/oversize"
+reject "$work/oversize"
+printf '%s\n' 'PASS: formatter exact whitespace and comment bytes, 15 program binary comparisons, idempotence, malformed token/byte/indent/literal refusals and 64 KiB bound.'

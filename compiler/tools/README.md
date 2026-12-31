@@ -81,3 +81,11 @@ for ARM64 and 65,230 bytes for Windows x64; these change as source evolves.
 For explicit module names, direct imports and private functions, use the
 [bounded namespace resolver](../modules/README.md) on the bundled sources
 before compiling or trimming. No module tables ship in the generated app.
+
+## Format and check source
+
+The [verified formatter](../../tools/format/README.md) normalizes
+readable source whitespace while preserving comments, literals and
+indentation. It compiles the original and result and requires identical
+complete binaries before publishing any formatted text. Use its check
+mode in local development; existing files are never overwritten.

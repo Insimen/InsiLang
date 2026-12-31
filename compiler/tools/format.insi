@@ -1,0 +1,187 @@
+// Conservative source formatter. Unlike compact/pack, keep every line,
+// comment and quoted byte. This lexer does not replace the type checker.
+fn fmt_word(c)
+    c == 95 || c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122
+
+fn fmt_op(c)
+    c == 43 || c == 45 || c == 42 || c == 47 || c == 37 || c == 60 || c == 62 || c == 61 || c == 33 || c == 38 || c == 124
+
+fn fmt_comment(data: [byte], i, end)
+    i + 1 < end && at(data, i) == 47 && at(data, i + 1) == 47
+
+fn fmt_room(out, count)
+    if out + count > 65536
+        fail "Formatted source exceeds portable input limit."
+    else
+        out
+
+fn fmt_copy(data: [byte], start, end, out)
+    copy8(fmt_room(out, end-start), slice(data, start, end-start))
+
+fn fmt_byte(out, c)
+    let checked = fmt_room(out, 1)
+    let saved = send(checked, c)
+    checked + 1
+
+// 21 cursor bits contain 17-bit output and four-bit previous token kind.
+fn fmt_state(next, out, kind)
+    next * 2097152 + out * 16 + kind
+
+fn fmt_quote(data: [byte], i, end, left)
+    if i >= end
+        fail "Unterminated text literal."
+    else
+        let c = at(data, i)
+        if c == 34
+            i + 1
+        else
+            if left == 0 || c < 32 || c > 126
+                fail "Invalid text literal."
+            else
+                fmt_quote(data, i + 1, end, left-1)
+
+// Ordinary words/operators are limited to 64 bytes, including malformed
+// runs. Do not consume a // comment when finding an operator boundary.
+fn fmt_run(data: [byte], i, end, op, left)
+    if i >= end
+        i
+    else
+        let c = at(data, i)
+        let match = fmt_word(c) * (op == 0) + fmt_op(c) * (op == 1) * (fmt_comment(data, i, end) == 0) + (c == 46) * (op == 2)
+        if match == 0
+            i
+        else
+            if left == 0
+                fail "Unusually long token run."
+            else
+                fmt_run(data, i + 1, end, op, left-1)
+
+// Check opaque comments for binary/control bytes without reformatting them.
+fn fmt_comment_byte(c)
+    if (c < 32 && c != 9) || c == 127
+        fail "Control byte in comment."
+    else
+        0
+
+fn fmt_comment_end(data: [byte], start, end)
+    let checked = for i in start..end with count = 0
+        count + fmt_comment_byte(at(data, i))
+    end
+
+// 1 ordinary/opaque token; 2 open; 3 close; 4 comma or colon;
+// 5 isolated recognized operator; 6 comment. Bare minus, dot/range,
+// unknown adjacent operators remain opaque to preserve lexical boundaries.
+fn fmt_operator_kind(data: [byte], start, end)
+    let c = at(data, start)
+    if end-start == 1
+        1 + 4 * (c != 45 && c != 33 && c != 38 && c != 124)
+    else
+        if end-start == 2
+            let d = at(data, start + 1)
+            let valid = (d == 61) * ((c == 61) + (c == 33) + (c == 60) + (c == 62)) + (c == 38) * (d == 38) + (c == 124) * (d == 124) + (c == 45) * (d == 62)
+            1 + 4 * valid
+        else
+            1
+
+fn fmt_punct_kind(c)
+    1 + (c == 40 || c == 91) + 2 * (c == 41 || c == 93) + 3 * (c == 44 || c == 58)
+
+fn fmt_gap(previous, kind, gap)
+    if previous == 0
+        0
+    else
+        if kind == 6
+            1
+        else
+            if kind == 3 || kind == 4 || previous == 2
+                0
+            else
+                if previous == 4 || previous == 5 || kind == 5
+                    1
+                else
+                    gap
+
+fn fmt_emit(data: [byte], start, end, out, previous, kind)
+    let gap = start > 0 && at(data, start-1) == 32
+    let space = fmt_gap(previous, kind, gap)
+    if space
+        fmt_state(end, fmt_copy(data, start, end, fmt_byte(out, 32)), kind)
+    else
+        fmt_state(end, fmt_copy(data, start, end, out), kind)
+
+fn fmt_operator(data: [byte], i, end, out, previous)
+    let stop = fmt_run(data, i, end, 1, 64)
+    fmt_emit(data, i, stop, out, previous, fmt_operator_kind(data, i, stop))
+
+fn fmt_token(data: [byte], i, end, out, previous)
+    let c = at(data, i)
+    if c == 32
+        fmt_state(span8(data, i, end, 32, 32), out, previous)
+    else
+        if c == 34
+            fmt_emit(data, i, fmt_quote(data, i + 1, end, 96), out, previous, 1)
+        else
+            if fmt_comment(data, i, end)
+                fmt_emit(data, i, fmt_comment_end(data, i, end), out, previous, 6)
+            else
+                if fmt_word(c)
+                    fmt_emit(data, i, fmt_run(data, i, end, 0, 64), out, previous, 1)
+                else
+                    fmt_symbol(data, i, end, out, previous, c)
+
+fn fmt_symbol(data: [byte], i, end, out, previous, c)
+    if fmt_op(c)
+        fmt_operator(data, i, end, out, previous)
+    else
+        if c == 46
+            fmt_emit(data, i, fmt_run(data, i, end, 2, 64), out, previous, 1)
+        else
+            if c == 40 || c == 41 || c == 91 || c == 93 || c == 44 || c == 58
+                fmt_emit(data, i, i + 1, out, previous, fmt_punct_kind(c))
+            else
+                fail "Unexpected source byte."
+
+fn fmt_token_step(data: [byte], i, end, state)
+    if i == state / 2097152
+        fmt_token(data, i, end, (state % 2097152) / 16, state % 16)
+    else
+        state
+
+fn fmt_code(data: [byte], start, end, out)
+    let state = for i in start..end with cursor = fmt_state(start, out, 0)
+        fmt_token_step(data, i, end, cursor)
+    (state % 2097152) / 16
+
+fn fmt_line_body(data: [byte], start, end, out)
+    let first = span8(data, start, end, 32, 32)
+    if first == end
+        out
+    else
+        if fmt_comment(data, first, end)
+            fmt_copy(data, start, fmt_comment_end(data, first, end), out)
+        else
+            if (first-start) % 4 != 0
+                fail "Code indentation must use groups of four spaces."
+            else
+                let indent = fmt_copy(data, start, first, out)
+                fmt_code(data, first, end, indent)
+
+fn fmt_line(data: [byte], start, n, out)
+    let lf = find8(data, start, n, 10)
+    let next = lf + (lf < n)
+    let cr = lf < n && lf > start && at(data, lf-1) == 13
+    let end = lf-cr
+    let copied = fmt_line_body(data, start, end, out)
+    next * 131072 + fmt_byte(copied, 10)
+
+fn fmt_line_step(data: [byte], i, state)
+    if i == state / 131072
+        fmt_line(data, i, len(data), state % 131072)
+    else
+        state
+
+fn main(n)
+    let data = bytes(0, n)
+    let complete = for i in 0..n with state = 0
+        fmt_line_step(data, i, state)
+    complete % 131072
