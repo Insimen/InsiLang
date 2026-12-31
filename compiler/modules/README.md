@@ -257,6 +257,48 @@ instantiation, and arbitrary type inference remain outside this contract. Native
 source and source-location map. Run `compiler/modules/test-nominal-generics`
 for the conformance fixture and negative cases.
 
+### Composed local nominal specializations
+
+An already declared private local scalar generic enum or struct can itself
+be a concrete argument to a private local specialization:
+
+```insi
+module app
+struct Pair[T,E]
+    left: T
+    right: E
+enum Option[T]
+    some(T)
+    none
+specialize Option[Pair[int,bool]]
+fn keep(x: Option[Pair[int,bool]]) -> Option[Pair[int,bool]]
+    x
+fn main(n)
+    let value = keep(Option[Pair[int,bool]].some(Pair[int,bool](65,true)))
+    let sent = send(0,value.some.left)
+    1
+```
+
+Composed arguments work in the explicitly admitted specialization of a
+nominal or function template, including mixed arguments such as
+`specialize Result[int,Pair[int,bool]]`. Inner scalar combinations use the
+existing concrete instance, not another declaration. Argument identity is
+nominal and canonical: spaces inside the inner argument list do not make
+another instance, while `Pair[int,bool]` and `Pair[bool,int]` are different
+types. The normal concrete type checker enforces constructors, function
+arguments, projections and all terminal match arms.
+
+The inner template must be a previously declared private local enum or
+struct with its exact scalar argument arity; write its name immediately
+before `[`. This supports one level of nesting, not arbitrary recursive
+generic trees, inferred types, forward/qualified types or a generic
+function used as a type. The outer private specialization must still be
+declared explicitly before use. Neither private concrete instance may be
+exported through a public signature. The existing specialization,
+declaration and source limits apply unchanged; no new runtime representation
+or type erasure is introduced. See `compiler/modules/test-composed-generics`
+for native/WASI type and source-map conformance tests.
+
 ### Recoverable result propagation
 
 Use `let value = try expression` inside a function returning the same exact

@@ -7,6 +7,8 @@
 // 13=global explicit specialization count, 14=first specialization in module.
 // 100..159 ordinary type names; 200..763 template name, declaration offset and arity;
 // 800..979 specialization template and two argument keys; -1=int, -2=bool, 0=absent.
+// Argument >=4194304 encodes a local scalar nominal instance as
+// 4194304 + 8*source-name-key + scalar-instance-code (1..6).
 fn gen_error(code,pos)
     let a = write_int(copy8(0,"GEN "),code)
     let b = write_int(write_byte(a,32),pos)
@@ -172,7 +174,13 @@ fn gen_arg_same(a,b)
     if a<=0 || b<=0
         a==b
     else
-        gen_same(a,b)
+        if a>=4194304 || b>=4194304
+            if a>=4194304 && b>=4194304
+                (a%8==b%8)*gen_same((a-4194304)/8,(b-4194304)/8)
+            else
+                0
+        else
+            gen_same(a,b)
 
 fn gen_spec_step(template,a,b,i,found)
     if gen_same(template,get(800+3*i)) && gen_arg_same(a,get(801+3*i)) && gen_arg_same(b,get(802+3*i))
@@ -216,11 +224,69 @@ fn gen_arg_code(template,a,b,first,pos)
             else
                 gen_error(12,pos)
 
+// A composed argument is a scalar instance of an earlier private local
+// nominal template. It is a nominal type, not a value or a generated
+// source identifier. The inner argument list is deliberately nonrecursive.
+fn gen_inner_finish(key,template,code,close,end)
+    if close>=end || gen_ch(close)!=93
+        gen_error(11,close)
+    else
+        let expected=1+int(code>=3)
+        if get(202+3*(template-1))!=expected
+            gen_error(12,key/64)
+        else
+            (4194304+8*key+code)*1048576+close+1
+
+fn gen_inner_second(key,template,a,p,end)
+    let q=gen_gap(p,end)
+    let scalar=gen_key(q)
+    let b=gen_scalar(scalar,0)
+    let close=gen_gap(q+scalar%64,end)
+    gen_inner_finish(key,template,3+2*(a-1)+b-1,close,end)
+
+fn gen_inner_arg(key,p,end)
+    let template=gen_template_find(key)
+    if template==0
+        gen_error(12,key/64)
+    else
+        let decl=get(201+3*(template-1))
+        if gen_decl(decl,gen_line_end(decl))==0
+            gen_error(12,key/64)
+        else
+            let q=gen_gap(p,end)
+            let scalar=gen_key(q)
+            let a=gen_scalar(scalar,0)
+            let close=gen_gap(q+scalar%64,end)
+            if gen_ch(close)==44
+                gen_inner_second(key,template,a,close+1,end)
+            else
+                gen_inner_finish(key,template,a,close,end)
+
+fn gen_parse_arg(p,end,instance)
+    let q=gen_gap(p,end)
+    let key=gen_guard(gen_key(q))
+    let stop=q+key%64
+    if gen_ch(stop)==91
+        let parameter=instance>0 && (gen_eq(key,"T") || gen_has_second(instance) && gen_eq(key,"E"))
+        if parameter
+            gen_error(12,q)
+        else
+            gen_inner_arg(key,stop+1,end)
+    else
+        gen_arg_key(key,instance)*1048576+stop
+
+// Packed negative scalar arguments need a nonnegative position remainder.
+fn gen_arg_end(packed)
+    packed%1048576+1048576*(packed%1048576<0)
+
+fn gen_arg_value(packed)
+    (packed-gen_arg_end(packed))/1048576
+
 fn gen_type_arg(p,end,instance,template,first)
-    let q = gen_gap(p,end)
-    let key = gen_key(q)
-    let a = gen_arg_key(key,instance)
-    let close = gen_gap(q+key%64,end)
+    let q=gen_gap(p,end)
+    let value=gen_parse_arg(q,end,instance)
+    let a=gen_arg_value(value)
+    let close=gen_gap(gen_arg_end(value),end)
     if close>=end
         gen_error(11,close)
     else
@@ -233,10 +299,10 @@ fn gen_type_arg(p,end,instance,template,first)
                 gen_error(11,close)
 
 fn gen_second_arg(a,p,end,instance,template,first)
-    let q = gen_gap(p,end)
-    let key = gen_key(q)
-    let b = gen_arg_key(key,instance)
-    let close = gen_gap(q+key%64,end)
+    let q=gen_gap(p,end)
+    let value=gen_parse_arg(q,end,instance)
+    let b=gen_arg_value(value)
+    let close=gen_gap(gen_arg_end(value),end)
     if close>=end || gen_ch(close)!=93
         gen_error(11,close)
     else
@@ -303,7 +369,10 @@ fn gen_arg_text(arg)
     if arg<0
         gen_scalar_text(0-arg-1)
     else
-        gen_append(gen_view(arg))
+        if arg>=4194304
+            gen_special((arg-4194304)/8,arg%8)
+        else
+            gen_append(gen_view(arg))
 
 fn gen_parameter(key,code,first)
     let parameter = (code>0 && gen_eq(key,"T")) || (code>0 && gen_has_second(code) && gen_eq(key,"E"))
@@ -618,12 +687,11 @@ fn gen_emit_local(decl,arity,code)
     let emitted = gen_instance(decl,original,original/64+original%64,head,body,end,arity,code)
     put(7,0)
 
-fn gen_admit_arg(key)
-    let arg = gen_arg_key(key,0)
-    if arg<0 || gen_ordinary_find(arg)
+fn gen_admit_arg(arg,pos)
+    if arg<0 || arg>=4194304 || gen_ordinary_find(arg)
         arg
     else
-        gen_error(12,key/64)
+        gen_error(12,pos)
 
 fn gen_specialize_end(p,e,end,key,a,b,close)
     if gen_ch(close)!=93 || gen_tail(close+1,end)==0
@@ -642,9 +710,9 @@ fn gen_specialize_end(p,e,end,key,a,b,close)
 
 fn gen_specialize_second(p,e,end,key,a,pos)
     let q = gen_gap(pos,end)
-    let arg = gen_key(q)
-    let b = gen_admit_arg(arg)
-    let close = gen_gap(q+arg%64,end)
+    let parsed=gen_parse_arg(q,end,0)
+    let b=gen_admit_arg(gen_arg_value(parsed),q)
+    let close=gen_gap(gen_arg_end(parsed),end)
     gen_specialize_end(p,e,end,key,a,b,close)
 
 fn gen_specialize(p,e,end)
@@ -655,9 +723,9 @@ fn gen_specialize(p,e,end)
         gen_error(11,bracket)
     else
         let q = gen_gap(bracket+1,end)
-        let arg = gen_key(q)
-        let a = gen_admit_arg(arg)
-        let close = gen_gap(q+arg%64,end)
+        let parsed=gen_parse_arg(q,end,0)
+        let a=gen_admit_arg(gen_arg_value(parsed),q)
+        let close=gen_gap(gen_arg_end(parsed),end)
         if gen_ch(close)==44
             gen_specialize_second(p,e,end,key,a,close+1)
         else

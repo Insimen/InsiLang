@@ -158,3 +158,4 @@ reject 'generic error 40' oversized.insi
 printf '%s\n' 'PASS: scalar generic enum/struct specialization, native/WASI identity, typed isolation, mapped diagnostics and bounded expansion.'
 
 "$root/compiler/modules/test-nominal-generics"
+"$root/compiler/modules/test-composed-generics"
