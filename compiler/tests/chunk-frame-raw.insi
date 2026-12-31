@@ -1,0 +1,8 @@
+// Separate raw-input driver reaches the entire 65,536-byte wire limit.
+fn main(n)
+    let meta=http_response_frame_extended(bytes(0,n),0,65536,0)
+    let a=write_byte(write_int(0,meta),124)
+    let b=write_byte(write_int(a,http_extended_frame_wire(meta)),124)
+    let c=write_byte(write_int(b,http_extended_frame_body(meta)),124)
+    let d=write_byte(write_int(c,http_extended_frame_length(meta)),124)
+    write_lf(write_int(d,http_extended_frame_mode(meta)))

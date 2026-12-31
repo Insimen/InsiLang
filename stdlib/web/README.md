@@ -156,3 +156,7 @@ guarantee. See the [runtime limits](../../compiler/native.md) and
 For established WebSocket streams, the [bounded frame codec](websocket.md)
 validates masking, frame lengths, fragmentation and UTF-8 without assembling
 message buffers. It does not implement the HTTP upgrade or transport.
+
+The optional [chunked prefix framer](response-chunked-frame.md) extends the
+immutable response framing API with strict bounded chunked coding and keeps
+the original fixed/clean EOF API unchanged.

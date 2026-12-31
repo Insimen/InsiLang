@@ -1,0 +1,211 @@
+// Additive HTTP response framing with one strict chunked coding.
+// Include views.insi and response-frame.insi before this module.
+// Old response-frame functions and their coding rejection contract stay intact.
+
+// Marker is separate from old state (max (65536+1)*8+5 < 1048576).
+fn hc_field(key: [byte],value: [byte],state)
+    let chunked=state/1048576
+    let previous=state%1048576
+    if ascii_equal(key,"Transfer-Encoding")
+        if chunked || previous/8 || ascii_equal(value,"chunked")==0
+            -2
+        else
+            previous+1048576
+    else
+        if chunked*ascii_equal(key,"Content-Length")
+            -2
+        else
+            let next=hr_field(key,value,previous)
+            if next<0
+                next
+            else
+                next+chunked*1048576
+
+fn hc_header(data: [byte],start,end,state)
+    let colon=find8(data,start,end,58)
+    if colon==start || colon==end || hr_bad_name(data,start,colon)
+        -2
+    else
+        let first=hr_trim(data,colon+1,end,0)
+        let stop=hr_trim(data,first,end,1)
+        hc_field(slice(data,start,colon-start),slice(data,first,stop-first),state)
+
+fn hc_nibble(c)
+    let lower=view_lower(c)
+    if (c>=48)*(c<=57)
+        c-48
+    else
+        if (lower>=97)*(lower<=102)
+            lower-87
+        else
+            -2
+
+fn hc_hex_step(value,c)
+    let digit=hc_nibble(c)
+    if value==-2 || digit<0
+        -2
+    else
+        if value==-3 || value>4096 || (value==4096)*(digit>0)
+            -3
+        else
+            value*16+digit
+
+// The sole internal continuation encoding is relative cursor*131072+payload.
+// Cursor and payload are each <=65536, so state < 2^34. Complete metadata
+// has wire >=22, and is above that discriminator. Negative state is terminal.
+fn hc_delimiter(data: [byte],origin,start,cap,eof,size,payload,header)
+    let budget=cap-(start-origin)
+    let remaining=len(data)-start
+    if budget<2 || size>budget-2 || payload>65536-size
+        -3
+    else
+        if size>=remaining
+            if eof
+                -2
+            else
+                -1
+        else
+            let stop=start+size
+            if at(data,stop)!=13
+                -2
+            else
+                if remaining-size<2
+                    if eof
+                        -2
+                    else
+                        -1
+                else
+                    if at(data,stop+1)!=10
+                        -2
+                    else
+                        let next=stop+2-origin
+                        if size==0
+                            hr_meta(next,header,payload,2)
+                        else
+                            next*131072+payload+size
+
+fn hc_chunk(data: [byte],origin,start,cap,eof,payload,header)
+    let available=len(data)-start
+    let limit=hr_min(cap-(start-origin),18)
+    let end=start+hr_min(available,limit)
+    let stop=find8(data,start,end,13)
+    let digits=stop-start
+    if digits>16
+        -2
+    else
+        let size=for i in start..stop with value=0
+            hc_hex_step(value,at(data,i))
+        if size<0
+            size
+        else
+            if stop==end || stop+1>=end
+                hr_pending(2*eof+(available>=limit))
+            else
+                if digits==0 || at(data,stop+1)!=10
+                    -2
+                else
+                    hc_delimiter(data,origin,stop+2,cap,eof,size,payload,header)
+
+fn hc_progress(data: [byte],origin,cap,eof,header,state)
+    if state<0 || state>=17179869184
+        state
+    else
+        hc_chunk(data,origin,origin+state/131072,cap,eof,state%131072,header)
+
+// Positive-size chunks consume at least six bytes. This bounded loop needs
+// one extra probe for final zero or the pending/refusal status. Once a
+// terminal result is reached subsequent iterations do not read a byte.
+fn hc_chunks(data: [byte],origin,start,cap,eof)
+    let header=start-origin
+    let available=hr_min(len(data)-start,cap-header)
+    let state=for i in 0..available/6+1 with state=header*131072
+        hc_progress(data,origin,cap,eof,header,state)
+    if state<0 || state>=17179869184
+        state
+    else
+        -3
+
+fn hc_body(data: [byte],origin,start,cap,eof,state)
+    if state/1048576
+        hc_chunks(data,origin,start,cap,eof)
+    else
+        hr_body(data,origin,start,cap,eof,state)
+
+fn hc_fields(data: [byte],origin,start,end,flags,state,count,cap)
+    let stop=hr_line(data,start,end,flags)
+    if stop<0
+        stop
+    else
+        if stop==start
+            hc_body(data,origin,stop+2,cap,flags/2,state)
+        else
+            if count>=64
+                -3
+            else
+                let next=hc_header(data,start,stop,state)
+                if next<0
+                    next
+                else
+                    hc_fields(data,origin,stop+2,end,flags,next,count+1,cap)
+
+fn hc_begin(data: [byte],start,cap,eof)
+    let available=len(data)-start
+    let line_cap=hr_min(cap,1024)
+    let header_cap=hr_min(cap,8192)
+    let line_end=start+hr_min(available,line_cap)
+    let head_end=start+hr_min(available,header_cap)
+    if hr_status_prefix(data,start,line_end)==0
+        -2
+    else
+        let stop=hr_line(data,start,line_end,2*eof+(available>=line_cap))
+        if stop<0
+            stop
+        else
+            if stop-start<13
+                -2
+            else
+                hc_fields(data,start,stop+2,head_end,2*eof+(available>=header_cap),0,0,cap)
+
+fn http_response_frame_extended(data: [byte],start,cap,eof)
+    if start<0 || start>len(data) || cap<1 || cap>65536 || eof<0 || eof>1
+        -2
+    else
+        hc_begin(data,start,cap,eof)
+
+fn hc_meta_valid(meta)
+    if meta<=0
+        0
+    else
+        if meta%4!=2
+            hr_meta_valid(meta)
+        else
+            let wire=meta/8589934592
+            let header=meta/524288%16384
+            let payload=meta/4%131072
+            // Final zero alone needs five bytes; each nonempty payload
+            // needs at least five more framing bytes, in addition to itself.
+            (wire<=65536)*(header>=17)*(header<=8192)*(wire-header>=payload+5+5*(payload>0))
+
+fn http_extended_frame_wire(meta)
+    if hc_meta_valid(meta)
+        meta/8589934592
+    else
+        -1
+
+fn http_extended_frame_body(meta)
+    if hc_meta_valid(meta)
+        meta/524288%16384
+    else
+        -1
+
+fn http_extended_frame_length(meta)
+    if hc_meta_valid(meta)
+        meta/4%131072
+    else
+        -1
+
+fn http_extended_frame_mode(meta)
+    if hc_meta_valid(meta)
+        meta%4
+    else
+        -1

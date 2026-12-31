@@ -1,0 +1,26 @@
+// Input: chunked body with one three-byte payload and zero, then suffix "next".
+fn hc_guard_frame(n)
+    let data=bytes(0,n)
+    let meta=http_response_frame_extended(data,0,65536,0)
+    let header=47
+    let wire=60
+    (http_extended_frame_wire(meta)==wire)*(http_extended_frame_body(meta)==header)*(http_extended_frame_length(meta)==3)*(http_extended_frame_mode(meta)==2)*(http_frame_mode(meta)==-1)*(http_response_frame(data,0,65536,0)==-2)*(http_response_frame_extended(slice(data,0,wire-1),0,65536,0)==-1)*(http_response_frame_extended(slice(data,0,wire-1),0,65536,1)==-2)*(http_response_frame_extended(data,0,wire-1,0)==-3)
+
+fn hc_guard_state(n)
+    let saved=for i in 0..256 with done=0
+        put(i,12345+i)
+    let host=put(999,123456789)
+    let decoder=put(6003,65535)
+    let request=put(65535,987654321)
+    let first=hc_guard_frame(n)
+    let second=hc_guard_frame(n)
+    let bad=for i in 0..256 with count=0
+        count+(get(i)!=12345+i)
+    first*second*(bad==0)*(get(999)==host)*(get(6003)==decoder)*(get(65535)==request)*(http_extended_frame_wire(-1)==-1)*(http_extended_frame_length(2)==-1)*(http_extended_frame_mode(9223372036854775807)==-1)
+
+fn main(n)
+    let sent=send(0,65)
+    if hc_guard_state(n)
+        1
+    else
+        fail "Chunk framing state guard failed."
