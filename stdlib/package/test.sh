@@ -37,7 +37,7 @@ replay() {
         if [[ $kind == reject ]]; then
             # The unique-selector fixture records the exact refusal stderr;
             # legacy fixtures keep their original empty-stdout contract.
-            if [[ $suite == select-unique ]]; then
+            if [[ $suite == select-unique || $suite == select-intersection ]]; then
                 if [[ $status != 2 || -s $work/actual ]] || ! cmp -s "$work/stderr" "$work/expected"; then
                     printf '%s\n' "$suite: invalid fixture $line failed exact refusal check (status $status)" >&2
                     return 1
@@ -54,7 +54,7 @@ replay() {
             fi
             refused=$((refused + 1))
         else
-            if [[ $status -ne 0 || ( $suite == select-unique && -s $work/stderr ) ]] || ! cmp -s "$work/actual" "$work/expected"; then
+            if [[ $status -ne 0 || ( ( $suite == select-unique || $suite == select-intersection ) && -s $work/stderr ) ]] || ! cmp -s "$work/actual" "$work/expected"; then
                 printf '%s\n' "$suite: fixture $line does not match reference bytes (status $status)" >&2
                 return 1
             fi
@@ -91,3 +91,7 @@ replay select "$work/select-check" 'Version selection' 159 0 24
 cat "$root/stdlib/native/io.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/select.insi" "$root/stdlib/package/select-unique.insi" "$root/stdlib/package/select-unique-test.insi" | "${compiler[@]}" > "$work/select-unique-check"
 chmod 700 "$work/select-unique-check"
 replay select-unique "$work/select-unique-check" 'Unique version keys' 53 0 49
+
+cat "$root/stdlib/native/io.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/select-intersection.insi" "$root/stdlib/package/select-intersection-test.insi" | "${compiler[@]}" > "$work/select-intersection-check"
+chmod 700 "$work/select-intersection-check"
+replay select-intersection "$work/select-intersection-check" 'Version intersections' 138 0 37

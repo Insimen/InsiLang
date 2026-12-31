@@ -1,0 +1,17 @@
+// Inert binary fixture protocol: two little-endian bytes for the
+// constraint-list length, then that list, then the candidate list.
+fn main(n)
+    if n < 2
+        fail "Invalid intersection fixture."
+    else
+        let source = bytes(0,n)
+        let size = at(source,0)+256*at(source,1)
+        if size > n-2
+            fail "Invalid intersection fixture."
+        else
+            let clauses = slice(source,2,size)
+            let list = slice(source,2+size,n-2-size)
+            let selected = semver_select_intersection_offset(list,clauses)
+            let candidate = semver_selected_intersection(list,clauses)
+            let output = write_lf(write_int(0,selected))
+            write_lf(write_bytes(output,candidate))

@@ -1,0 +1,90 @@
+// Select an exact version key from a bounded immutable candidate list
+// against the intersection of one to eight independent constraints.
+// Compose after semver.insi and constraint.insi.
+fn svi_end(source: [byte], pos, maximum)
+    let end = find8(source,pos,len(source),10)
+    if (end == len(source)) + (end <= pos) + (end-pos > maximum)
+        fail "Invalid version intersection input."
+    else
+        end
+
+fn svi_validate(clauses: [byte], pos, count)
+    if pos == len(clauses)
+        if count == 0
+            fail "Invalid version intersection input."
+        else
+            count
+    else
+        if count == 8
+            fail "Invalid version intersection input."
+        else
+            let end = svi_end(clauses,pos,523)
+            if semver_constraint_valid(slice(clauses,pos,end-pos)) == 0
+                fail "Invalid version intersection input."
+            else
+                svi_validate(clauses,end+1,count+1)
+
+fn svi_matches(candidate: [byte], clauses: [byte], pos, matched)
+    if pos == len(clauses)
+        matched
+    else
+        let end = svi_end(clauses,pos,523)
+        let result = semver_satisfies(candidate,slice(clauses,pos,end-pos))
+        svi_matches(candidate,clauses,end+1,matched*result)
+
+// State packs row offset+1 in the upper part, ambiguity in low bit.
+// Zero means no accepted row. All candidate rows are examined before
+// reporting ambiguity; strictly greater precedence clears a lower tie.
+fn svi_choose(list: [byte], pos, end, state, clauses: [byte])
+    let candidate = slice(list,pos,end-pos)
+    if semver_valid(candidate) == 0
+        fail "Invalid version intersection input."
+    else
+        if svi_matches(candidate,clauses,0,1) == 0
+            state
+        else
+            let best = state/2-1
+            if best < 0
+                2*(pos+1)
+            else
+                let bestend = svi_end(list,best,128)
+                let previous = slice(list,best,bestend-best)
+                let order = semver_compare(candidate,previous)
+                if order > 0
+                    2*(pos+1)
+                else
+                    if order == 0 && same8(candidate,previous,0) == 0
+                        2*(best+1)+1
+                    else
+                        state
+
+fn svi_walk(list: [byte], clauses: [byte], pos, count, state)
+    if pos == len(list)
+        state
+    else
+        if count == 32
+            fail "Invalid version intersection input."
+        else
+            let end = svi_end(list,pos,128)
+            let selected = svi_choose(list,pos,end,state,clauses)
+            svi_walk(list,clauses,end+1,count+1,selected)
+
+fn semver_select_intersection_offset(list: [byte], clauses: [byte])
+    if (len(list) > 4128) + (len(clauses) > 4192)
+        fail "Invalid version intersection input."
+    else
+        let validated = svi_validate(clauses,0,0)
+        let state = svi_walk(list,clauses,0,0,0)
+        if state%2
+            fail "Greatest matching version has ambiguous exact keys."
+        else
+            state/2-1
+
+// Return a view borrowed from the original candidate list, never a copy.
+fn semver_selected_intersection(list: [byte], clauses: [byte]) -> [byte]
+    let selected = semver_select_intersection_offset(list,clauses)
+    if selected < 0
+        slice(list,0,0)
+    else
+        let end = svi_end(list,selected,128)
+        slice(list,selected,end-selected)
