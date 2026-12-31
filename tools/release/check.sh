@@ -94,6 +94,37 @@ insi_verify_guest_isolation() (
     printf '%s\n' 'PASS: each direct WASI guest starts fresh; exact status/stdout/stderr.'
 )
 
+# Inputs: ROOT WASI_RUNNER VERIFIED_WASI_COMPILER
+insi_guest_memory_pages() (
+    set -euo pipefail
+    root=$1; runner=$2; compiler=$3
+    export NODE_NO_WARNINGS=1 LC_ALL=C
+    tmp=$(mktemp -d)
+    trap 'rm -rf -- "$tmp"' EXIT
+    "$runner" "$compiler" < "$root/compiler/tests/wasm-memory-pages.insi" > "$tmp/pages.wasm"
+    for stage in 0 1 2 3; do
+        case $stage in
+            0) expected='\001';;
+            1) expected='\001\021';;
+            2) expected='\001\021\033';;
+            3) expected='\001\021\033\041\041';;
+        esac
+        printf "\\$(printf '%03o' "$stage")" > "$tmp/input"
+        "$runner" "$tmp/pages.wasm" < "$tmp/input" > "$tmp/actual"
+        printf '%b' "$expected" | cmp - "$tmp/actual"
+    done
+    "$runner" "$tmp/pages.wasm" < /dev/null > "$tmp/actual"
+    printf '\001\021\033\041\041' | cmp - "$tmp/actual"
+    head -c 65536 /dev/zero > "$tmp/input"
+    "$runner" "$tmp/pages.wasm" < "$tmp/input" > "$tmp/actual"
+    printf '\002\022\033\041\041' | cmp - "$tmp/actual"
+    head -c 65537 /dev/zero > "$tmp/input"
+    rc=0
+    "$runner" "$tmp/pages.wasm" < "$tmp/input" > "$tmp/actual" 2> "$tmp/error" || rc=$?
+    [[ $rc == 2 && ! -s "$tmp/actual" && ! -s "$tmp/error" ]]
+    printf 'PASS: guest linear pages, initial/input/output/scratch/arena/reclamation, argument order and input refusal.\n'
+)
+
 for target in "${targets[@]}"; do
     "$root/compiler/build-source" "$target" "$work/seed" > "$work/unit"
     # Each compiler below runs on this host and emits its chosen target.
@@ -187,6 +218,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-owned-results.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-verified-borrow.sh" "$runner" "$work/bundle/$target"
         insi_verify_guest_isolation "$root" "$runner" "$work/bundle/$target"
+        insi_guest_memory_pages "$root" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-websocket.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-websocket-handshake.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-websocket-upgrade.sh" "$runner" "$work/bundle/$target"

@@ -111,4 +111,19 @@ chmod 700 "$work/"{bad-compiler,over-compiler,bad-packer}
 reject 'could not compile source packer' "$build" arm64 "$work/bad-compiler"
 reject 'packed source exceeds portable input limit' "$build" arm64 "$work/over-compiler"
 reject 'packing failed' "$build" arm64 "$work/bad-packer"
+# Native server self-measurement: the compiled InsiLang fixture enforces
+# nondecreasing kernel RSS and exact page touches, not a fixed machine baseline.
+if [[ $(uname -sm) == 'Linux x86_64' ]]; then
+    chmod 700 "$work/linux-x64-first"
+    cat "$root/stdlib/native/io.insi" "$root/compiler/server/tests/rss-self.insi" | "$work/linux-x64-first" > "$work/rss-self"
+    chmod 700 "$work/rss-self"
+    "$work/rss-self" </dev/null > "$work/rss-default"
+    printf '\000' | "$work/rss-self" > "$work/rss-zero"
+    [[ -s "$work/rss-default" && -s "$work/rss-zero" ]]
+    rc=0
+    printf '\021' | "$work/rss-self" > "$work/rejected" 2> "$work/error" || rc=$?
+    [[ $rc == 2 && ! -s "$work/rejected" ]]
+    grep -Fq 'Page commitment exceeds test bound.' "$work/error"
+    printf '%s\n' 'PASS: native InsiLang peak RSS, zero/full page touches and input refusal.'
+fi
 printf '%s\n' 'PASS: 3 reproducible packed targets; raw/packed equivalence when admissible; padded source and fail-closed bounds.'

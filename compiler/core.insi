@@ -517,7 +517,10 @@ fn postfix(kind)
 fn primitive(code)
     let io = 400 * (code == 1684104562) + 480 * (code == 1684956531)
     let slot = 418 * (code == 7628135) + 448 * (code == 7632240)
+// @wasm
     io + slot + 528 * (code == 491496043109)
+//|    io + slot + 528 * (code == 491496043109) + 600 * (code == 444267849069)
+// @end-wasm
 
 fn declare(pos, signature, kind, scoped)
     let code = keyword(pos)

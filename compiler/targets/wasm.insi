@@ -541,6 +541,13 @@ fn fixed_slot(index, store)
         wasm_leb(1179664 + index * 8)
 
 fn builtin_call(id)
+    if id == 600
+        // Drop evaluated scalar; return committed memory pages as an i64.
+        four(26,63,0,173)
+    else
+        wasm_builtin_ordinary(id)
+
+fn wasm_builtin_ordinary(id)
     if id == 400
         two(16, 5)
     else
