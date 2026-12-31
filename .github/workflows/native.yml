@@ -450,6 +450,7 @@ jobs:
           INSI_OWNED_SERVER=1 bash compiler/tests/test-owned-results.sh ./server1
           bash compiler/server/tests/test-atomic-words.sh ./server1 ./stage1
           bash compiler/server/tests/test-channel.sh ./server1
+          bash compiler/server/tests/test-fanin.sh ./server1
           cat stdlib/native/io.insi stdlib/llm/parallel.insi compiler/server/tests/scale.insi > scale.insi
           ./server1 < scale.insi > scale
           { head -c 70000 /dev/zero | tr '\000' '\n'; cat scale.insi; } | ./server1 > wide
