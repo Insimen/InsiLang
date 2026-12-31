@@ -77,9 +77,12 @@ def bad(commands,payload,code,index):
 
 
 def main():
-    if len(sys.argv)!=4:
-        raise SystemExit('usage: test-oracle.py NATIVE WASI_RUNNER WASM')
-    commands=[[sys.argv[1]],sys.argv[2:]]
+    if len(sys.argv) not in (2, 4):
+        raise SystemExit('usage: test-oracle.py NATIVE [WASI_RUNNER WASM]')
+    commands=[[sys.argv[1]]]
+    if len(sys.argv) == 4:
+        commands.append(sys.argv[2:])
+    backends = 'native/WASI' if len(commands) == 2 else 'native'
     here=pathlib.Path(__file__).parent
     sample=(here/'sample.json').read_bytes()
     sample_doc=json.loads(sample)
@@ -163,7 +166,7 @@ def main():
     invalid.append((duplicated,6,1))
     for payload,code,index in invalid:
         bad(commands,payload,code,index)
-    print(f'PASS: {len(cases)+5} exact independent native/WASI catalog responses, {len(invalid)} exact refusals; full 512-item workload {len(encode(data(maximum,query())))} bytes.')
+    print(f'PASS: {len(cases)+5} exact independent {backends} catalog responses, {len(invalid)} exact refusals; full 512-item workload {len(encode(data(maximum,query())))} bytes.')
 
 if __name__=='__main__':
     main()
