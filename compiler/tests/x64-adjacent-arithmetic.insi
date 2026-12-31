@@ -1,0 +1,55 @@
+// Synthetic signed arithmetic, small literal and ordinary immutable
+// operand forms. The checked result must match on every target.
+fn calc(mode,a,b)
+    if mode==0
+        a+b
+    else
+        if mode==1
+            a-b
+        else
+            if mode==2
+                a*b
+            else
+                literal_calc(mode,a,b)
+
+fn literal_calc(mode,a,b)
+    if mode==3
+        a+7
+    else
+        if mode==4
+            7+a
+        else
+            if mode==5
+                a-7
+            else
+                if mode==6
+                    7-a
+                else
+                    if mode==7
+                        a*7
+                    else
+                        if mode==8
+                            7*a
+                        else
+                            nested_calc(mode,a,b)
+
+fn nested_calc(mode,a,b)
+    if mode==9
+        (a+b)*7
+    else
+        if mode==10
+            (a-b)+5
+        else
+            if mode==11
+                7*5
+            else
+                fail "Invalid arithmetic mode."
+
+fn main(n)
+    let buffered=send(0,65)
+    let source=bytes(0,n)
+    let mode=at(source,0)
+    let a=read_i64_be(source,1)
+    let b=read_i64_be(source,9)
+    let result=calc(mode,a,b)
+    write_int(1,result)

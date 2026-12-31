@@ -618,6 +618,11 @@ unsigned input-length guard and byte load inline. The argument is still
 evaluated once and checked by the original signature rules; invalid
 indices take the ordinary failure path, with no buffered output. The
 Windows and extended native runtime helpers retain their existing ABI.
+On that same portable Linux target, an adjacent pair of simple immutable
+scalar operands may use direct register, immediate or frame-memory add,
+subtract or multiply instructions instead of an intermediate stack push.
+All operations retain the signed overflow guard; no call, branch, or
+side-effecting expression is crossed by this local rewrite.
 
 R12 holds input size. R13 marks a stack floor 1 MiB below the initial
 entry thunk's stack pointer. R14D starts at 67,108,864, decrements on

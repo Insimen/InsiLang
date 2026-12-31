@@ -79,3 +79,29 @@ for expr in 'read(true)' 'read(0,1)'; do
     reject 8 "$work/read-invalid.insi"
 done
 printf '%s\n' 'PASS: checked read arguments, single evaluation, invalid bounds/type/arity, withheld output and full input capacity.'
+
+# Adjacent immutable arithmetic must be identical to the generic stack
+# form, including both operand orders and checked overflow withholding.
+root=$(cd -- "$here/../.." && pwd -P)
+cat "$root/stdlib/native/"{io,binary}.insi "$here/x64-adjacent-arithmetic.insi" | "${compile[@]}" > "$work/arithmetic"
+arithmetic_input() {
+    printf "\\$(printf '%03o' "$1")"
+    printf '%b' "$2"
+    printf '%b' "$3"
+}
+expected=(8 -2 15 10 10 -4 4 21 21 56 3 35)
+for mode in "${!expected[@]}"; do
+    arithmetic_input "$mode" '\000\000\000\000\000\000\000\003' '\000\000\000\000\000\000\000\005' |
+        run "$work/arithmetic" | cmp - <(printf 'A%s' "${expected[$mode]}")
+done
+# Signed maximum+one, signed minimum-one, and maximum*two must withhold A.
+for mode in 0 1 2; do
+    rc=0
+    if [[ $mode == 1 ]]; then
+        arithmetic_input "$mode" '\200\000\000\000\000\000\000\000' '\000\000\000\000\000\000\000\001'
+    else
+        arithmetic_input "$mode" '\177\377\377\377\377\377\377\377' '\000\000\000\000\000\000\000\002'
+    fi | run "$work/arithmetic" > "$work/arithmetic-rejected" 2> "$work/arithmetic-error" || rc=$?
+    test "$rc" -eq 2 && test ! -s "$work/arithmetic-rejected"
+done
+printf '%s\n' 'PASS: direct immutable operand arithmetic, exact signed values and overflow withholding.'

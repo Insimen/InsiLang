@@ -112,7 +112,59 @@ fn divide(op)
         let extend = byte(72)
         emit(4193732761, 4)
 
+// Only adjacent immutable operand loads qualify. The right operand is
+// exactly the load/push emitter's most recent value and the tracked
+// left push ends at its start; no call, effect or branch is crossed.
+fn adjacent_arithmetic(op)
+    if get(118)==1 && ((op==43)+(op==45)+(op==42))
+        if get(12)==get(2) && get(82)>0
+            let right=get(13)
+            get(82)==get(2)-4-(right<128)
+        else
+            0
+    else
+        0
+
+fn adjacent_left(code)
+    if code<0
+        get(2)
+    else
+        if code<128
+            small(code)
+        else
+            load_local(code-256)
+
+fn adjacent_right(op,code)
+    if code<128
+        if op==42
+            four(72,107,192,code)
+        else
+            four(72,131,192+40*(op==45),code)
+    else
+        if op==42
+            let head=four(72,15,175,69)
+            byte(code-256)
+        else
+            four(72,3+40*(op==45),69,code-256)
+
+fn adjacent_binary(op)
+    let left=get(83)
+    let right=get(13)
+    let back=put(2,get(82)-1-(left>=0)-(left>=128))
+    let clear=put(82,0)
+    let load=adjacent_left(left)
+    let emitted=adjacent_right(op,right)
+    let clean=put(12,0)
+    // Like the ordinary stack form, preserve signed overflow refusal.
+    jump_on(128)
+
 fn binary(op)
+    if adjacent_arithmetic(op)
+        adjacent_binary(op)
+    else
+        ordinary_binary(op)
+
+fn ordinary_binary(op)
     if op == 43
         let sum = emit(3489744986, 4)
         jump_on(128)
