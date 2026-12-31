@@ -1,0 +1,27 @@
+// Append to the projected lexical formatter core. File paths are not
+// accepted: the entire input is supplied via stdin and remains bounded.
+fn fmt_mode(text: [byte])
+    if arglen(1)!=len(text)
+        0
+    else
+        for i in 0..len(text) with same=1
+            same*(argchr(1,i)==at(text,i))
+
+fn fmt_check(n)
+    let state=fmt_source(n,1)
+    let differs=(state/131072==2)||(state%131072!=n)
+    let result=send(0,int(differs))
+    1
+
+fn main(n)
+    if argc(0)!=2
+        fail "Expected --check or --stdout."
+    else
+        if fmt_mode("--stdout")
+            fmt_source(n,0)
+        else
+            if fmt_mode("--check")
+                // One result byte: 0 unchanged, 1 differs, not an exit code.
+                fmt_check(n)
+            else
+                fail "Expected --check or --stdout."

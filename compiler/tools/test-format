@@ -17,6 +17,31 @@ run() {
 "${compiler[@]}" < "$root/compiler/tools/format.insi" > "$work/formatter"
 test -s "$work/formatter"
 chmod 700 "$work/formatter"
+# Argv is supported for native Linux x64. WASI argv is independently
+# exercised by the actual Preview 1 host regression; generic runner CLI
+# conventions are not assumed here.
+worker=''
+if [[ -z $runner && $(uname -m) == x86_64 ]]; then
+    "${compiler[@]}" < "$root/compiler/tools/project-wasm.insi" > "$work/projector"
+    chmod 700 "$work/projector"
+    "$work/projector" < "$root/compiler/tools/format.insi" > "$work/core"
+    cat "$work/core" "$root/compiler/tools/format-worker.insi" > "$work/worker-source"
+    "${compiler[@]}" < "$work/worker-source" > "$work/worker"
+    chmod 700 "$work/worker"
+    worker=$work/worker
+fi
+worker_check() {
+    [[ -n $worker ]] || return 0
+    run "$work/formatter" < "$1" > "$work/worker-expected"
+    "$worker" --stdout < "$1" | cmp - "$work/worker-expected"
+    if cmp -s "$1" "$work/worker-expected"; then
+        "$worker" --check < "$1" | cmp - <(printf '\000')
+    else
+        "$worker" --check < "$1" | cmp - <(printf '\001')
+    fi
+    "$worker" --check < "$work/worker-expected" | cmp - <(printf '\000')
+    "$worker" --stdout < "$work/worker-expected" | cmp - "$work/worker-expected"
+}
 # Source formatting has exact documented whitespace and comment semantics.
 printf ' // quote " stays\r\nfn main( n )\r\n    let data  =[ 65 ,66 ] \r\n    let value = at(data,0)+1\r\n    let text="x  // = y"  // exact  \t\r\n   \r\n    value' > "$work/source"
 printf ' // quote " stays\nfn main(n)\n    let data = [65, 66]\n    let value = at(data, 0) + 1\n    let text = "x  // = y" // exact  \t\n\n    value\n' > "$work/expected"
@@ -30,6 +55,7 @@ printf 'module values\n// preserved é😀  \nexport fn pair(a: int, b: int) -> 
 run "$work/formatter" < "$work/module" > "$work/module-formatted"
 cmp "$work/module-formatted" "$work/module-expected"
 run "$work/formatter" < "$work/module-formatted" | cmp - "$work/module-formatted"
+worker_check "$work/module"
 # The bracket spelling of attached generic arguments is opaque, including
 # qualified inner scalar instances; ordinary vector punctuation still formats.
 cat > "$work/generic" <<'INSI'
@@ -59,6 +85,7 @@ INSI
 run "$work/formatter" < "$work/generic" > "$work/generic-formatted"
 cmp "$work/generic-formatted" "$work/generic-expected"
 run "$work/formatter" < "$work/generic-formatted" | cmp - "$work/generic-formatted"
+worker_check "$work/generic"
 # Verify exact complete binaries across syntax features and source styles.
 equivalence() {
     local input=$1
@@ -67,6 +94,7 @@ equivalence() {
     "${compiler[@]}" < "$work/canonical" > "$work/canonical-object"
     cmp "$work/original-object" "$work/canonical-object"
     run "$work/formatter" < "$work/canonical" | cmp - "$work/canonical"
+    worker_check "$input"
 }
 equivalence "$work/source"
 for file in language bool payload match nested-nominal try-result borrowed-arena     provenance-arena call-provenance local-move-observe local-move-branches     local-move-matches local-move-nested local-move-scoped-branches; do
@@ -76,6 +104,7 @@ done
 for expr in '1 / / 2' 'n = = 1' '1 . . 2' 'n & & n' 'n | | n'; do
     printf 'fn main(n)\n    %s\n' "$expr" > "$work/bad-source"
     run "$work/formatter" < "$work/bad-source" > "$work/bad-formatted"
+    worker_check "$work/bad-source"
     for f in "$work/bad-source" "$work/bad-formatted"; do
         rc=0
         "${compiler[@]}" < "$f" > "$work/rejected" 2> "$work/err" || rc=$?
@@ -88,6 +117,15 @@ reject() {
     run "$work/formatter" < "$1" > "$work/rejected" 2> "$work/err" || rc=$?
     test "$rc" = 2
     test ! -s "$work/rejected"
+    if [[ -n $worker ]]; then
+        for mode in --stdout --check; do
+            rc=0
+            "$worker" "$mode" < "$1" > "$work/worker-rejected" 2> "$work/worker-err" || rc=$?
+            test "$rc" = 2
+            test ! -s "$work/worker-rejected"
+            cmp "$work/err" "$work/worker-err"
+        done
+    fi
 }
 for expression in '  1' '\t1' '    "unterminated' '    "contains\tcontrol"' '    1\r' '    1\000' '    1;'; do
     printf 'fn main(n)\n%b\n' "$expression" > "$work/bad"
@@ -114,7 +152,30 @@ run "$work/formatter" < "$work/max" > "$work/max-out"
 test "$(wc -c < "$work/max-out")" -eq 65536
 { cat "$work/max"; printf '\n'; } | cmp - "$work/max-out"
 run "$work/formatter" < "$work/max-out" | cmp - "$work/max-out"
+worker_check "$work/max"
+worker_check "$work/max-out"
 # A final LF past the portable bound fails without output.
 { cat "$work/max"; printf 'x'; } > "$work/oversize"
 reject "$work/oversize"
+if [[ -n $worker ]]; then
+    for mode in '' --help --checkX --STDOUT path.insi; do
+        rc=0
+        "$worker" "$mode" < "$work/source" > "$work/worker-rejected" 2> "$work/worker-err" || rc=$?
+        test "$rc" = 2 && test ! -s "$work/worker-rejected"
+        printf 'Expected --check or --stdout.\n' | cmp - "$work/worker-err"
+    done
+    for mode in --check --stdout; do
+        rc=0
+        "$worker" "$mode" extra < "$work/source" > "$work/worker-rejected" 2> "$work/worker-err" || rc=$?
+        test "$rc" = 2 && test ! -s "$work/worker-rejected"
+        printf 'Expected --check or --stdout.\n' | cmp - "$work/worker-err"
+    done
+    rc=0
+    "$worker" < "$work/source" > "$work/worker-rejected" 2> "$work/worker-err" || rc=$?
+    test "$rc" = 2 && test ! -s "$work/worker-rejected"
+    printf 'Expected --check or --stdout.\n' | cmp - "$work/worker-err"
+    : > "$work/empty"
+    worker_check "$work/empty"
+    printf '%s\n' 'PASS: pure argv worker byte parity, exact check bytes, refusal diagnostics, and input/output limits.'
+fi
 printf '%s\n' 'PASS: formatter exact whitespace, module and generic fragments, 15 program binary comparisons, idempotence, malformed token/byte/indent/literal refusals and 64 KiB bound.'

@@ -40,19 +40,41 @@ chmod 700 "$work/insic" || die 'could not prepare compiler'
 # Verify the original complete program, but do not run it.
 "$work/insic" < "$work/source" > "$work/before" || die 'original program rejected; nothing emitted'
 [[ -s $work/before ]] || die 'compiler emitted no original executable'
-"$work/insic" < "$root/compiler/tools/format.insi" > "$work/formatter" || die 'could not build formatter'
-chmod 700 "$work/formatter" || die 'could not prepare formatter'
-"$work/formatter" < "$work/source" > "$work/formatted" || die 'formatter refused input; nothing emitted'
+# The pure argv worker is available on Linux x64; ARM64 retains the
+# existing stdin-only formatter until its native argv ABI is supported.
+if [[ $host == insic-linux-x64 ]]; then
+    "$work/insic" < "$root/compiler/tools/project-wasm.insi" > "$work/projector" || die 'could not build formatter projector'
+    chmod 700 "$work/projector" || die 'could not prepare formatter projector'
+    "$work/projector" < "$root/compiler/tools/format.insi" > "$work/core" || die 'could not project formatter core'
+    cat -- "$work/core" "$root/compiler/tools/format-worker.insi" > "$work/worker-source" || die 'could not assemble formatter worker'
+    (( $(wc -c < "$work/worker-source") <= 65536 )) || die 'formatter worker exceeds portable input limit'
+    "$work/insic" < "$work/worker-source" > "$work/formatter" || die 'could not build formatter worker'
+    chmod 700 "$work/formatter" || die 'could not prepare formatter'
+    "$work/formatter" --stdout < "$work/source" > "$work/formatted" || die 'formatter refused input; nothing emitted'
+else
+    "$work/insic" < "$root/compiler/tools/format.insi" > "$work/formatter" || die 'could not build formatter'
+    chmod 700 "$work/formatter" || die 'could not prepare formatter'
+    "$work/formatter" < "$work/source" > "$work/formatted" || die 'formatter refused input; nothing emitted'
+fi
 # A lexical rule is never grounds to accept changed code generation.
 "$work/insic" < "$work/formatted" > "$work/after" || die 'formatted program rejected; nothing emitted'
 cmp -s -- "$work/before" "$work/after" || die 'formatted executable differs; nothing emitted'
 if [[ $mode == --check ]]; then
-    if cmp -s -- "$work/source" "$work/formatted"; then
+    if [[ $host == insic-linux-x64 ]]; then
+        # The worker emits one byte, not an exit status. Independently
+        # cross-check it after the exact whole-program binary comparison.
+        "$work/formatter" --check < "$work/source" > "$work/verdict" || die 'formatter refused input; nothing emitted'
+        if cmp -s -- "$work/source" "$work/formatted"; then
+            printf '\000' | cmp -s - "$work/verdict" || die 'formatter check result differs; nothing emitted'
+            exit 0
+        else
+            printf '\001' | cmp -s - "$work/verdict" || die 'formatter check result differs; nothing emitted'
+        fi
+    elif cmp -s -- "$work/source" "$work/formatted"; then
         exit 0
-    else
-        printf '%s\n' 'insi-format: source needs formatting' >&2
-        exit 1
     fi
+    printf '%s\n' 'insi-format: source needs formatting' >&2
+    exit 1
 else
     cat -- "$work/formatted"
 fi

@@ -68,6 +68,39 @@ does not assert equivalence under other compiler revisions or profiles.
 The pure formatter can be built for WASI, but the verified shell wrapper
 is currently Linux-native only.
 
+### Pure argument-driven worker
+
+The Linux x64 wrapper uses the [InsiLang worker](../../compiler/tools/format-worker.insi).
+Its argv interface also works on WASI with a host that supplies actual
+Preview 1 arguments. It accepts exactly one mode argument (besides argv[0])
+and reads bounded source bytes only from stdin; it does not open a path.
+
+- `--stdout`: emits the formatted source.
+- `--check`: emits one binary byte, `0x00` if unchanged or `0x01` if formatting
+  differs, with process status 0. This is a result byte, not process status 1.
+- Invalid modes or lexical refusals exit 2 without stdout.
+
+To assemble this worker, compile the existing pure region projector
+`compiler/tools/project-wasm.insi`, run it on `compiler/tools/format.insi`
+to omit the standalone entry, then concatenate that projected core with
+`compiler/tools/format-worker.insi` and compile the resulting bounded unit.
+The projector is used here independently of the output target. Direct
+compilation of the original formatter still provides its stdin-only
+entry, including on Linux ARM64.
+
+The worker uses the shared lexical implementation and two check-mode
+bits in the existing bounded cursor. Check mode compares candidate bytes
+directly against input and emits only the result byte; it neither copies
+the formatted output nor touches distant public scratch slots. Small
+WASI inputs stay within one committed page in both modes.
+
+A worker is not a compiler verifier. The existing Linux wrapper still
+compiles both the original program and the canonical preview, rejects any
+difference in executable bytes, and independently verifies the check
+result before translating it to the public CLI's exit 0 or 1. It never
+executes the supplied program. The package verifier retains its
+whole-package compile comparison and stdin-only formatting path.
+
 ## Direct tests
 
 ```sh
@@ -80,6 +113,9 @@ The first two test the byte-level formatter, idempotence, portable input
 and output limits, fail-closed refusals, and complete compiled-binary
 equivalence across language-feature fixtures. The last checks the
 Linux wrapper's check/stdout behavior, validation and source preservation.
+The native x64 formatter test also checks both worker modes. The actual
+Preview 1 host regression independently checks the WASI worker and
+observes committed memory.
 No GitHub runner or network transport is required.
 
 ## Check and preview package modules
