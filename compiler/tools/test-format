@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/insi-format.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 case $# in
     1) compiler=("$1"); runner=;;
@@ -70,7 +70,7 @@ reject "$work/bad"
 # Full portable boundary: exactly 65,535 input bytes plus a final LF.
 { printf '//'; head -c 65533 /dev/zero | tr '\000' x; } > "$work/max"
 run "$work/formatter" < "$work/max" > "$work/max-out"
-test "$(wc -c < "$work/max-out")" = 65536
+test "$(wc -c < "$work/max-out")" -eq 65536
 { cat "$work/max"; printf '\n'; } | cmp - "$work/max-out"
 run "$work/formatter" < "$work/max-out" | cmp - "$work/max-out"
 # A final LF past the portable bound fails without output.
