@@ -1,0 +1,22 @@
+fn topk_edge_refuse(source: [int],base)
+    let a=topk_ints(source,0,4,2,1,base)
+    a==-1
+
+fn main(n)
+    let source=[-9223372036854775807-1,7,7,9223372036854775807]
+    let a=put(65533,91)
+    let b=put(2,92)
+    let c=topk_ints(source,0,4,2,1,65534)
+    let d=topk_ints(source,0,4,2,0,0)
+    let e=topk_ints(source,4,4,0,0,65535)
+    if c!=1 || d!=1 || e!=1 || get(65533)!=91 || get(65534)!=3 || get(65535)!=1 || get(0)!=0 || get(1)!=1 || get(2)!=92
+        fail "Top-k scratch edge."
+    else
+        let f=topk_edge_refuse(source,-1)
+        let g=topk_edge_refuse(source,65535)
+        let h=topk_edge_refuse(source,65536)
+        let j=topk_edge_refuse(source,9223372036854775807)
+        if f*g*h*j!=1 || get(65533)!=91 || get(65534)!=3 || get(65535)!=1 || get(0)!=0 || get(1)!=1 || get(2)!=92
+            fail "Top-k reservation refusal."
+        else
+            write_byte(0,65)

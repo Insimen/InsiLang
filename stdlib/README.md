@@ -12,6 +12,7 @@ below give the source order and point to examples and memory limits.
 | [JSON](json/README.md) | Validate UTF-8, navigate nested objects and arrays, read exact integers |
 | [CSV](native/csv.md) | Bounded record parsing, quoted fields and deterministic escaping |
 | [Threshold summaries](analytics/README.md) | Exact ranged byte and signed32 threshold counts and sums |
+| [Stable top-k ranking](analytics/topk.md) | Rank bounded signed64 score ranges with stable source-index ties |
 | [Streaming integer statistics](analytics/stream-stats.md) | Mergeable signed16 count, sum, extrema and exact variance |
 | [Editor protocol framing](editor/README.md) | Bounded LSP framing and UTF-16 position mapping; no transport or language server |
 | [Collections](collections/README.md) | Integer maps, ordered sets, ring queues and priority queues |
