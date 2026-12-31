@@ -15,7 +15,7 @@ for lane in a b; do
     git -C "source $lane" -c advice.detachedHead=false checkout -q --detach "$commit"
 done
 git_qa() { git -C "$1" -c user.name='InsiLang QA' -c user.email=qa@example.invalid -c commit.gpgsign=false "${@:2}"; }
-# Compatible change: B includes a source comment while keeping the v18 executable and API exact.
+# Compatible change: B includes a source comment while keeping the v19 executable and API exact.
 printf '\n// Staged checkout acceptance fixture.\n' >> "source b/examples/selfhost/hello.insi"
 git_qa 'source b' commit -qam 'QA candidate B: compatible source revision'
 for lane in a b; do

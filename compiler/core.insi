@@ -298,7 +298,7 @@ fn variable(pos)
     let known = require(index, 6)
     let state = get(87+index)
     let live = require(state!=3,23)
-    let clear = put(87+index,state==1)
+    let clear = put(87+index,ownership_read(state,pos))
     let load = load_value(index)
     let proof = put(111,state==1)
 // @wasm
@@ -862,14 +862,38 @@ fn call_origin(pos)
 fn unproven(kind)
     kind+0*put(111,0)
 
+// The first bare local argument of len or at cannot escape: both
+// operations return scalars. Encode the first argument position and
+// expected delimiter in one word, not a local index or an entire call.
+// Nested index expressions use the ordinary ownership rule.
+// The lexer already advanced a bare name to the next token, so checking
+// here avoids scanning its spelling twice. Other expression shapes cannot
+// have the same variable position and delimiter.
+fn ownership_read(state,pos)
+    if state==2
+        let marker=get(124)
+        let direct=marker/2==pos+1
+        let clear=put(124,0)
+        if direct
+            2*(peek(0)==41+3*(marker%2))
+        else
+            0
+    else
+        state==1
+
+fn observation_position(op,pos)
+    ((op==2)+(op==3))*(2*(pos+1)+(op==3))
+
 fn generic_call(pos,depth,code)
     let origin = call_origin(pos)
+    let builtin = view_op(code)
+    let observation = put(124,observation_position(builtin,get(1)))
     let signature = arguments(depth,1,0,origin,0)
+    let clear = put(124,0)
     let end = expect(41)
 // @wasm
 //|    let reset = range_clear(0)
 // @end-wasm
-    let builtin = view_op(code)
     if builtin
         typed_view(builtin, signature)
     else
