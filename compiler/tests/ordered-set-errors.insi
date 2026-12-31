@@ -1,0 +1,33 @@
+fn oset_test_bad(code)
+    if code == 65
+        oset_init(-1,1)
+    else
+        if code == 66
+            oset_init(0,0)
+        else
+            if code == 67
+                oset_init(0,65535)
+            else
+                if code == 68
+                    oset_init(65534,1)
+                else
+                    if code == 69
+                        oset_at(oset_init(0,1),0)
+                    else
+                        if code == 70
+                            let s = oset_init(0,1)
+                            let a = oset_insert(s,1)
+                            oset_at(s,-1)
+                        else
+                            if code == 71
+                                oset_has(0,5)
+                            else
+                                if code == 72
+                                    oset_capacity(65536)
+                                else
+                                    let s = oset_init(0,1)
+                                    let corrupt = put(s + 1,2)
+                                    oset_remove(s,1)
+
+fn main(n)
+    oset_test_bad(read(0))

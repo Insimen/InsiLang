@@ -9,6 +9,7 @@ from pathlib import Path
 URI = 'file:///synthetic-é😀.insi'
 BAD = 'fn main(n)\n    // é😀\n    missing(0)\n'
 GOOD = 'fn main(n)\n    // é😀\n    0\n'
+SHORT = 'fn main(n)\n    0\n'
 TYPES = 'enum Shade\n    Red\nstruct Point\n    x: int\nfn main(n)\n    0 // é😀\n'
 
 
@@ -42,6 +43,15 @@ def change_doc(text, version, uri=URI, ascii_only=False):
 def symbol_request(uri=URI, ident=29, ascii_only=False):
     return request('textDocument/documentSymbol', {'textDocument': {'uri': uri}},
                    ident, ascii_only)
+
+
+def folding_request(uri=URI, ident=39, ascii_only=False):
+    return request('textDocument/foldingRange', {'textDocument': {'uri': uri}},
+                   ident, ascii_only)
+
+
+def fold(first, last):
+    return {'startLine': first, 'endLine': last}
 
 
 def position(line, column):
@@ -102,7 +112,7 @@ def main():
     compile_cmd, request_cmd, diag_cmd, symbol_cmd = runner+[compiler], runner+[req], runner+[diag], runner+[symbols]
     init_resp = {'jsonrpc': '2.0', 'id': 17, 'result': {'capabilities': {
         'positionEncoding': 'utf-16', 'textDocumentSync': {'openClose': True, 'change': 1},
-        'documentSymbolProvider': True}}}
+        'documentSymbolProvider': True, 'foldingRangeProvider': True}}}
     init = initialization(['utf-8', 'utf-16'])
     def state(message, phase=1, version_plus_one=0, uri=b''):
         return f'{phase}\n{version_plus_one}\n'.encode() + uri+b'\n'+message
@@ -138,6 +148,24 @@ def main():
         result = success(request_cmd,state(message,phase,3,old))
         assert result.startswith(b'reply\n') and json.loads(result.split(b'\n',1)[1])['error']['code']==code
 
+    # Folding uses the identical URI admission and escaped ID handling.
+    # Line-only ranges also satisfy a client explicitly preferring them.
+    folding_init=request('initialize',{'capabilities':{'textDocument':{
+        'foldingRange':{'lineFoldingOnly':True,'rangeLimit':1}}}},17)
+    assert success(request_cmd,state(folding_init,0)) == b'ready\n'+raw(init_resp)
+    folding_id='fold-é😀\n'
+    fold_query=folding_request(URI,folding_id,ascii_only=True)
+    assert success(request_cmd,state(fold_query,1,3,uri_token))==b'folding\n'+raw(folding_id,True)+b'\n'
+    assert success(request_cmd,state(fold_query,1,3,raw(URI,True)))==b'folding\n'+raw(folding_id,True)+b'\n'
+    for message, phase, old, code in (
+        (fold_query,1,b'',-32602), (folding_request('file:///etc/passwd'),1,uri_token,-32602),
+        (fold_query,0,uri_token,-32601), (fold_query,2,uri_token,-32601),
+        (request('textDocument/foldingRange',{},39),1,uri_token,-32602),
+        (frame(b'{"jsonrpc":"2.0","method":"textDocument/foldingRange","id":39,"params":{"textDocument":{"uri":"a","uri":"b"}}}'),1,uri_token,-32602),
+    ):
+        result=success(request_cmd,state(message,phase,3,old))
+        assert result.startswith(b'reply\n') and json.loads(result.split(b'\n',1)[1])['error']['code']==code
+
     close = request('textDocument/didClose',{'textDocument':{'uri':URI}},ascii_only=True)
     clear = {'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':URI,'diagnostics':[]}}
     assert success(request_cmd,state(close,1,3,uri_token)) == b'close\n'+raw(clear)
@@ -171,9 +199,12 @@ def main():
     refusal(diag_cmd,diagnostic(BAD,1,2,b'Insi E6 at byte 19: unknown name\n'))  # UTF-8 interior
     refusal(diag_cmd,diagnostic(BAD,1,2,b'Insi E6 at byte 99999: unknown name\n'))
     refusal(diag_cmd,diagnostic(GOOD,2,0,b'unexpected\n'))
-    def outline(text, ident=29):
+    def outline(text, ident=29, mode=b'symbols'):
         body=text.encode() if isinstance(text,str) else text
-        return json.loads(success(symbol_cmd,raw(ident)+b'\n'+body))
+        return json.loads(success(symbol_cmd,mode+b'\n'+raw(ident)+b'\n'+body))
+
+    def folding(text, ident=39):
+        return outline(text,ident,b'folding')
 
     # Lexical outline of current module grammar, including exact export and
     # generic declaration forms. Comments, quoted strings, body-local
@@ -216,6 +247,19 @@ def main():
         symbol('final_name',12,25,3,25,lines[25]),
     ]
     assert outline(text,ident)==symbol_result(ident,expect)
+    # Single-line headers are omitted, no nested or comment/import region
+    # folds, and trailing standalone comments are outside the range.
+    expected_folds=[fold(2,4),fold(6,7),fold(8,11),fold(23,24)]
+    assert folding(text,folding_id)==symbol_result(folding_id,expected_folds)
+    assert expected_folds==[fold(x['range']['start']['line'],x['range']['end']['line'])
+        for x in expect if x['range']['start']['line']<x['range']['end']['line']]
+    assert folding('')==symbol_result(39,[])
+    assert folding('// fn hidden(n)\n    "enum Fake"\n')==symbol_result(39,[])
+    assert folding('fn lone(n)\n    // comment only\n\n')==symbol_result(39,[])
+    assert folding('use a\nuse b\n// a\n// b\n')==symbol_result(39,[])
+    assert folding(BAD)==symbol_result(39,[fold(0,2)])
+    assert folding(GOOD)==symbol_result(39,[fold(0,2)])
+    assert folding(SHORT)==symbol_result(39,[fold(0,1)])
     assert outline('')==symbol_result(29,[])
     assert outline('// fn hidden(n)\n    "enum Fake"\n')==symbol_result(29,[])
     assert outline(BAD)==symbol_result(29,[symbol('main',12,0,3,2,'    missing(0)')])
@@ -223,55 +267,81 @@ def main():
     typed = [symbol('Shade',10,0,5,1,'    Red'),symbol('Point',23,2,7,3,'    x: int'),
              symbol('main',12,4,3,5,'    0 // é😀')]
     assert outline(TYPES)==symbol_result(29,typed)
+    typed_folds=[fold(0,1),fold(2,3),fold(4,5)]
+    assert folding(TYPES)==symbol_result(39,typed_folds)
     typed_compile=invoke(compile_cmd,TYPES.encode())
     assert typed_compile.returncode==0 and typed_compile.stdout and not typed_compile.stderr
     invalid_utf=outline(b'fn good(n)\n    0\n\xff')
     assert invalid_utf['error']['code']==-32602
-    refusal(symbol_cmd,b'null\nfn main(n)\n    0')
-    refusal(symbol_cmd,b'1\n'+b'x'*32769)
+    assert folding(b'fn good(n)\n    0\n\xff')['error']['code']==-32602
+    for mode in (b'symbols',b'folding'):
+        refusal(symbol_cmd,mode+b'\nnull\nfn main(n)\n    0')
+        refusal(symbol_cmd,mode+b'\n1\n'+b'x'*32769)
+        refusal(symbol_cmd,mode+b'\n1')
+    refusal(symbol_cmd,b'unknown\n1\nfn main(n)\n    0')
     # Max-length name, maximal response count and an overflow without a
     # truncated success or partial frame. Output body stays below 49,152.
     names=[f'function_{i:03d}'+'x'*36 for i in range(180)]
     assert all(len(name)==48 for name in names)
     big=''.join(f'fn {name}(n) // 😀\n    0\n' for name in names)
     large_id='x'*1022
-    many=success(symbol_cmd,raw(large_id)+b'\n'+big.encode())
+    many=success(symbol_cmd,b'symbols\n'+raw(large_id)+b'\n'+big.encode())
     assert len(many)<49152
     expected=[symbol(name,12,i*2,3,i*2+1,'    0') for i,name in enumerate(names)]
     assert json.loads(many)==symbol_result(large_id,expected)
     overflow=outline(big+'fn extra(n)\n    0\n')
     assert overflow['error']['code']==-32602 and 'result' not in overflow
+    assert folding(big,large_id)==symbol_result(large_id,[fold(i*2,i*2+1) for i in range(180)])
+    overflow_fold=folding(big+'fn extra(n)\n    0\n')
+    assert overflow_fold['error']['code']==-32602 and 'result' not in overflow_fold
+    # Admission counts declarations, not output ranges: even an all-single
+    # line flood cannot defeat the common 180-declaration bound.
+    single=''.join(f'fn single_{i}(n)\n' for i in range(180))
+    assert folding(single)==symbol_result(39,[])
+    single_overflow=folding(single+'fn extra(n)\n')
+    assert single_overflow['error']['code']==-32602 and 'result' not in single_overflow
     # Maximum input with many linebreaks, malformed rows and UTF-16
     # boundaries; no quadratic repeated whole-document scans.
     dense='\n'*32750+'fn z(n)\n    0'
     assert len(dense.encode())<=32768
     assert outline(dense)==symbol_result(29,[symbol('z',12,32750,3,32751,'    0')])
+    assert folding(dense)==symbol_result(39,[fold(32750,32751)])
     widest='fn '+' '*(32768-7)+'z(n)'
     assert len(widest.encode())==32768
     assert outline(widest)==symbol_result(29,[symbol('z',12,0,32764,0,widest)])
-    print('PASS: exact request/diagnostic worker lifecycle, bounded Unicode document symbols, grammar forms, range, refusal and real compiler correction.')
+    assert folding(widest)==symbol_result(39,[])
+    print('PASS: exact request/diagnostic worker lifecycle, bounded Unicode document symbols and folding ranges, grammar forms, range, refusal and real compiler correction.')
     if not runner:
         host = str(Path(__file__).with_name('insi-editor'))
         command=[host,compiler]
-        sequence=b''.join([init,request('initialized',{}),symbol_request(),open_doc(BAD,1),
-                           symbol_request(ident=30),change_doc(GOOD,2,ascii_only=True),
-                           change_doc(BAD,1),change_doc(BAD,2),query,
-                           symbol_request('file:///other.insi',31),close,symbol_request(ident=32),
-                           open_doc(TYPES,0),symbol_request(ident=33),close,shutdown,request('exit')])
+        sequence=b''.join([init,request('initialized',{}),symbol_request(),folding_request(),open_doc(BAD,1),
+                           symbol_request(ident=30),folding_request(ident=40),change_doc(GOOD,2,ascii_only=True),
+                           change_doc(BAD,1),change_doc(BAD,2),query,fold_query,
+                           # Adopt a shorter document, then discard a stale longer edit.
+                           change_doc(SHORT,3),change_doc(BAD,2),folding_request(ident=41),
+                           symbol_request('file:///other.insi',31),folding_request('file:///other.insi',42),
+                           close,symbol_request(ident=32),folding_request(ident=43),
+                           open_doc(TYPES,0),symbol_request(ident=33),folding_request(ident=44),
+                           close,shutdown,request('exit')])
         actual=records(success(command,sequence))
         wrong=lambda ident: {'jsonrpc':'2.0','id':ident,'error':{'code':-32602,'message':'Document is not open.'}}
         typed_clear={'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':URI,'version':0,'diagnostics':[]}}
-        assert actual == [init_resp,wrong(29),err,
-                          symbol_result(30,[symbol('main',12,0,3,2,'    missing(0)')]),fixed,
-                          symbol_result(ident,[symbol('main',12,0,3,2,'    0')]),wrong(31),clear,wrong(32),
-                          typed_clear,symbol_result(33,typed),clear,{'jsonrpc':'2.0','id':'done','result':None}]
+        short_clear={'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':URI,'version':3,'diagnostics':[]}}
+        assert actual == [init_resp,wrong(29),wrong(39),err,
+                          symbol_result(30,[symbol('main',12,0,3,2,'    missing(0)')]),
+                          symbol_result(40,[fold(0,2)]),fixed,
+                          symbol_result(ident,[symbol('main',12,0,3,2,'    0')]),
+                          symbol_result(folding_id,[fold(0,2)]),short_clear,symbol_result(41,[fold(0,1)]),
+                          wrong(31),wrong(42),clear,wrong(32),wrong(43),typed_clear,
+                          symbol_result(33,typed),symbol_result(44,typed_folds),clear,
+                          {'jsonrpc':'2.0','id':'done','result':None}]
         # Invalid header or body cannot produce a partial response.
         refusal(command,b'Content-Len\0gth: 2\r\n\r\n{}')
         refusal(command,b'Content-Length: 99999\r\n\r\n')
         refusal(command,b'Content-Length: 3\r\n\r\n{}')
         refusal(command,b'Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}')
         refusal(command,b'Content-Length: 3\r\n\r\n{\0}')
-        print('PASS: real native stdio session with byte-counted responses, retained-buffer symbols, stale-version suppression and close clearing.')
+        print('PASS: real native stdio session with byte-counted responses, retained-buffer symbols and folding, stale-version suppression and close clearing.')
 
 if __name__ == '__main__':
     main()

@@ -12,7 +12,7 @@ below give the source order and point to examples and memory limits.
 | [JSON](json/README.md) | Validate UTF-8, navigate nested objects and arrays, read exact integers |
 | [CSV](native/csv.md) | Bounded record parsing, quoted fields and deterministic escaping |
 | [Editor protocol framing](editor/README.md) | Bounded LSP framing and UTF-16 position mapping; no transport or language server |
-| [Collections](collections/README.md) | Integer maps and sets, ring queues and priority queues |
+| [Collections](collections/README.md) | Integer maps, ordered sets, ring queues and priority queues |
 | [Named records](../compiler/records/README.md) | Generate checked record fields at build time |
 | [HTTP](web/README.md) and [REST](web/rest.md) | Framing, routes, typed keys, conditional writes, bearer credentials |
 | [WebSocket framing](web/websocket.md) | Bounded frame and fragmented UTF-8 validation; no transport or handshake |

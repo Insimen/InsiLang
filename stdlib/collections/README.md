@@ -1,6 +1,6 @@
 # Fixed-capacity collections
 
-Add only the `.insi` modules you use. The three modules work independently, with the
+Add only the `.insi` modules you use. The four modules work independently, with the
 caller choosing a region of the 65,536 scalar scratch slots. Keys, priorities, and
 values accept the whole signed 64-bit range. Operations allocate no vectors and need
 no garbage collector.
@@ -10,11 +10,12 @@ no garbage collector.
 | [map.insi](map.insi) | Counts, indexes, membership | 4 + 2C | 32,766 |
 | [queue.insi](queue.insi) | FIFO, stack, sliding window | 3 + C | 65,533 |
 | [heap.insi](heap.insi) | Work priorities, top-k selection | 2 + 2C | 32,767 |
+| [ordered_set.insi](ordered_set.insi) | Sorted unique keys, rank and index access | 2 + C | 65,534 |
 
 Multiply by eight for scratch bytes. These figures exclude the executable,
 input, output, runtime and stack. Call `map_init(base, capacity)`,
-`queue_init(base, capacity)` or `heap_init(base, capacity)` to initialize
-a region and return its base. Capacity must be positive. Use each module's
+`queue_init(base, capacity)`, `heap_init(base, capacity)` or
+`oset_init(base, capacity)` to initialize a region and return its base. Capacity must be positive. Use each module's
 `*_words(capacity)` to place the next collection.
 
 ```insi
@@ -27,7 +28,7 @@ fn main(n)
 ```
 
 This example needs `stdlib/native/io.insi`, `map.insi` and `queue.insi`.
-For all three modules, `*_size(base)` returns the number of entries,
+For all four modules, `*_size(base)` returns the number of entries,
 `*_capacity(base)` returns the configured limit and `*_clear(base)` resets
 the size and returns zero. Clearing leaves stale values in unused slots.
 Keep regions disjoint and private to one writer. Pass initialized bases
@@ -79,6 +80,71 @@ expected.
 
 Reads take O(1) time and mutations take O(log C). Reading, popping or
 replacing an empty root fails. Use `heap_size(h)` to check first.
+
+## Ordered integer set
+
+Include `ordered_set.insi` for a fixed-capacity set that maintains keys
+in ascending signed-integer order. Unlike a hash map used for membership,
+it keeps one word per available key plus two header words. Every signed
+64-bit key is representable, including zero and both extrema. There is no
+allocation or reserved key sentinel.
+
+| Operation | Result |
+| --- | --- |
+| `oset_words(capacity)` | Required scratch words: `2 + capacity`; capacity 1 through 65,534. |
+| `oset_init(base, capacity)` | Initialize an empty set and return its base; invalid regions fail. |
+| `oset_capacity(base)`, `oset_size(base)` | Configured capacity and current distinct count. |
+| `oset_insert(base,key)` | 1 inserted, 0 already present, −1 if the set is full and the key absent. |
+| `oset_has(base,key)` | 1 if present, 0 otherwise. |
+| `oset_remove(base,key)` | 1 removed, 0 if absent. |
+| `oset_lower_bound(base,key)` | Zero-based rank of the first key greater than or equal to `key`, which equals the number of keys strictly smaller than `key`. May equal size. |
+| `oset_at(base,index)` | Key at zero-based ascending index; invalid or empty index fails. |
+| `oset_clear(base)` | Reset size to zero, return zero. |
+
+A duplicate insert is a no-op even at full capacity. A refused new key
+or absent removal leaves the live set unchanged. Insertion and removal
+preserve ascending order. Iterate `index` from zero up to (not including)
+`oset_size(base)`; mutation can shift subsequent indices, so do not
+assume that an index remains stable across edits. Initialization and
+clear take O(1) time and leave unused slots stale. Membership and lower
+bound take O(log n), index access O(1), and insertion/removal O(n) worst
+case because entries shift. The binary search uses logarithmic stack
+depth; shifts use bounded scalar folds without allocating temporary
+arrays. This favors memory-constrained or read-heavy workloads that need
+ordered enumeration; for high-churn large unordered data, the hash map
+may be more appropriate. A set with capacity 65,534 occupies exactly
+65,536 scratch words (524,288 bytes), excluding the runtime's normal
+reserved memory, stack, input, output and executable. These are storage
+layout bounds, not a process RSS claim.
+
+```insi
+fn main(n)
+    let s = oset_init(0,4)
+    let a = oset_insert(s,42)
+    let b = oset_insert(s,-7)
+    let c = oset_insert(s,3)
+    let d = oset_insert(s,42)
+    for index in 0..oset_size(s) with output = 0
+        write_lf(write_int(output,oset_at(s,index)))
+```
+
+Include `stdlib/native/io.insi` before `ordered_set.insi` for the
+[printing example](../../examples/collections/sorted-set.insi). It outputs
+`-7`, `3`, `42` on separate lines. As for the other collections, use exclusively owned initialized scratch regions; this is
+not a concurrency primitive or a protection boundary for overwritten
+scratch storage. Invalid bases, capacities, region bounds, sizes and
+indices fail before the operation proceeds.
+
+The native and WASI synthetic conformance suite checks signed extrema,
+4,096 deterministic updates against a direct-address reference, ordered
+iteration and rank after every update, full capacity and maximal suffix
+shifts, disjoint adjacent regions, exact final slot and invalid contract
+refusals:
+
+```sh
+bash compiler/tests/test-ordered-set.sh "$INSIC"
+bash compiler/tests/test-ordered-set.sh "$WASI_RUNNER" "$INSIC_WASM"
+```
 
 ## Run the examples
 

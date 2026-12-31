@@ -1,9 +1,11 @@
-// Bounded, lexical document outline. Input: validated JSON-RPC id LF,
-// exact retained UTF-8 source. No code execution, imports or filesystem.
-// Scratch 32..42 belongs exclusively to this worker after the id parse.
+// Bounded, lexical document outline. Input: mode LF, validated JSON-RPC
+// id LF, exact retained UTF-8 source. No execution, imports or filesystem.
+// Scratch 32..44 belongs exclusively to this worker after the id parse.
 // 32 kind; 33 name byte offset; 34 byte length; 35 declaration line;
 // 36 name column; 37 range end line; 38 range end column; 39 output
-// cursor; 40 emitted count; 41 overflow; 42 current physical line.
+// cursor; 40 emitted count; 41 overflow; 42 current physical line;
+// 43 recognized declarations (including skipped one-line folds);
+// 44 outline mode: 1 symbols, 2 folding.
 fn es_char(data: [byte], pos)
     if (pos < 0) + (pos >= len(data))
         -1
@@ -151,22 +153,44 @@ fn es_write(data: [byte], index)
     let d = es_range(ed_next_key(c,"selectionRange"),get(35),get(36),get(35),get(36)+get(34))
     write_byte(d,125)
 
+// LSP line-only ranges are valid for clients with lineFoldingOnly enabled
+// and other clients. No fabricated character position, kind or collapsed text.
+fn es_fold(index)
+    let a = write_int(ed_key(write_byte(index,123),"startLine"),get(35))
+    let b = write_int(ed_next_key(a,"endLine"),get(37))
+    write_byte(b,125)
+
+fn es_record(data: [byte], index)
+    if get(44) == 2
+        es_fold(index)
+    else
+        es_write(data,index)
+
 fn es_comma(index,count)
     if count > 0
         write_byte(index,44)
     else
         index
 
+fn es_emit_record(data: [byte])
+    // Single-line declarations have no body to fold. Keep the declaration
+    // admission count separate from the output list, including these.
+    if (get(44) == 2) * (get(37) <= get(35))
+        0
+    else
+        let index = es_comma(get(39),get(40))
+        let next = put(39,es_record(data,index))
+        put(40,get(40)+1)
+
 fn es_emit(data: [byte])
     if get(32) == 0
         0
     else
-        if get(40) == 180
+        if get(43) == 180
             put(41,1)
         else
-            let index = es_comma(get(39),get(40))
-            let next = put(39,es_write(data,index))
-            let count = put(40,get(40)+1)
+            let count = put(43,get(43)+1)
+            let emitted = es_emit_record(data)
             put(32,0)
 
 fn es_new(data: [byte], p, end, header)
@@ -187,8 +211,12 @@ fn es_body_end(data: [byte], p, end)
     if get(32) == 0
         0
     else
-        let a = put(37,get(42))
-        put(38,es_column(data,p,end))
+        let line = put(37,get(42))
+        // Folding is line-only, so no character-column scan is necessary.
+        if get(44) == 2
+            line
+        else
+            put(38,es_column(data,p,end))
 
 fn es_row(data: [byte], p, end)
     let q = es_gap(data,p,end)
@@ -230,33 +258,44 @@ fn es_tail(data: [byte], first)
     else
         0
 
-fn es_symbols(id: [byte], data: [byte])
+fn es_overflow(id: [byte],mode)
+    if mode == 2
+        es_error(id,"Document declaration count exceeds local limit.")
+    else
+        es_error(id,"Document symbol count exceeds local limit.")
+
+fn es_outline(id: [byte], data: [byte], mode)
     let a = write_byte(ed_next_key(ed_response(0,id),"result"),91)
     let reset = put(32,0)
     let cursor = put(39,a)
     let count = put(40,0)
     let overflow = put(41,0)
     let line = put(42,0)
+    let declarations = put(43,0)
+    let shape = put(44,mode)
     let first = for i in 0..len(data) with p = 0
         es_step(data,i,p)
     let tail = es_tail(data,first)
     let final = es_emit(data)
     if get(41)
-        es_error(id,"Document symbol count exceeds local limit.")
+        es_overflow(id,mode)
     else
         write_bytes(get(39),"]}")
 
 fn main(n)
     let record = bytes(0,n)
-    let id_end = ed_line(record,0)
-    let id_node = json_parse(0,id_end,0,16)
+    let mode_end = ed_line(record,0)
+    let mode = same8(bytes(0,mode_end),"symbols",0) + 2*same8(bytes(0,mode_end),"folding",0)
+    let id_first = mode_end+1
+    let id_end = ed_line(record,id_first)
+    let id_node = json_parse(id_first,id_end-id_first,0,16)
     let start = id_end+1
-    if (ed_id(id_node)==0) + (n-start>32768)
-        fail "Invalid symbol host record."
+    if (mode==0) + (ed_id(id_node)==0) + (n-start>32768)
+        fail "Invalid outline host record."
     else
         let id = json_raw(id_node)
         let data = bytes(start,n-start)
         if utf8_valid(data)
-            es_symbols(id,data)
+            es_outline(id,data,mode)
         else
             es_error(id,"Document is not valid UTF-8.")
