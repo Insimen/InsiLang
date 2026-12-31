@@ -417,11 +417,32 @@ ownership; further arguments are evaluated normally, so another use of the
 same vector there can still invalidate the move. The name `borrow` remains
 available as a normal name.
 
-The suffix requires a first parameter of `[int]` and result `int`; it is
-mutually exclusive with `owned` and `scoped`. Borrowing does not grant scoped
-server-call permission, a caller-origin result, mutable access, general
-lifetime inference, or individual arena reclamation. It introduces no
-runtime copying or new allocation behavior.
+The suffix requires a first parameter of `[int]` and result `int`. It is
+mutually exclusive with `owned`. A plain `borrow` declaration does not grant
+scoped server-call permission, caller-origin results, mutable access, general
+lifetime inference, or individual arena reclamation.
+
+The optional exact spelling `borrow scoped` combines the existing read-only
+first-vector contract with the temporary-arena contract:
+
+```insi
+fn score(values: [int], n) -> int borrow scoped
+    let scratch = for i in 0..256
+        n+i
+    at(values,0)+at(scratch,255)
+```
+
+The first parameter remains subject to every checked observation restriction;
+there is no mutable borrowing, new alias, or returned reference. The function
+may reclaim its own temporary allocations at a successful scalar return,
+including repeated calls, and the caller's earlier vector remains eligible
+for a checked move. The hidden cursor consumes one local as for ordinary
+scoped functions. Server builds enforce the existing scoped restrictions on
+all callees and extensions. Both flags are independent; the read-only proof
+is published only after the complete body has passed checks. Recursive or
+forward use of the borrowed parameter cannot establish that proof. The
+spelling does not change `scoped origin` syntax or make an ordinary
+`borrow` function scoped.
 
 ### Nominal scalar-field structs (flat source)
 

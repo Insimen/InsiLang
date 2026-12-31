@@ -95,7 +95,11 @@ a recursive or forward declaration cannot supply its own proof. The
 caller's ordinary state-2 load preserves ownership only in the exact
 checked first argument. All other arguments still use the normal rules.
 The flag is separate from scoped capability, caller-origin provenance and
-owned results; it does not change allocation or lifetime semantics.
+owned results; by itself it does not change allocation or lifetime semantics.
+`borrow scoped` sets scoped bit 1024 and the active read-only flag independently.
+It requires a scalar integer result and no caller-origin parameter. The
+hidden cursor follows ordinary scoped mark/restore; bit 4096 is still
+published only after every body path has passed the read-only checks.
 
 
 ## WASI arithmetic facts
