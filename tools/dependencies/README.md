@@ -61,9 +61,19 @@ can be valid while a build fails. For verified semantic and target compilation,
 use [the existing package build command](../../compiler/modules/README.md#local-package-and-optional-lock).
 This report neither reads nor writes package locks or caches.
 
-The host is Linux x86-64 with Bash and GNU coreutils. The manifest may select
-any target admitted by the checkout's package parser. This graph-only tool
-does not enumerate targets or require the selected target's compiler,
+The supported hosts are Linux x86-64 (Bash and GNU coreutils) and native
+Apple Silicon macOS 13 or newer with the installed Xcode command-line
+tools and system utilities. On macOS, the launcher verifies the
+repository's `insic-macos.o` seed against its SHA-256 manifest, links it
+using the already installed macOS SDK and `xcrun ld`, and links the same
+four trusted InsiLang worker objects in its private temporary directory.
+No GNU coreutils installation, package manager, global toolchain
+selection or external download is required on macOS. Installed system
+utilities provide SHA-256, exact path resolution and bounded direct
+process execution. The Apple terminal
+entry uses the [existing experimental Darwin runtime](../../compiler/targets/apple.md#terminal-entry-on-macos).
+The manifest may select any target admitted by the checkout's package
+parser. This graph-only tool does not enumerate targets or require the selected target's compiler,
 linker or runtime. The launcher verifies the checkout's native
 compiler seed and builds only trusted worker programs: the existing manifest
 parser, an explicit file-role check backed by the graph lexer, the graph
@@ -77,7 +87,9 @@ The launcher reads one bounded snapshot of the manifest and each source
 explicitly listed there. Paths use the existing manifest grammar (relative
 ASCII paths ending in `.insi`, at most 192 bytes); absolute paths, parent
 traversal, symbolic-link components, newline path aliases and missing files
-are refused. The manifest is limited to 16 KiB; the report admits at most
+are refused. The macOS host recognizes only the verified system `/tmp` and
+`/var` aliases to their `/private` counterparts; ordinary package symlinks
+are still refused. The manifest is limited to 16 KiB; the report admits at most
 16 modules, names up to 48 ASCII characters and a combined 64 KiB source
 bundle, including separators inserted at file boundaries, just as the
 graph planner does. All successful outputs are deterministic for the same
@@ -100,7 +112,8 @@ bash tools/dependencies/test.sh
 bash tools/dependencies/test.sh /path/to/trusted/wasi-runner
 ```
 
-The native test uses a synthetic independent stable-order oracle for
+Run the native test on Linux x86-64 or Apple Silicon macOS. It uses a
+synthetic independent stable-order oracle for
 20 deterministic DAGs (including the maximum module count), native/WASI
 and ARM64 target examples, exact text and JSON, CRLF and missing final newline handling,
 relocation, manifest/file/graph rejection and unchanged package bytes.

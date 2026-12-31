@@ -1,0 +1,129 @@
+// Offline inventory reconciliation. Scratch layout: JSON 0..8191;
+// map 8192..9219 (512 buckets); ordered SKU set 9220..9477 (256);
+// 256 records x 5 words at 9478..10757; report totals from 10758.
+fn inv_error(code, record)
+    let label=copy8(0,"INVENTORY-RECON-E")
+    let number=write_int(label,code)
+    let prefix=copy8(number," record ")
+    error(write_lf(write_int(prefix,record)))
+
+fn inv_event(node)
+    if json_equals(node,"OPEN")
+        1
+    else
+        if json_equals(node,"RECEIVE")
+            2
+        else
+            if json_equals(node,"SALE")
+                3
+            else
+                if json_equals(node,"CLOSE")
+                    4
+                else
+                    0
+
+fn inv_expected(row)
+    get(row)+get(row+1)-get(row+2)
+
+fn inv_row(sku)
+    let index=map_get(8192,sku,-1)
+    if index<0
+        -1
+    else
+        9478+5*index
+
+fn inv_open(sku,units,record)
+    let size=oset_size(9220)
+    if map_has(8192,sku)
+        inv_error(8,record)
+    else
+        if size>=256
+            inv_error(12,record)
+        else
+            let mapped=map_set(8192,sku,size)
+            let inserted=oset_insert(9220,sku)
+            if mapped!=1 || inserted!=1
+                inv_error(14,record)
+            else
+                let row=9478+5*size
+                let a=put(row,units)
+                let b=put(row+1,0)
+                let c=put(row+2,0)
+                let d=put(row+3,0)
+                put(row+4,1)
+
+fn inv_other(sku,kind,units,record)
+    let row=inv_row(sku)
+    if row<0
+        inv_error(9,record)
+    else
+        if get(row+4)!=1
+            inv_error(10,record)
+        else
+            if kind==2
+                put(row+1,get(row+1)+units)
+            else
+                if kind==3
+                    if units>inv_expected(row)
+                        inv_error(11,record)
+                    else
+                        put(row+2,get(row+2)+units)
+                else
+                    let counted=put(row+3,units)
+                    put(row+4,2)
+
+fn inv_record(node,record)
+    if json_kind(node)!=7 || json_count(node)!=3
+        inv_error(4,record)
+    else
+        let sku=json_integer(json_key(node,"sku"),-1)
+        let kind=inv_event(json_key(node,"event"))
+        let units=json_integer(json_key(node,"units"),-1)
+        if sku<1 || sku>2147483647
+            inv_error(5,record)
+        else
+            if kind==0
+                inv_error(6,record)
+            else
+                if units<0 || units>1000000 || ((kind==2 || kind==3) && units==0)
+                    inv_error(7,record)
+                else
+                    if kind==1
+                        inv_open(sku,units,record)
+                    else
+                        inv_other(sku,kind,units,record)
+
+fn inv_next(parent,child,record)
+    let applied=inv_record(child,record)
+    json_next(parent,child)
+
+fn inv_closed(index)
+    let row=inv_row(oset_at(9220,index))
+    if row<0
+        inv_error(14,0)
+    else
+        if get(row+4)!=2
+            inv_error(13,0)
+        else
+            0
+
+fn inv_analyze(n)
+    if n>61440
+        inv_error(2,0)
+    else
+        let root=json_parse(0,n,0,8192)
+        let records=json_key(root,"records")
+        if json_kind(root)!=7 || json_count(root)!=2 || json_equals(json_key(root,"version"),"inventory-reconcile-v1")==0 || json_kind(records)!=6
+            inv_error(1,0)
+        else
+            let count=json_count(records)
+            if count>1024
+                inv_error(3,1025)
+            else
+                let table=map_init(8192,512)
+                let order=oset_init(9220,256)
+                let walked=for i in 0..count with child=json_first(records)
+                    inv_next(records,child,i+1)
+                let closed=for i in 0..oset_size(9220) with done=0
+                    inv_closed(i)
+                oset_size(9220)

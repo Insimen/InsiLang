@@ -60,7 +60,9 @@ tokens. Cancellation does not interrupt executing code: the caller can
 cancel a running task only after regaining control from its step.
 Terminal tasks remain visible until explicitly reaped. For signed results
 published at completion, one-shot consumption and unread-result protection,
-use the optional [task result mailbox](cooperative-results.md).
+use the optional [task result mailbox](cooperative-results.md). For explicit bounded
+join-readiness over multiple task tokens, use [task
+groups](cooperative-group.md).
 
 Each dispatch scans from the row after the previous selected task and
 wraps around. If a task remains ready, it is selected within one full

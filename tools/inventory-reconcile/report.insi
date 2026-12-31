@@ -1,0 +1,72 @@
+// Deterministic JSON output. Called only after complete input admission.
+fn inv_key(index,name: [byte])
+    write_byte(write_json_string(index,name),58)
+
+fn inv_next_key(index,name: [byte])
+    inv_key(write_byte(index,44),name)
+
+fn inv_number(index,name: [byte],value)
+    write_int(inv_next_key(index,name),value)
+
+fn inv_roll(row,variance)
+    let a=put(10758,get(10758)+get(row))
+    let b=put(10759,get(10759)+get(row+1))
+    let c=put(10760,get(10760)+get(row+2))
+    let d=put(10761,get(10761)+get(row+3))
+    let e=put(10762,get(10762)+int(variance==0))
+    let f=put(10763,get(10763)+int(variance<0))
+    let g=put(10764,get(10764)+int(variance>0))
+    let h=put(10765,get(10765)-variance*int(variance<0))
+    put(10766,get(10766)+variance*int(variance>0))
+
+fn inv_open_item(index,out)
+    if index==0
+        write_byte(out,123)
+    else
+        write_byte(write_byte(out,44),123)
+
+fn inv_item(index,out)
+    let sku=oset_at(9220,index)
+    let row=inv_row(sku)
+    let expected=inv_expected(row)
+    let counted=get(row+3)
+    let variance=counted-expected
+    let rolled=inv_roll(row,variance)
+    let a=write_int(inv_key(inv_open_item(index,out),"sku"),sku)
+    let b=inv_number(a,"opening",get(row))
+    let c=inv_number(b,"received",get(row+1))
+    let d=inv_number(c,"sold",get(row+2))
+    let e=inv_number(d,"expected",expected)
+    let f=inv_number(e,"counted",counted)
+    let g=inv_number(f,"variance",variance)
+    write_byte(g,125)
+
+fn inv_units(totals,count)
+    let a=write_int(inv_key(totals,"skus"),count)
+    let b=inv_number(a,"opening",get(10758))
+    let c=inv_number(b,"received",get(10759))
+    let d=inv_number(c,"sold",get(10760))
+    let expected=get(10758)+get(10759)-get(10760)
+    let e=inv_number(d,"expected",expected)
+    let f=inv_number(e,"counted",get(10761))
+    inv_number(f,"variance",get(10761)-expected)
+
+fn inv_counts(out)
+    let a=inv_number(out,"matched_skus",get(10762))
+    let b=inv_number(a,"shortage_skus",get(10763))
+    let c=inv_number(b,"overage_skus",get(10764))
+    let d=inv_number(c,"shortage_units",get(10765))
+    inv_number(d,"overage_units",get(10766))
+
+fn inv_report(count)
+    let reset=for i in 0..9 with done=0
+        put(10758+i,0)
+    let version=write_json_string(inv_key(write_byte(0,123),"version"),"inventory-reconcile-v1")
+    let list=write_byte(inv_next_key(version,"items"),91)
+    let items=for i in 0..count with out=list
+        inv_item(i,out)
+    let totals=write_byte(inv_next_key(write_byte(items,93),"totals"),123)
+    write_lf(write_bytes(inv_counts(inv_units(totals,count)),"}}"))
+
+fn main(n)
+    inv_report(inv_analyze(n))
