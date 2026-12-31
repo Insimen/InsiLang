@@ -25,6 +25,10 @@ On a trusted Linux x86-64 or ARM64 checkout with Bash and GNU coreutils:
 bash tools/release/check.sh
 ```
 
+On a supported Linux checkout, use `tools/format/insi-format --check app.insi`
+for a complete InsiLang source file. Exit 1 means formatting differs; exit 2
+means the input or operation was refused. See [formatter guidance](tools/format/README.md).
+
 Run the relevant checks described by the component's README and the
 [workflows](.github/workflows). Record the commit, architecture, runner,
 commands, results and any skipped tests. Distinguish cross-compilation
