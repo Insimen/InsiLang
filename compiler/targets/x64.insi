@@ -11,10 +11,14 @@ fn function_start(slot, signature)
     let address = get(2)
     let drop = put(80,internal(slot) * (signature / 281474976710656))
     let head = prologue(address)
+    let saved = sel_begin(signature, head)
     address
 
 fn function_end(slot)
-    get(2)
+    if get(118)==1 && get(48000)>0
+        sel_finish(slot)
+    else
+        get(2)
 
 // Fuse an adjacent load and push. Slots 12 and 13 hold the exact end
 // position and the operand (0..127 or a biased frame displacement).
@@ -716,3 +720,251 @@ fn xsame(n)
     let next = xhex("ffc0ebccb801000000c21800")
     let patch = target(mismatch,get(2))
     xhex("31c0c21800")
+
+// Optional portable scalar leaf selection. The normal parser, type
+// checker, and complete body emitter have already accepted the function.
+// An independent, deliberately smaller grammar only admits immutable
+// parameter and small literal operands, one signed comparison, and
+// terminal arms with the same checked arithmetic tree and one differing
+// leaf. Anything outside that grammar keeps its original emitted body.
+// Native-only scratch in the WASI literal-span region; no guest memory.
+fn sel_begin(sig,head)
+    if get(118)==1
+        let count=sig/281474976710656
+        let start=put(48000,get(1)*(sig==count*281474976710656))
+        let body=put(48001,head)
+        put(48002,get(4))
+    else
+        head
+
+fn sel_spaces(p,left)
+    if left>0 && char(p)==32
+        sel_spaces(p+1,left-1)
+    else
+        p
+
+// Return the next cursor in high bits and an atom descriptor in low bits.
+// 1..128 are literals 0..127; 129..136 are immutable integer parameters.
+fn sel_atom(p)
+    let c=char(p)
+    if digit(c)
+        sel_num(p,0,0)
+    else
+        if letter(c)
+            let found=find_local(p,get(6))
+            if found
+                let end=sel_name_end(p,48)
+                if end>0
+                    sel_spaces(end,64)*256+128+found
+                else
+                    0
+            else
+                0
+        else
+            0
+
+fn sel_name_end(p,left)
+    if digit(char(p))+letter(char(p))
+        if left
+            sel_name_end(p+1,left-1)
+        else
+            0
+    else
+        p
+
+fn sel_num(p,v,count)
+    if digit(char(p))
+        if count<3 && v<13
+            sel_num(p+1,v*10+char(p)-48,count+1)
+        else
+            0
+    else
+        if v<128
+            sel_spaces(p,64)*256+v+1
+        else
+            0
+
+fn sel_op(p)
+    let c=char(p)
+    c*((c==43)+(c==45)+(c==42))
+
+// Encode up to three atoms and two operators, preserving ordinary
+// precedence and left associativity. Cursor occupies the high 17 bits.
+fn sel_expr(p)
+    let a=sel_atom(p)
+    if a
+        sel_expr_more(a)
+    else
+        0
+
+fn sel_expr_more(a)
+    let p=a/256
+    let op=sel_op(p)
+    if op
+        let b=sel_atom(sel_spaces(p+1,64))
+        if b
+            sel_expr_last(a%256,op,b)
+        else
+            0
+    else
+        p*1099511627776+a%256
+
+fn sel_expr_last(a,op,b)
+    let p=b/256
+    let op2=sel_op(p)
+    let prefix=a+256*op+65536*(b%256)
+    if op2
+        let c=sel_atom(sel_spaces(p+1,64))
+        if c
+            c/256*1099511627776+prefix+16777216*op2+4294967296*(c%256)
+        else
+            0
+    else
+        p*1099511627776+prefix
+
+// Exact physical newline. Comments, blank lines, grouping, unary
+// operators and larger constants simply fall back.
+fn sel_nl(p)
+    if char(p)==10
+        p+1
+    else
+        if char(p)==13 && char(p+1)==10
+            p+2
+        else
+            0
+
+fn sel_indent(p,width)
+    if p>0 && sel_spaces(p,64)==p+width
+        p+width
+    else
+        0
+
+fn sel_finish(slot)
+    if get(9)==0 && get(71)==0 && get(7)==get(6) && get(4)==get(48002)
+        let pos=sel_indent(get(48000),4)
+        if pos>0 && keyword(pos)==26217
+            sel_cond(sel_spaces(pos+2,64))
+        else
+            get(2)
+    else
+        get(2)
+
+fn sel_cond(p)
+    let a=sel_atom(p)
+    if a
+        let pos=a/256
+        let op=operator(char(pos),char(pos+1))
+        if precedence(op)==3
+            let b=sel_atom(sel_spaces(pos+1+(char(pos+1)==61),64))
+            if b
+                let start=sel_indent(sel_nl(b/256),8)
+                if start
+                    sel_arms(a%256,b%256,op,sel_expr(start))
+                else
+                    get(2)
+            else
+                get(2)
+        else
+            get(2)
+    else
+        get(2)
+
+fn sel_arms(a,b,op,yes)
+    if yes
+        let middle=sel_indent(sel_nl(yes/1099511627776),4)
+        if middle>0 && keyword(middle)==1702063205
+            let start=sel_indent(sel_nl(sel_spaces(middle+4,64)),8)
+            if start
+                let no=sel_expr(start)
+                if no
+                    sel_match(a,b,op,yes%1099511627776,no)
+                else
+                    get(2)
+            else
+                get(2)
+        else
+            get(2)
+    else
+        get(2)
+
+fn sel_match(a,b,cmp,yes,no_record)
+    let no=no_record%1099511627776
+    let end=no_record/1099511627776
+    let next=sel_nl(end)
+    if (end==get(0))+(next>0 && lines(next)==get(1))
+        let x=yes%256!=no%256
+        let y=yes/65536%256!=no/65536%256
+        let z=yes/4294967296%256!=no/4294967296%256
+        let equal_ops=(yes/256%256==no/256%256)*(yes/16777216%256==no/16777216%256)
+        if equal_ops && x+y+z==1
+            sel_emit(a,b,cmp,yes,no,x+2*y+3*z)
+        else
+            get(2)
+    else
+        get(2)
+
+fn sel_load(code)
+    if code<=128
+        constant(code-1)
+    else
+        read_slot(code-128,get(6))
+
+fn sel_pick(expr,which)
+    if which==1
+        expr%256
+    else
+        if which==2
+            expr/65536%256
+        else
+            expr/4294967296%256
+
+fn sel_emit(a,b,cmp,yes,no,which)
+    // Retain the original physical function prologue and its stack/fuel
+    // checks. The original pure body has no calls or escaping fixups.
+    let back=put(2,get(48001))
+    let clear=put(12,0)
+    let saved=put(82,0)
+    let left=sel_load(a)
+    let remember=three(72,137,194)
+    let right=sel_load(b)
+    let compare=three(72,57,194)
+    // MOV instructions do not modify the comparison flags.
+    let yes_value=sel_load(sel_pick(yes,which))
+    let yreg=three(73,137,193)
+    let no_value=sel_load(sel_pick(no,which))
+    let nreg=three(73,137,192)
+    let chosen=four(77,15,condition_code(cmp)-80,193)
+    let result=sel_calculate(yes,which)
+    let clean=put(12,0)
+    let done=put(82,0)
+    return_value(0)
+
+fn sel_operand(expr,which,part)
+    if which==part
+        let clear=put(12,0)
+        three(76,137,192)
+    else
+        sel_load(sel_pick(expr,part))
+
+fn sel_calculate(expr,which)
+    let op=expr/256%256
+    let op2=expr/16777216%256
+    let a=sel_operand(expr,which,1)
+    if op
+        let save=push_value(0)
+        let b=sel_operand(expr,which,2)
+        if op2==42 && op!=42
+            let save2=push_value(0)
+            let c=sel_operand(expr,which,3)
+            let inner=binary(op2)
+            binary(op)
+        else
+            let first=binary(op)
+            if op2
+                let save2=push_value(0)
+                let c=sel_operand(expr,which,3)
+                binary(op2)
+            else
+                first
+    else
+        a

@@ -1,0 +1,101 @@
+// Generic selected-only arithmetic: varying operands at different
+// positions, distinct comparison forms and precedence. Unsupported shapes
+// must retain their ordinary semantics and side effects.
+fn select_lt(a,b,c)
+    if a<b
+        a+c*3
+    else
+        a+c*7
+
+fn select_ge(a,b,c)
+    if a>=b
+        c-a*2
+    else
+        b-a*2
+
+fn select_eq(a,b,c)
+    if a==b
+        a-b+c
+    else
+        c-b+c
+
+fn select_ne(a,b,c)
+    if a!=b
+        a
+    else
+        c
+
+fn select_le(a,b,c)
+    if a<=b
+        7*a-b
+    else
+        9*a-b
+
+fn select_gt(a,b,c)
+    if a>b
+        a+c
+    else
+        a+b
+
+fn effect(a)
+    let saved=put(5,a)
+    a
+
+fn fallback_effect(a,b,c)
+    if a<b
+        effect(a)+c
+    else
+        effect(b)+c
+
+fn fallback_group(a,b,c)
+    if a<b
+        (a+b)*7
+    else
+        a+b*7
+
+fn fallback_two(a,b,c)
+    if a<b
+        a+b+c
+    else
+        b+a+c
+
+fn calc_select(mode,a,b,c)
+    if mode==0
+        select_lt(a,b,c)
+    else
+        if mode==1
+            select_ge(a,b,c)
+        else
+            if mode==2
+                select_eq(a,b,c)
+            else
+                if mode==3
+                    select_ne(a,b,c)
+                else
+                    if mode==4
+                        select_le(a,b,c)
+                    else
+                        if mode==5
+                            select_gt(a,b,c)
+                        else
+                            if mode==6
+                                fallback_effect(a,b,c)
+                            else
+                                if mode==7
+                                    fallback_group(a,b,c)
+                                else
+                                    fallback_two(a,b,c)
+
+fn main(n)
+    let buffered=send(0,65)
+    let source=bytes(0,n)
+    let mode=at(source,0)
+    let a=read_i64_be(source,1)
+    let b=read_i64_be(source,9)
+    let c=read_i64_be(source,17)
+    let value=calc_select(mode,a,b,c)
+    let end=write_int(1,value)
+    if mode==6
+        write_int(write_byte(end,44),get(5))
+    else
+        end

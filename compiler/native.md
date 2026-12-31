@@ -711,3 +711,19 @@ programs, compiles refusal cases for every other portable target, and
 compares one argument-free program against pre-feature binary checksums
 for all seven targets. This is source-level verification; the other
 targets' emitted objects are not executed by this Linux gate.
+
+## Conservative scalar leaf selection
+
+Portable Linux x64 may replace a fully validated terminal conditional
+with a single selected scalar operand and an otherwise identical checked
+arithmetic tree. The bounded recognizer accepts a signed comparison of
+immutable integer parameters and small decimal literals, two terminal
+arms with up to three immutable operands and the same arithmetic operators,
+and exactly one differing operand. It silently retains the ordinary
+emitted body for everything outside that subset. No speculative arithmetic
+is performed: the comparison and conditional move select an immutable
+value before evaluating the shared tree, with the original precedence and
+every signed overflow check intact. The original function entry, actual
+call and return, frame, stack floor and call-fuel decrement are retained.
+No extra memory or runtime allocations are introduced. Other portable
+targets continue their ordinary lowering.
