@@ -1,0 +1,149 @@
+// Bounded LSP base-protocol framing over an existing input range.
+// Return 0: incomplete, -1: malformed, -2: limit exceeded.
+// Positive metadata packs relative body offset and byte length plus one.
+fn lsp_body_offset(meta)
+    if meta > 0
+        (meta - 1) / 65536
+    else
+        -1
+
+fn lsp_body_length(meta)
+    if meta > 0
+        meta - 1 - 65536 * lsp_body_offset(meta)
+    else
+        -1
+
+fn lsp_frame_size(meta)
+    if meta > 0
+        lsp_body_offset(meta) + lsp_body_length(meta)
+    else
+        -1
+
+fn lsp_header_byte(c)
+    (c == 9) + (c >= 32) * (c <= 126)
+
+fn lsp_space(c)
+    (c == 9) + (c == 32)
+
+fn lsp_trim_left(data: [byte], start, end)
+    for i in start..end with p = start
+        p + (i == p) * lsp_space(at(data, i))
+
+fn lsp_trim_right(data: [byte], start, end)
+    for i in start..end with p = end
+        p - (i + p == start + end) * lsp_space(at(data, end - 1 - (i - start)))
+
+fn lsp_length_digit(value, c, cap)
+    if value < 0
+        if (c < 48) + (c > 57)
+            -1
+        else
+            value
+    else
+        if (c < 48) + (c > 57)
+            -1
+        else
+            let digit = c - 48
+            let next = value * 10 + digit
+            if next > cap
+                -2
+            else
+                next
+
+fn lsp_read_length(data: [byte], start, end, cap)
+    if start == end
+        -1
+    else
+        let value = for i in start..end with n = 0
+            lsp_length_digit(n, at(data, i), cap)
+        if value == 0
+            -1
+        else
+            value
+
+fn lsp_header_line(first, data: [byte], pos, end, cap, declared, typed)
+    let colon = find8(data, pos, end, 58)
+    if (colon == pos) + (colon == end)
+        -1
+    else
+        let a = lsp_trim_left(data, colon + 1, end)
+        let b = lsp_trim_right(data, a, end)
+        let name = bytes(first + pos, colon - pos)
+        if same8(name, "Content-Length", 1)
+            if declared != -3
+                -1
+            else
+                let length = lsp_read_length(data, a, b, cap)
+                if length < 0
+                    length
+                else
+                    lsp_headers(first, data, end + 2, cap, length, typed)
+        else
+            if same8(name, "Content-Type", 1)
+                if typed
+                    -1
+                else
+                    let kind = bytes(first + a, b - a)
+                    if same8(kind, "application/vscode-jsonrpc; charset=utf-8", 1) + same8(kind, "application/vscode-jsonrpc; charset=utf8", 1)
+                        lsp_headers(first, data, end + 2, cap, declared, 1)
+                    else
+                        -1
+            else
+                -1
+
+fn lsp_header_limit(limit)
+    if limit < 1024
+        limit
+    else
+        1024
+
+fn lsp_headers(first, data: [byte], pos, cap, declared, typed)
+    let limit = len(data)
+    let stop = lsp_header_limit(limit)
+    if pos >= stop
+        if stop == 1024
+            -2
+        else
+            0
+    else
+        let end = find8(data, pos, stop, 13)
+        let valid = for i in pos..end with ok = 1
+            ok * lsp_header_byte(at(data, i))
+        if valid == 0
+            -1
+        else
+            if end + 1 >= stop
+                if stop == 1024
+                    -2
+                else
+                    0
+            else
+                if at(data, end + 1) != 10
+                    -1
+                else
+                    if end == pos
+                        if declared < 0
+                            -1
+                        else
+                            let body = end + 2
+                            if declared > limit - body
+                                0
+                            else
+                                let state = utf8_scan(data, body, declared, 0)
+                                if (state >= 0) * (state == state / 8 * 8)
+                                    65536 * body + declared + 1
+                                else
+                                    -1
+                    else
+                        lsp_header_line(first, data, pos, end, cap, declared, typed)
+
+// first/count refer to bytes actually available; cap is a negotiated local
+// payload limit from 1 to 64512. Trailing bytes are not part of this frame.
+fn lsp_frame(first, count, cap)
+    if (first < 0) + (first > 65536) + (count < 0) + (count > 65536) + (cap < 1) + (cap > 64512)
+        -1
+    else
+        if count > 65536 - first
+            -1
+        else
+            lsp_headers(first, bytes(first, count), 0, cap, -3, 0)

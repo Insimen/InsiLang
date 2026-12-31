@@ -1,0 +1,20 @@
+fn lsp_test_line(index, meta)
+    if meta <= 0
+        write_lf(write_int(index, meta))
+    else
+        let a = write_byte(write_int(index, lsp_body_offset(meta)), 44)
+        let b = write_byte(write_int(a, lsp_body_length(meta)), 44)
+        write_lf(write_int(b, lsp_frame_size(meta)))
+
+fn lsp_test_next(n, meta, index)
+    let size = lsp_frame_size(meta)
+    if (size > 0) * (size < n)
+        lsp_test_line(index, lsp_frame(size, n - size, 64512))
+    else
+        index
+
+fn main(n)
+    let meta = lsp_frame(0, n, 64512)
+    let line = lsp_test_line(0, meta)
+    let small = lsp_test_line(line, lsp_frame(0, n, 2))
+    lsp_test_next(n, meta, small)
