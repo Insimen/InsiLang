@@ -34,6 +34,12 @@ it exits 2 and emits nothing on a refusal.
   closing parenthesis/bracket, and remove a space after an opening
   parenthesis/bracket. Add spaces around isolated recognized assignment,
   arithmetic, comparison, logical and return-arrow tokens.
+- Preserve attached identifier bracket groups such as `Result[T,E]`,
+  `types.Result[int,bool]` or `Box[models.Pair[ int , bool ]]` byte for
+  byte. The bounded lexical recognizer accepts balanced groups of up to
+  512 bytes and two bracket levels containing only names, dots, commas
+  and spaces; ordinary vector literals still follow the punctuation rules
+  above. This is preservation of spelling, not a generic syntax validator.
 - Preserve complete quoted-literal bytes and comment payloads, including
   `//` inside literals, quotes inside comments, non-ASCII comment bytes,
   tabs within comments and comment trailing spaces. Keep comment-only
@@ -120,12 +126,13 @@ never rewrites a lock.
 If formatting changes code generation or produces invalid module syntax,
 the operation refuses. Compiler errors retain their existing mapped source
 positions and are labeled `original` or `formatted` with package-relative
-paths. This is important for unsupported syntax such as comma-separated
-generic type argument lists: the current lexical formatter inserts a space
-after commas, which some generic specializations cannot accept. A package
-containing such syntax may be refused in `--check`; a selected independently
-verifiable ordinary source can still be previewed with `--stdout`. The
-command does not rewrite a package manifest or change package ordering, use
+paths. Ordinary generic argument groups retain their exact spelling, so
+comma-sensitive generic declarations and calls, including already-supported
+qualified nominal instances, can pass package verification without changing
+the lowerer. This does not add generic syntax to the language: malformed or
+unsupported generic forms and candidates whose exact generated output
+differs are still refused. The command does not rewrite a package manifest
+or change package ordering, use
 a package cache, infer dependencies, promise equivalent output for other
 compiler revisions or profiles, or validate arbitrary fragments without a
 complete package. Snapshots are a bounded local verification of the read
@@ -143,5 +150,6 @@ bash compiler/tools/test-format "$WASI_RUNNER" "$INSIC_WASM"
 
 The first uses ordinary nested modules, reverse dependency order,
 CRLF/comments, exact native/WASI binary equality, fixed-point checks,
-selected-source previews, locked snapshots, existing error locations and
-strict malformed, unlisted, oversized and unsupported-package refusals.
+selected-source previews, locked snapshots, existing error locations,
+ordinary generic and qualified nested argument groups, and strict malformed,
+unlisted, oversized and unsupported-package refusals.
