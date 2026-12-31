@@ -124,8 +124,11 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-call-provenance.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-local-move.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-owned-results.sh" "$runner" "$work/bundle/$target"
-        bash "$root/compiler/tests/test-websocket.sh" "$runner" "$work/bundle/$target"
-        bash "$root/compiler/tests/test-websocket-handshake.sh" "$runner" "$work/bundle/$target"
+        if [[ ${INSI_TEST_WASI_BATCH:-1} == 1 ]] && command -v node >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+            python3 "$root/compiler/tests/test-wasi-batch-isolation.py" "$runner" "$work/bundle/$target"
+        fi
+        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-websocket.sh" "$runner" "$work/bundle/$target"
+        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-websocket-handshake.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tools/test-format" "$runner" "$work/bundle/$target"
         if command -v node >/dev/null 2>&1; then
             node "$root/compiler/tests/test-wasm-memory.cjs" "$work/bundle/$target" "$work/seed"
