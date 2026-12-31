@@ -1,7 +1,7 @@
 # Cooperative reference transcripts
 
 Every scheduler, task group, result mailbox, timer and readiness-selector test
-program is InsiLang source. These five fixture files contain only synthetic
+program is InsiLang source. These six fixture files contain only synthetic
 binary operation inputs and the independently calculated expected output bytes.
 They preserve the complete deterministic reference-model corpus.
 
@@ -19,12 +19,21 @@ run before transcript replay.
 | Scheduler | 24,481 | 27 |
 | Result mailbox | 32,546 | 32 |
 | Task group | 21,145 | 26 |
+| Task group cancellation | 3,455 | 25 |
 | Logical timer | 21,294 | 26 |
 | Readiness selector | 22,277 | 26 |
-| Total | 121,743 | 137 |
+| Total | 125,198 | 162 |
 
 The data includes the existing invalid handle, stale token, bounds, saturation,
 signed integer extrema, cancellation, fairness, and reuse checks. The fixed
 corpus does not generate fresh randomized traces at replay time. No Python or
 in-process JavaScript batch host is required. The WASI adapter uses the supplied
 runner for each complete transcript, so every transcript begins in a new guest.
+
+
+The task-group cancellation corpus adds exact before/after snapshots of
+overlapping groups, shuffled member state, stale generations, reuse,
+invalid and late additions, idempotent cancellation, empty groups and
+subsequent reset. A separate independently authored reference model
+planned cancellation from a complete pre-call snapshot before writing
+any state. The deterministic transcript corpus is inert data only.

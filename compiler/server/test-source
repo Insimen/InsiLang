@@ -249,6 +249,66 @@ if [[ $(uname -sm) == 'Linux x86_64' ]]; then
     grep -Fq 'Page commitment exceeds test bound.' "$work/error"
     printf '%s\n' 'PASS: native InsiLang peak RSS, zero/full page touches and input refusal.'
 fi
+# Existing WASI argument launcher, shared by the locked-package check and
+# logical file-label fixture. The host supplies no environment or preopens.
+cli_wasi() {
+    node --no-warnings -e '
+const {WASI}=require("node:wasi"),fs=require("node:fs");
+const w=new WASI({version:"preview1",args:["program",...process.argv.slice(2)],env:{},returnOnExit:true});
+const m=new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+process.exitCode=w.start(new WebAssembly.Instance(m,w.getImportObject()));' "$@"
+}
+
+# Replay independent inert expected results through both actual argv ABIs.
+# The fixture supplies logical labels only, not filenames to open.
+cli_file_labels_gate() {
+    local area=$1 emitter=$2 wasm_emitter=$3
+    local index count encoded table status expected rc arg value selector cases=0
+    local -a encoded_args argv
+    mkdir -p "$area"
+    cat "$root/stdlib/cli/file_labels.insi" "$root/compiler/tests/cli-file-labels.insi" | "$emitter" > "$area/native"
+    cat "$root/stdlib/cli/file_labels.insi" "$root/compiler/tests/cli-file-labels.insi" | "$wasm_emitter" > "$area/wasi"
+    chmod 700 "$area/native"
+    gzip -dc "$root/compiler/tests/cli-file-labels.tsv.gz" > "$area/cases"
+    cli_label_decode() {
+        if [[ $1 != - ]]; then printf '%s' "$1" | base64 --decode; fi
+    }
+    while IFS=$'\t' read -r index count encoded table status expected; do
+        [[ $index == \#* ]] && continue
+        [[ $index =~ ^-?[0-9]+$ && $count =~ ^[0-9]+$ && $status =~ ^[02]$ ]]
+        (( index >= -1 && index <= 254 && count >= 0 && count <= 127 ))
+        argv=()
+        if (( count > 0 )); then
+            IFS=, read -r -a encoded_args <<< "$encoded"
+            [[ ${#encoded_args[@]} == "$count" ]]
+            for arg in "${encoded_args[@]}"; do
+                # A sentinel preserves trailing LF in an actual argv value.
+                value=$(cli_label_decode "$arg"; printf '.')
+                value=${value%.}
+                printf '%s' "$value" | cmp - <(cli_label_decode "$arg")
+                argv+=("$value")
+            done
+        else
+            [[ $encoded == - ]]
+        fi
+        printf -v selector '\\%03o' "$((index+1))"
+        { printf '%b' "$selector"; cli_label_decode "$table"; } > "$area/input"
+        cli_label_decode "$expected" > "$area/expected"
+        rc=0
+        "$area/native" "${argv[@]}" < "$area/input" > "$area/out" 2> "$area/error" || rc=$?
+        [[ $rc == "$status" && ! -s "$area/error" ]]
+        cmp "$area/expected" "$area/out"
+        rc=0
+        cli_wasi "$area/wasi" "${argv[@]}" < "$area/input" > "$area/out" 2> "$area/error" || rc=$?
+        [[ $rc == "$status" && ! -s "$area/error" ]]
+        cmp "$area/expected" "$area/out"
+        cases=$((cases+1))
+    done < "$area/cases"
+    [[ $cases == 205 ]]
+    printf 'PASS: %s independent logical file-label identities on native and WASI.\n' "$cases"
+}
+# End logical file-label fixture.
+
 # Read-only process arguments: test the new portable Linux emitter, not
 # the server compiler (which deliberately does not enable this capability).
 cli_args_gate() {
@@ -361,12 +421,8 @@ cli_args_gate() {
     "$area/package/program" Z </dev/null | cmp - <(printf '21Z')
     "$root/compiler/modules/build" --package "$area/package/wasi.package" --write-lock -o "$area/package/wasi.lock"
     "$root/compiler/modules/build" --package "$area/package/wasi.package" --locked "$area/package/wasi.lock" -o "$area/package/program.wasm"
-    node --no-warnings -e '
-const {WASI}=require("node:wasi"),fs=require("node:fs");
-const w=new WASI({version:"preview1",args:["program","Z"],env:{},returnOnExit:true});
-const m=new WebAssembly.Module(fs.readFileSync(process.argv[1]));
-process.exitCode=w.start(new WebAssembly.Instance(m,w.getImportObject()));' \
-        "$area/package/program.wasm" </dev/null | cmp - <(printf '21Z')
+    cli_wasi "$area/package/program.wasm" Z </dev/null | cmp - <(printf '21Z')
+    cli_file_labels_gate "$area/file-labels" "$emitter" "$area/emitter-insic.wasm"
     printf '%s\n' 'PASS: 28 real argv cases, 15 runtime refusals, 5 arity/type refusals, 21 guest-memory checks, 7 unchanged legacy target artifacts and 15 unsupported-target refusals.'
     printf '%s\n' 'PASS: locked native and WASI argv packages, exact real host output.'
 }

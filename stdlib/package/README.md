@@ -157,3 +157,34 @@ It is a fixed reproducible regression corpus, not a randomized generator.
 bash stdlib/package/test.sh "$ic"
 bash stdlib/package/test.sh "$wasi_runner" "$wasi_compiler"
 ```
+
+## Select a unique version key
+
+For lock planning, explicit selection may need to reject ambiguous version
+keys rather than use manifest-relative ordering to break precedence ties.
+Include [select-unique.insi](select-unique.insi) after semver.insi,
+constraint.insi and select.insi. The original first-wins selector remains
+unchanged.
+
+| Function | Result |
+| --- | --- |
+| `semver_select_unique_offset(list, constraint)` | Offset of the unique greatest matching version key, or -1 if none matches. Refuses distinct exact keys at equal greatest matching precedence, or invalid input. |
+| `semver_selected_unique(list, constraint)` | Borrowed original version bytes without LF, or an empty view if none matches. Same refusal contract. |
+
+For example, candidates 1.5.0+one and 1.5.0+two with a matching constraint
+have equal precedence but different original bytes. The unique selector
+refuses them instead of silently choosing by list order. Two identical
+rows are the same exact version key; the first offset is returned. Lower
+ambiguous ties do not matter when a strictly greater unique matching
+version exists. Every candidate and constraint is still validated, even
+after finding an ambiguous maximum, and the final result is not published
+until the whole list is checked.
+
+The ordinary 32-row, 4,128-byte list and four-comparator constraint bounds
+remain unchanged. The selector stores only a bounded offset and one
+ambiguity flag during its traversal; it allocates no vectors, heap or
+scratch state. The result key is deterministic independently of candidate
+order (the offset naturally describes the supplied list). A unique
+version key does not prove artifact identity: a lock still requires an
+independently verified artifact digest. The selector does not fetch,
+resolve a package graph, install, or run any package.

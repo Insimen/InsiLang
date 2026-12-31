@@ -35,13 +35,22 @@ replay() {
         status=0
         "${command[@]}" < "$work/input" > "$work/actual" 2> "$work/stderr" || status=$?
         if [[ $kind == reject ]]; then
-            if [[ $status -eq 0 || $status -ge 126 || -s $work/actual || -s $work/expected ]]; then
-                printf '%s\n' "$suite: invalid fixture $line failed refusal check (status $status)" >&2
-                return 1
+            # The unique-selector fixture records the exact refusal stderr;
+            # legacy fixtures keep their original empty-stdout contract.
+            if [[ $suite == select-unique ]]; then
+                if [[ $status != 2 || -s $work/actual ]] || ! cmp -s "$work/stderr" "$work/expected"; then
+                    printf '%s\n' "$suite: invalid fixture $line failed exact refusal check (status $status)" >&2
+                    return 1
+                fi
+            else
+                if [[ $status -eq 0 || $status -ge 126 || -s $work/actual || -s $work/expected ]]; then
+                    printf '%s\n' "$suite: invalid fixture $line failed refusal check (status $status)" >&2
+                    return 1
+                fi
             fi
             refused=$((refused + 1))
         else
-            if [[ $status -ne 0 ]] || ! cmp -s "$work/actual" "$work/expected"; then
+            if [[ $status -ne 0 || ( $suite == select-unique && -s $work/stderr ) ]] || ! cmp -s "$work/actual" "$work/expected"; then
                 printf '%s\n' "$suite: fixture $line does not match reference bytes (status $status)" >&2
                 return 1
             fi
@@ -65,3 +74,8 @@ replay constraint "$work/constraint-check" 'Version constraints' 3510 9 7
 cat "$root/stdlib/native/io.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/select.insi" "$root/stdlib/package/select-test.insi" | "${compiler[@]}" > "$work/select-check"
 chmod 700 "$work/select-check"
 replay select "$work/select-check" 'Version selection' 159 0 24
+
+
+cat "$root/stdlib/native/io.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/select.insi" "$root/stdlib/package/select-unique.insi" "$root/stdlib/package/select-unique-test.insi" | "${compiler[@]}" > "$work/select-unique-check"
+chmod 700 "$work/select-unique-check"
+replay select-unique "$work/select-unique-check" 'Unique version keys' 53 0 49
