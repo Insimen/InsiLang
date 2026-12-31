@@ -128,6 +128,19 @@ for target in "${targets[@]}"; do
         printf 'RAN WASI Preview 1 self-rebuild and guest language check\n'
     fi
 done
+if command -v python3 >/dev/null 2>&1; then
+    if [[ -n $runner ]]; then
+        if command -v node >/dev/null 2>&1; then
+            python3 "$root/compiler/tests/test-differential-expressions.py" --in-process-wasi "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
+        else
+            python3 "$root/compiler/tests/test-differential-expressions.py" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
+        fi
+    else
+        python3 "$root/compiler/tests/test-differential-expressions.py" "$work/bundle/$host"
+    fi
+else
+    printf '%s\n' 'SKIP independent expression oracle (Python 3 unavailable)'
+fi
 bash "$root/compiler/tests/test-bootstrap-source" "$work/seed"
 bash "$root/compiler/device/test-packagers" "$work/seed"
 if [[ -z $runner ]]; then printf '%s\n' 'SKIP WASI execution (cross-build verified)' ; fi
