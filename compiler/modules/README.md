@@ -290,10 +290,11 @@ arguments, projections and all terminal match arms.
 
 The inner template must be a previously declared private local enum or
 struct with its exact scalar argument arity; write its name immediately
-before `[`. This supports one level of nesting, not arbitrary recursive
-generic trees, inferred or forward types, or a generic
-function used as a type. Direct imported scalar nominal instances are described below. The outer private specialization must still be
-declared explicitly before use. Neither private concrete instance may be
+before `[`. Previously admitted non-scalar local instances and the bounded
+nesting rule are described below. Inferred or forward types, and generic
+functions used as types, remain unsupported. Direct imported scalar nominal
+instances are also described below. The outer private specialization must
+still be declared explicitly before use. Neither private concrete instance may be
 exported through a public signature. The existing specialization,
 declaration and source limits apply unchanged; no new runtime representation
 or type erasure is introduced. See `compiler/modules/test-composed-generics`
@@ -343,9 +344,55 @@ private, explicitly admitted, ordered, and cannot specialize another
 module's template. Private, missing, forward or transitively imported
 arguments and function names used as types are refused. Only concrete
 scalar instances of imported nominal templates are supported, not imported
-non-scalar specializations, arbitrary nested generics, unbounded inference,
-or runtime type dispatch. The argument and declaration limits remain
+non-scalar specializations, unbounded nesting or inference, or runtime type
+dispatch. The argument and declaration limits remain
 unchanged. See `compiler/modules/test-imported-generic-arguments`.
+
+### Composition of previously admitted nominal instances
+
+A previously admitted private local non-scalar enum or struct instance
+can be a concrete argument to another private local template:
+
+```insi
+module app
+struct Point
+    x: int
+enum Result[T,E]
+    ok(T)
+    err(E)
+specialize Result[Point,int]
+enum Option[T]
+    some(T)
+    none
+specialize Option[Result[Point,int]]
+struct Envelope[T]
+    value: T
+specialize Envelope[Option[Result[Point,int]]]
+fn main(n)
+    let result = Result[Point,int].ok(Point(65))
+    let value = Envelope[Option[Result[Point,int]]](Option[Result[Point,int]].some(result))
+    let sent = send(0,value.value.some.ok.x)
+    1
+```
+
+Each inner non-scalar instance must already have an explicit specialization
+in the same module. The checker reuses that exact admitted nominal
+identity; repeated spellings or spaces do not create another type, and
+distinct argument lists are not interchangeable. An inner instance may
+itself use a directly imported exported nominal type. Functions can
+specialize with an admitted instance, but a specialized function is never
+a nominal argument. A generic function may use a composition such as
+`Option[Result[T,E]]` if the needed concrete instances have already been
+admitted, including all its eager scalar combinations.
+
+Written type arguments permit at most two inner bracket levels, as in
+`Envelope[Option[Result[Point,int]]]`. This is a bounded, ordered
+composition rule, not recursive type inference or unrestricted generic
+instantiation. No forward or recursive admission is inferred, and the
+existing private visibility, concrete type, declaration and source bounds
+still apply. No extra inner declaration, runtime type erasure, or new
+allocation behavior is introduced. See
+`compiler/modules/test-admitted-composition` for native/WASI conformance.
 
 ### Recoverable result propagation
 

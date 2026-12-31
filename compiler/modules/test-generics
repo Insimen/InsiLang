@@ -160,3 +160,4 @@ printf '%s\n' 'PASS: scalar generic enum/struct specialization, native/WASI iden
 "$root/compiler/modules/test-nominal-generics"
 "$root/compiler/modules/test-composed-generics"
 "$root/compiler/modules/test-imported-generic-arguments"
+"$root/compiler/modules/test-admitted-composition"

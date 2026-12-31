@@ -7,12 +7,15 @@
 // 13=global explicit specialization count, 14=first specialization in module.
 // 15=current module name, 16=exported nominal declaration count, 17=direct imports.
 // 1000..1015 direct imports, 1024..1203 exported module/name/arity records.
+// 1204..1263 explicit specialization nominal-kind flags (not functions).
 // 100..159 ordinary type names; 200..763 template name, declaration offset and arity;
 // 800..979 specialization template and two argument keys; -1=int, -2=bool, 0=absent.
 // Argument >=4194304 encodes a local scalar nominal instance as
 // 4194304 + 8*source-name-key + scalar-instance-code (1..6).
 // Qualified arguments >=67108864 encode 67108864 + 8*(128*start+span)
 // + scalar-instance-code (0 for an ordinary nominal type), without nesting.
+// 134217728 + specialization-code identifies an already admitted local
+// nominal instance; its code is globally unique across module scopes.
 fn gen_error(code,pos)
     let a = write_int(copy8(0,"GEN "),code)
     let b = write_int(write_byte(a,32),pos)
@@ -178,21 +181,24 @@ fn gen_arg_same(a,b)
     if a<=0 || b<=0
         a==b
     else
-        if a>=67108864 || b>=67108864
-            if a>=67108864 && b>=67108864
-                let x=(a-67108864)/8
-                let y=(b-67108864)/8
-                (a%8==b%8)*same8(bytes(x/128,x%128),bytes(y/128,y%128),0)
-            else
-                0
+        if a>=134217728 || b>=134217728
+            a==b
         else
-            if a>=4194304 || b>=4194304
-                if a>=4194304 && b>=4194304
-                    (a%8==b%8)*gen_same((a-4194304)/8,(b-4194304)/8)
+            if a>=67108864 || b>=67108864
+                if a>=67108864 && b>=67108864
+                    let x=(a-67108864)/8
+                    let y=(b-67108864)/8
+                    (a%8==b%8)*same8(bytes(x/128,x%128),bytes(y/128,y%128),0)
                 else
                     0
             else
-                gen_same(a,b)
+                if a>=4194304 || b>=4194304
+                    if a>=4194304 && b>=4194304
+                        (a%8==b%8)*gen_same((a-4194304)/8,(b-4194304)/8)
+                    else
+                        0
+                else
+                    gen_same(a,b)
 
 fn gen_spec_step(template,a,b,i,found)
     if gen_same(template,get(800+3*i)) && gen_arg_same(a,get(801+3*i)) && gen_arg_same(b,get(802+3*i))
@@ -236,43 +242,60 @@ fn gen_arg_code(template,a,b,first,pos)
             else
                 gen_error(12,pos)
 
-// A composed argument is a scalar instance of an earlier private local
-// nominal template. It is a nominal type, not a value or a generated
-// source identifier. The inner argument list is deliberately nonrecursive.
-fn gen_inner_finish(key,template,code,close,end)
+// Composed local arguments can name scalar instances or previously
+// admitted nominal instances. Parse no more than two inner bracket levels.
+// A specialized function is never a type, even if a later type has that name.
+fn gen_nominal_template_step(key,arity,i,found)
+    let slot=200+3*i
+    let decl=get(slot+1)
+    if gen_same(key,get(slot)) && get(slot+2)==arity && gen_decl(decl,gen_line_end(decl))
+        i+1
+    else
+        found
+
+fn gen_nominal_template(key,arity)
+    for i in 0..get(12) with found=0
+        gen_nominal_template_step(key,arity,i,found)
+
+fn gen_inner_identity(key,a,b,instance,close)
+    if a<0 && b<=0
+        let code=(0-a)*int(b==0)+(3+(0-a-1)*2+(0-b-1))*int(b!=0)
+        (4194304+8*key+code)*1048576+close+1
+    else
+        let code=gen_spec_find(key,a,b)
+        if code<7
+            gen_error(12,key/64)
+        else
+            if get(1204+code-7)==0 || instance>=7 && code>=instance
+                gen_error(12,key/64)
+            else
+                (134217728+code)*1048576+close+1
+
+fn gen_inner_finish(key,a,b,instance,close,end)
     if close>=end || gen_ch(close)!=93
         gen_error(11,close)
     else
-        let expected=1+int(code>=3)
-        if get(202+3*(template-1))!=expected
+        if gen_nominal_template(key,1+int(b!=0))==0
             gen_error(12,key/64)
         else
-            (4194304+8*key+code)*1048576+close+1
+            gen_inner_identity(key,a,b,instance,close)
 
-fn gen_inner_second(key,template,a,p,end)
+fn gen_inner_second(key,a,p,end,instance,level)
     let q=gen_gap(p,end)
-    let scalar=gen_key(q)
-    let b=gen_scalar(scalar,0)
-    let close=gen_gap(q+scalar%64,end)
-    gen_inner_finish(key,template,3+2*(a-1)+b-1,close,end)
+    let value=gen_parse_arg_level(q,end,instance,level)
+    let b=gen_arg_value(value)
+    let close=gen_gap(gen_arg_end(value),end)
+    gen_inner_finish(key,a,b,instance,close,end)
 
-fn gen_inner_arg(key,p,end)
-    let template=gen_template_find(key)
-    if template==0
-        gen_error(12,key/64)
+fn gen_inner_arg(key,p,end,instance,level)
+    let q=gen_gap(p,end)
+    let value=gen_parse_arg_level(q,end,instance,level)
+    let a=gen_arg_value(value)
+    let close=gen_gap(gen_arg_end(value),end)
+    if gen_ch(close)==44
+        gen_inner_second(key,a,close+1,end,instance,level)
     else
-        let decl=get(201+3*(template-1))
-        if gen_decl(decl,gen_line_end(decl))==0
-            gen_error(12,key/64)
-        else
-            let q=gen_gap(p,end)
-            let scalar=gen_key(q)
-            let a=gen_scalar(scalar,0)
-            let close=gen_gap(q+scalar%64,end)
-            if gen_ch(close)==44
-                gen_inner_second(key,template,a,close+1,end)
-            else
-                gen_inner_finish(key,template,a,close,end)
+        gen_inner_finish(key,a,0,instance,close,end)
 
 fn gen_import_find(key)
     for i in 0..get(17) with found=0
@@ -320,14 +343,17 @@ fn gen_qualified_scalar(module,key,p,end)
     else
         gen_qualified_finish(module,key,a,close,end)
 
-fn gen_qualified_arg(module,dot,end)
+fn gen_qualified_arg(module,dot,end,level)
     let key=gen_guard(gen_key(dot+1))
     if gen_import_find(module)==0 || gen_same(module,get(15))
         gen_error(12,module/64)
     else
         let stop=key/64+key%64
         if gen_ch(stop)==91
-            gen_qualified_scalar(module,key,stop+1,end)
+            if level>=2
+                gen_error(12,key/64)
+            else
+                gen_qualified_scalar(module,key,stop+1,end)
         else
             if gen_export_find(module,key,0)==0
                 gen_error(12,key/64)
@@ -335,6 +361,9 @@ fn gen_qualified_arg(module,dot,end)
                 gen_qualified_pack(module,key,0,stop)
 
 fn gen_parse_arg(p,end,instance)
+    gen_parse_arg_level(p,end,instance,0)
+
+fn gen_parse_arg_level(p,end,instance,level)
     let q=gen_gap(p,end)
     let key=gen_guard(gen_key(q))
     let stop=q+key%64
@@ -344,9 +373,12 @@ fn gen_parse_arg(p,end,instance)
             gen_error(12,q)
         else
             if gen_ch(stop)==91
-                gen_inner_arg(key,stop+1,end)
+                if level>=2
+                    gen_error(12,q)
+                else
+                    gen_inner_arg(key,stop+1,end,instance,level+1)
             else
-                gen_qualified_arg(key,stop,end)
+                gen_qualified_arg(key,stop,end,level)
     else
         gen_arg_key(key,instance)*1048576+stop
 
@@ -444,13 +476,17 @@ fn gen_arg_text(arg)
     if arg<0
         gen_scalar_text(0-arg-1)
     else
-        if arg>=67108864
-            gen_qualified_text(arg)
+        if arg>=134217728
+            let code=arg-134217728
+            gen_special(get(800+3*(code-7)),code)
         else
-            if arg>=4194304
-                gen_special((arg-4194304)/8,arg%8)
+            if arg>=67108864
+                gen_qualified_text(arg)
             else
-                gen_append(gen_view(arg))
+                if arg>=4194304
+                    gen_special((arg-4194304)/8,arg%8)
+                else
+                    gen_append(gen_view(arg))
 
 fn gen_qualified_text(arg)
     let packed=(arg-67108864)/8
@@ -759,8 +795,10 @@ fn gen_expand_local(p,key,a,b,template,arity)
         let t = put(800+3*n,key)
         let first = put(801+3*n,a)
         let second = put(802+3*n,b)
+        let decl=get(201+3*(template-1))
+        let nominal=put(1204+n,int(gen_decl(decl,gen_line_end(decl))!=0))
         let count = put(13,n+1)
-        gen_emit_local(get(201+3*(template-1)),arity,n+7)
+        gen_emit_local(decl,arity,n+7)
 
 fn gen_emit_local(decl,arity,code)
     let e = gen_line_end(decl)

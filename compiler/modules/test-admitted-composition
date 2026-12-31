@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Explicitly admitted non-scalar nominal instances compose without erasure.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+build=$root/compiler/modules/build
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+cat > models.insi <<'INSI'
+module models
+export struct Point
+    x: int
+export struct Box[T]
+    value:T
+INSI
+cat > app.insi <<'INSI'
+module app
+use models
+struct Point
+    x: int
+struct Other
+    x: int
+enum Result[T,E]
+    ok(T)
+    err(E)
+specialize Result[Point,int]
+specialize Result[Other,int]
+specialize Result[models.Point,bool]
+specialize Result[Result[Point,int],int]
+enum Option[T]
+    some(T)
+    none
+specialize Option[Result[Point,int]]
+specialize Option[Result[Other,int]]
+specialize Option[Result[models.Point,bool]]
+specialize Option[Result[Result[Point,int],int]]
+specialize Option[Result[int,int]]
+specialize Option[Result[int,bool]]
+specialize Option[Result[bool,int]]
+specialize Option[Result[bool,bool]]
+struct Envelope[T]
+    value:T
+specialize Envelope[Option[Result[Point,int]]]
+fn identity[T](v:T) -> T
+    v
+specialize identity[Result[Point,int]]
+fn lift[T,E](r:Result[T,E]) -> Option[Result[T,E]]
+    Option[Result[T,E]].some(r)
+specialize lift[Point,int]
+fn recover[T,E](r:Result[T,E]) -> Result[T,E]
+    let v=try r
+    Result[T,E].ok(v)
+specialize recover[Result[Point,int],int]
+fn take(v:Envelope[Option[Result[Point,int]]])
+    match v.value
+        case some(r)
+            match r
+                case ok(p)
+                    p.x
+                case err(n)
+                    n
+        case none
+            0
+fn main(n)
+    let r=identity[Result[ Point , int ]](Result[Point,int].ok(Point(65)))
+    let o=lift[Point,int](r)
+    let e=Envelope[Option[Result[Point,int]]](o)
+    let a=Option[Result[Other,int]].some(Result[Other,int].ok(Other(65)))
+    let b=Option[Result[models.Point,bool]].some(Result[models.Point,bool].ok(models.Point(65)))
+    let c=recover[Result[Point,int],int](Result[Result[Point,int],int].ok(r))
+    let d=Option[Result[Result[Point,int],int]].some(c)
+    let f=lift[int,bool](Result[int,bool].ok(65))
+    if bool(take(e)==65) && bool(a.some.ok.x==65) && bool(b.some.ok.x==65) && bool(d.some.ok.ok.x==65) && bool(f.some.ok==65)
+        let sent=send(0,65)
+        1
+    else
+        fail "admitted nominal composition"
+INSI
+"$build" -o app models.insi app.insi
+./app </dev/null | cmp - <(printf A)
+"$build" -o again models.insi app.insi
+cmp app again
+"$build" --target wasi -o app.wasm models.insi app.insi
+wasi_run() {
+    node --no-warnings -e '
+const {WASI}=require("node:wasi"),fs=require("node:fs");
+(async()=>{const w=new WASI({version:"preview1",returnOnExit:true});
+const m=await WebAssembly.compile(fs.readFileSync(process.argv[1]));
+const i=await WebAssembly.instantiate(m,{wasi_snapshot_preview1:w.wasiImport});
+process.exitCode=w.start(i);})().catch(e=>{console.error(e);process.exitCode=1;});' "$1"
+}
+wasi_run app.wasm </dev/null | cmp - <(printf A)
+tr a-f A-F < "$root/compiler/seeds/insic-linux-x64.hex" | basenc --base16 --decode > seed
+grep -F '  insic-linux-x64' "$root/compiler/seeds/SHA256SUMS" | sed 's/  insic-linux-x64$/  seed/' | sha256sum -c
+chmod 700 seed
+"$root/compiler/build-source" insic.wasm ./seed | ./seed > cross; chmod 700 cross
+for mode in 0 1; do
+    { cat "$root/stdlib/native/io.insi" "$root/compiler/modules/generic.insi"; printf '\nfn map_mode(n)\n    %s\n' "$mode"; } > gen"$mode".insi
+    ./seed < gen"$mode".insi > gen"$mode"; chmod 700 gen"$mode"
+    ./cross < gen"$mode".insi > gen"$mode".wasm
+    cat models.insi app.insi | ./gen"$mode" > out"$mode"
+    cat models.insi app.insi | wasi_run gen"$mode".wasm | cmp - out"$mode"
+done
+grep -F 'some(__IGn00_Result)' out0
+grep -F 'value:__IGn04_Option' out0
+test "$(wc -c < out1)" -eq "$((4 * $(wc -l < out0)))"
+reject() {
+    local marker=$1 source=$2 rc=0
+    printf '%b' "$source" > bad.insi
+    "$build" -o rejected models.insi bad.insi >stdout 2>stderr || rc=$?
+    [[ $rc -eq 2 && ! -s stdout && ! -e rejected ]]
+    grep -Fq -- "$marker" stderr
+}
+prefix='module app\nuse models\nstruct Point\n    x:int\nstruct Other\n    x:int\nenum Result[T,E]\n    ok(T)\n    err(E)\nenum Opt[T]\n    some(T)\n    none\n'
+admitted="$prefix"'specialize Result[Point,int]\n'
+reject 'generic error 12' "$prefix"'specialize Opt[Result[Point,int]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$prefix"'specialize Opt[Result[Point,int]]\nspecialize Result[Point,int]\nfn main(n)\n    n\n'
+reject 'generic error 20' "$admitted"'specialize Opt[Result[Point,int]]\nspecialize Opt[Result[ Point , int ]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$admitted"'specialize Opt[Result[Point]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$admitted"'specialize Opt[Missing[Point,int]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$admitted"'fn identity[T](v:T) -> T\n    v\nspecialize identity[Point]\nspecialize Opt[identity[Point]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$admitted"'fn main(n)\n    let x=Opt[Result[Point,int]].some(Result[Point,int].ok(Point(1)))\n    n\n'
+reject 'compiler error E16' "$admitted"'specialize Result[Other,int]\nspecialize Opt[Result[Point,int]]\nfn main(n)\n    let x=Opt[Result[Point,int]].some(Result[Other,int].ok(Other(1)))\n    n\n'
+reject 'compiler error E8' "$admitted"'specialize Result[Other,int]\nspecialize Opt[Result[Point,int]]\nspecialize Opt[Result[Other,int]]\nfn take(x:Opt[Result[Point,int]])\n    1\nfn main(n)\n    take(Opt[Result[Other,int]].some(Result[Other,int].ok(Other(1))))\n'
+reject 'module error 34' "$admitted"'specialize Opt[Result[Point,int]]\nexport fn leak(x:Opt[Result[Point,int]])\n    1\nfn main(n)\n    n\n'
+reject 'generic error 30' "$admitted"'specialize Opt[__IGn00_Result]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$admitted"'specialize Result[Result[Point,int],int]\nspecialize Opt[Result[Result[Point,int],int]]\nstruct Wrap[T]\n    x:T\nspecialize Wrap[Opt[Result[Result[Point,int],int]]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$prefix"'specialize Result[models.Box[int],int]\nspecialize Opt[Result[models.Box[int],int]]\nstruct Wrap[T]\n    x:T\nspecialize Wrap[Opt[Result[models.Box[int],int]]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$prefix"'specialize Opt[models.Box[Point]]\nfn main(n)\n    n\n'
+reject 'generic error 12' "$prefix"'struct Phantom[T]\n    x:int\nspecialize Phantom[Result[Point,int]]\nfn main(n)\n    n\n'
+printf '%s\n' 'PASS: prior-admitted nominal composition, bounded nested type arguments, explicit invariants, concrete type mismatches, native/WASI lowering and maps.'
