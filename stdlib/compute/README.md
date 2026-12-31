@@ -70,6 +70,8 @@ A Linux x86-64 server team can use [bounded worker channels](channel.md)
 for nonblocking single-producer/single-consumer messages, close/drain,
 and cooperative cancellation. These are separate from range aggregation;
 they use checked atomic control words and a fixed caller-reserved arena.
+For multiple independent producers feeding one consumer, use [bounded
+fan-in](fanin.md), which retains a separate SPSC lane per producer.
 
 ## Event queries
 

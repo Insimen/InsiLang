@@ -1,0 +1,79 @@
+// Producers keep attempting to publish while the consumer reads, then
+// co-operatively stop after cancellation. Counts may differ by scheduling;
+// every producer's in-flight/pending backlog stays bounded by capacity.
+fn fan_live_send(producer,sequence)
+    if sequence == -3
+        -3
+    else
+        let status=fanin_try_send(16,7,3,producer,sequence)
+        if status == -3
+            let recorded=poke(8+producer,sequence)
+            -3
+        else
+            if status<0
+                fail "Fan-in unexpected close."
+            else
+                sequence+status
+
+fn fan_live_recv(progress)
+    if progress == -3
+        -3
+    else
+        let count=progress/16
+        let cursor=progress-count*16
+        let r=fanin_try_recv(16,7,3,cursor)
+        if r == -1
+            progress
+        else
+            if r<0
+                fail "Fan-in early stop."
+            else
+                let producer=fanin_producer(r)
+                let seq=raw(producer)
+                if fanin_value(r)!=seq
+                    fail "Fan-in live FIFO mismatch."
+                else
+                    let recorded=poke(producer,seq+1)
+                    if count == 999
+                        let cancelled=fanin_cancel(16,7,3)
+                        -3
+                    else
+                        (count+1)*16+fanin_next(7,cursor,r)
+
+fn fan_live_worker(id)
+    if id
+        let done=for attempt in 0..10000000 with seq=0
+            fan_live_send(id-1,seq)
+        if done != -3
+            fail "Fan-in producer missed cancellation."
+        else
+            1
+    else
+        let done=for attempt in 0..10000000 with cursor=0
+            fan_live_recv(cursor)
+        if done != -3
+            fail "Fan-in consumer cancellation budget expired."
+        else
+            1
+
+fn fan_counts(producer)
+    let sent=raw(8+producer)
+    let got=raw(producer)
+    (got>=0)*(sent>=got)*(sent<=got+3)*(fanin_close(16,7,3,producer)==(-3))
+
+fn main(n)
+    let mem=arena(80)
+    let setup=fanin_init(16,7,3)
+    let sentinel=poke(79,123)
+    let id=launch(8)
+    let done=fan_live_worker(id)
+    let barrier=join(id)
+    let correct=for producer in 0..7 with ok=1
+        ok*fan_counts(producer)
+    let total=for producer in 0..7 with count=0
+        count+raw(producer)
+    if (correct!=1)+(total!=1000)+(raw(79)!=123)+(fanin_try_recv(16,7,3,0)!=(-3))
+        fail "Fan-in cancellation mismatch."
+    else
+        let output=send(0,65)
+        1

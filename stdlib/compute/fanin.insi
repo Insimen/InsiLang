@@ -1,0 +1,134 @@
+// Bounded fan-in over disjoint single-producer/single-consumer rings.
+// One producer owns each lane; one consumer owns the receive cursor.
+fn fanin_words(producers,cap)
+    let words = channel_words(cap)
+    if (producers < 1) + (producers > 15)
+        fail "Invalid fan-in producer count."
+    else
+        3 + producers * words
+
+fn fanin_extent(base,producers,cap)
+    let words = fanin_words(producers,cap)
+    if (base < 0) + (base > 4398046511104 - words)
+        fail "Invalid fan-in address."
+    else
+        base + words - 1
+
+fn fanin_lane(base,cap,producer)
+    base + 3 + producer * channel_words(cap)
+
+fn fanin_zero(base)
+    (aload(base)==0)*(aload(base+1)==0)*(aload(base+2)==0)*(aload(base+3)==0)
+
+fn fanin_init(base,producers,cap)
+    let last = fanin_extent(base,producers,cap)
+    let extent = aload(last)
+    let ready = for producer in 0..producers with ok = 1
+        ok * fanin_zero(fanin_lane(base,cap,producer))
+    if (aload(base)!=0)+(aload(base+1)!=0)+(aload(base+2)!=0)+(ready!=1)
+        fail "Fan-in header must be initially zero."
+    else
+        let lanes = for producer in 0..producers with total = 0
+            total + channel_init(fanin_lane(base,cap,producer),cap)
+        let capacity = astore(base+1,cap)
+        let published = astore(base,producers)
+        lanes+3
+
+// Group metadata: immutable producer count and capacity, monotonic cancel flag.
+fn fanin_status(base,producers,cap)
+    let last = fanin_extent(base,producers,cap)
+    if (aload(base)!=producers)+(aload(base+1)!=cap)
+        fail "Fan-in layout mismatch."
+    else
+        let state = aload(base+2)
+        if (state<0)+(state>1)
+            fail "Invalid fan-in state."
+        else
+            state
+
+fn fanin_require_lane(producers,producer)
+    if (producer<0)+(producer>=producers)
+        fail "Invalid fan-in producer."
+    else
+        producer
+
+// Producer-only, for its own lane. 1 published, 0 full, -2 closed,
+// -3 group cancelled. A send already observing open may finish.
+fn fanin_try_send(base,producers,cap,producer,value)
+    let state = fanin_status(base,producers,cap)
+    let lane = fanin_require_lane(producers,producer)
+    if (value < -2147483648)+(value > 2147483647)
+        fail "Fan-in payload is not signed i32."
+    else
+        if state
+            -3
+        else
+            channel_try_send(fanin_lane(base,cap,lane),cap,value)
+
+// Producer-only, after its final publication. Closing one lane does not
+// close the group. A group cancellation always takes precedence later.
+fn fanin_close(base,producers,cap,producer)
+    let state = fanin_status(base,producers,cap)
+    let lane = fanin_require_lane(producers,producer)
+    if state
+        -3
+    else
+        channel_close(fanin_lane(base,cap,lane),cap)
+
+// Either side may cooperatively cancel the entire group. Publishers and
+// receivers use the group flag, not direct channel operations.
+fn fanin_cancel(base,producers,cap)
+    let checked = fanin_status(base,producers,cap)
+    let previous = axchg(base+2,1)
+    1
+
+fn fanin_scan(base,producers,cap,producer,left,open)
+    if left == 0
+        open - 2
+    else
+        let result = channel_try_recv(fanin_lane(base,cap,producer),cap)
+        if result >= 0
+            producer * 4294967296 + result
+        else
+            if result == -3
+                fail "Fan-in lane cancelled outside group API."
+            else
+                let next = producer + 1
+                let nextproducer = next - producers * (next==producers)
+                fanin_scan(base,producers,cap,nextproducer,left-1,open+(open==0)*(result==(-1)))
+
+// Consumer-only, inspect at most one ring per producer. Result:
+// nonnegative packed producer+payload, -1 no payload observed but open lane,
+// -2 every lane closed/drained, -3 group cancelled.
+fn fanin_try_recv(base,producers,cap,cursor)
+    let state = fanin_status(base,producers,cap)
+    let first = fanin_require_lane(producers,cursor)
+    if state
+        -3
+    else
+        fanin_scan(base,producers,cap,first,producers,0)
+
+fn fanin_producer(result)
+    if (result<0)+(result>=64424509440)
+        fail "Fan-in receive did not return a payload."
+    else
+        result / 4294967296
+
+fn fanin_value(result)
+    let producer = fanin_producer(result)
+    result - producer * 4294967296 - 2147483648
+
+// Advance after each successful receive, and retain the cursor on a
+// negative status. Round-robin fairness is explicit and caller-owned.
+fn fanin_next(producers,cursor,result)
+    let checked = fanin_words(producers,1)
+    let first = fanin_require_lane(producers,cursor)
+    if result < 0
+        if result < -3
+            fail "Invalid fan-in status."
+        else
+            first
+    else
+        let producer = fanin_require_lane(producers,fanin_producer(result))
+        let next = producer+1
+        next - producers*(next==producers)

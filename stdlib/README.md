@@ -17,7 +17,7 @@ below give the source order and point to examples and memory limits.
 | [Rounded icons](icons/README.md) | Render bounded local SVG references from a native web app; pick only the individual assets you use |
 | [Database](db/README.md) | Indexed snapshots, transactions, file catalogs and compaction |
 | [Parallel computation](compute/README.md) | Range jobs, exact integer aggregates and bounded file processing |
-| [Worker channels](compute/channel.md) | Bounded signed-word messages and cooperative cancellation on Linux x86-64 server |
+| [Worker channels](compute/channel.md) and [fan-in](compute/fanin.md) | Bounded signed-word messages, per-producer FIFO and cancellation on Linux x86-64 server |
 | [Browser components](../examples/browser/README.md) | HTTPS URLs, response framing, HTML trees, selectors and navigation |
 | [Configuration](config/README.md) | Typed settings backed by input views |
 

@@ -1,0 +1,33 @@
+fn fan_need(ok)
+    if ok
+        1
+    else
+        fail "Fan-in boundary mismatch."
+
+fn fan_max(base)
+    let maxsize=fan_need(fanin_words(15,65536)==983118)
+    let maxinit=fan_need(fanin_init(1,15,65536)==983118)
+    let amin=fan_need(fanin_try_send(1,15,65536,14,-2147483648)==1)
+    let amax=fan_need(fanin_try_send(1,15,65536,14,2147483647)==1)
+    let r1=fanin_try_recv(1,15,65536,13)
+    let check1=fan_need((fanin_producer(r1)==14)*(fanin_value(r1)==(-2147483648))*(fanin_next(15,13,r1)==0))
+    let r2=fanin_try_recv(1,15,65536,0)
+    let check2=fan_need((fanin_producer(r2)==14)*(fanin_value(r2)==2147483647)*(r2==64424509439))
+    check2
+
+fn fan_finish(base)
+    let closeall=for p in 0..15 with total=0
+        total+fanin_close(1,15,65536,p)
+    let ended=fan_need((closeall==15)*(fanin_try_recv(1,15,65536,14)==(-2)))
+    ended
+
+fn main(n)
+    let mem=arena(983126)
+    let g1=poke(0,91)
+    let g2=poke(983119,92)
+    let g3=poke(983125,93)
+    let mx=fan_max(1)
+    let finish=fan_finish(1)
+    let guards=fan_need((raw(0)==91)*(raw(983119)==92)*(raw(983125)==93))
+    let output=send(0,65)
+    1
