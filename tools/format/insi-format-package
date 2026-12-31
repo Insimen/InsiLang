@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Verified, read-only formatting of ordinary package sources. Package plan,
+# lexical formatter, namespace resolver and target compiler are InsiLang.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+usage() {
+    printf '%s\n' 'Usage: insi-format-package --check [--locked LOCK] MANIFEST' \
+        '       insi-format-package --stdout [--locked LOCK] MANIFEST RELATIVE_SOURCE.insi' \
+        'Linux x86-64 host; package target linux-x64 or wasi. Never edits source, manifest or lock.' \
+        '--check exits 0 unchanged, 1 needs formatting, 2 refusal.'
+}
+die() { printf 'insi-format-package: %s\n' "$*" >&2; exit 2; }
+case ${1:-} in
+    --help|-h) [[ $# == 1 ]] || die 'too many arguments'; usage; exit 0;;
+    --check|--stdout) mode=$1; shift;;
+    *) usage >&2; exit 2;;
+esac
+lock= selected=
+if [[ ${1:-} == --locked ]]; then
+    (($#>=2)) && [[ -n $2 ]] || die 'missing lock path'
+    lock=$2; shift 2
+fi
+if [[ $mode == --check ]]; then
+    [[ $# == 1 ]] || die 'expected one manifest'
+else
+    [[ $# == 2 && -n $2 ]] || die 'expected manifest and one listed source path'
+    selected=$2
+fi
+manifest=$1
+[[ $(uname -sm) == 'Linux x86_64' ]] || die 'package verification requires Linux x86-64'
+# Read exact paths; avoid accidental sibling selection from command
+# substitution stripping a trailing newline. No symlink traversal.
+path_text() { [[ $1 != *$'\n'* && $1 != *$'\r'* ]] || die 'line break in path'; }
+resolve_plain() {
+    local dest=$1 path=$2 logical physical
+    path_text "$path"
+    IFS= read -r -d '' logical < <(realpath -s -z -- "$path") || die 'cannot resolve input path'
+    IFS= read -r -d '' physical < <(realpath -e -z -- "$path") || die 'input path does not exist'
+    path_text "$logical"; path_text "$physical"
+    [[ $logical == "$physical" && -f $physical && -r $physical ]] || die "expected regular input without symlink traversal: $path"
+    printf -v "$dest" '%s' "$physical"
+}
+resolve_plain manifest_path "$manifest"
+package_dir=$(dirname -- "$manifest_path")
+path_text "$selected"
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+work=$(mktemp -d) || die 'cannot create private temporary directory'
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir -- "$work/original" "$work/formatted"
+snapshot() {
+    local from=$1 to=$2 max=$3
+    head -c "$((max+1))" -- "$from" > "$to" || die 'cannot read input snapshot'
+    (( $(wc -c < "$to") <= max )) || die "input exceeds limit: $from"
+}
+snapshot "$manifest_path" "$work/original/insi.package" 16384
+cp -- "$work/original/insi.package" "$work/formatted/insi.package"
+locked=()
+if [[ -n $lock ]]; then
+    resolve_plain lock_path "$lock"
+    snapshot "$lock_path" "$work/lock" 32768
+    locked=(--locked "$work/lock")
+fi
+# Build the existing pure package parser and lexical formatter from the
+# repository's verified native seed. The module build driver independently
+# verifies its compiler, admission, package graph and exact snapshots.
+name=insic-linux-x64
+tr a-f A-F < "$root/compiler/seeds/$name.hex" | basenc --base16 --decode > "$work/insic" || die 'cannot decode compiler seed'
+expected=$(awk -v name="$name" '$2 == name {print $1}' "$root/compiler/seeds/SHA256SUMS") || die 'cannot read seed manifest'
+[[ $expected =~ ^[a-f0-9]{64}$ ]] || die 'missing or ambiguous compiler checksum'
+actual=$(sha256sum < "$work/insic") || die 'cannot hash compiler seed'
+[[ ${actual%% *} == "$expected" ]] || die 'compiler seed checksum mismatch'
+chmod 700 "$work/insic"
+cat "$root/stdlib/native/io.insi" "$root/compiler/modules/package.insi" | "$work/insic" > "$work/plan-reader" || die 'cannot build package parser'
+"$work/insic" < "$root/compiler/tools/format.insi" > "$work/formatter" || die 'cannot build formatter'
+chmod 700 "$work/plan-reader" "$work/formatter"
+"$work/plan-reader" < "$work/original/insi.package" > "$work/plan" || die 'package manifest rejected'
+paths=() changed=() target= total=0 formatted_total=0 found=0
+while IFS=' ' read -r key value extra; do
+    [[ -z $extra && -n $value ]] || die 'unexpected checked plan row'
+    case $key in
+        target)
+            [[ -z $target && ( $value == linux-x64 || $value == wasi ) ]] || die 'unexpected package target'
+            target=$value;;
+        source|entry)
+            # Only paths admitted by the pure package parser are used here.
+            # Additional canonical identity check refuses symlink traversal.
+            [[ ${#paths[@]} -lt 64 ]] || die 'package source count exceeds limit'
+            resolve_plain source_path "$package_dir/$value"
+            [[ $source_path == "$package_dir/$value" ]] || die 'unexpected package source path'
+            paths+=("$value")
+            mkdir -p -- "$work/original/$(dirname -- "$value")" "$work/formatted/$(dirname -- "$value")"
+            snapshot "$source_path" "$work/original/$value" 65536
+            total=$((total + $(wc -c < "$work/original/$value")))
+            ((total<=65536)) || die 'combined original source exceeds limit'
+            if [[ $mode == --check || $selected == "$value" ]]; then
+                found=1
+                "$work/formatter" < "$work/original/$value" > "$work/formatted/$value" || die "formatter refused: $value"
+                # Confirm this exact candidate is a fixed point, not merely
+                # a well-formed output from one lexical pass.
+                "$work/formatter" < "$work/formatted/$value" > "$work/repeat" || die "formatter repeat refused: $value"
+                cmp -s -- "$work/repeat" "$work/formatted/$value" || die "formatter is not idempotent: $value"
+                if ! cmp -s -- "$work/original/$value" "$work/formatted/$value"; then changed+=("$value"); fi
+            else
+                cp -- "$work/original/$value" "$work/formatted/$value"
+            fi
+            formatted_total=$((formatted_total + $(wc -c < "$work/formatted/$value")))
+            ((formatted_total<=65536)) || die 'combined formatted source exceeds limit';;
+        *) die 'unexpected checked plan row';;
+    esac
+done < "$work/plan"
+[[ -n $target && ${#paths[@]} -gt 0 && $found == 1 ]] || die 'selected source is not in package manifest'
+# Build both private complete packages in the manifest's selected target.
+# Compiler errors use snapshot-relative source paths and existing mappings.
+# No generated program is executed; no cache or original lock is updated.
+build_package() {
+    local stage=$1 output=$2 status=0 line prefix
+    shift 2
+    prefix=$work/$stage/
+    (cd -- "$work/$stage" && "$root/compiler/modules/build" --package insi.package "$@" -o "$output") > /dev/null 2> "$work/build.err" || status=$?
+    # Preserve original resolver/compiler error codes and mapped positions,
+    # but identify source files relative to the temporary package snapshot.
+    while IFS= read -r line || [[ -n $line ]]; do
+        printf '%s: %s\n' "$stage" "${line//"$prefix"/}" >&2
+    done < "$work/build.err"
+    ((status==0)) || die "$stage package rejected; nothing emitted"
+}
+build_package original "$work/before" "${locked[@]}"
+build_package formatted "$work/after"
+[[ -s $work/before && -s $work/after ]] || die 'empty generated program'
+cmp -s -- "$work/before" "$work/after" || die 'formatted executable differs; nothing emitted'
+if [[ $mode == --stdout ]]; then
+    cat -- "$work/formatted/$selected"
+else
+    if ((${#changed[@]})); then
+        for value in "${changed[@]}"; do printf 'insi-format-package: needs formatting: %s\n' "$value" >&2; done
+        exit 1
+    fi
+fi
