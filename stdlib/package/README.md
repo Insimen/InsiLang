@@ -161,6 +161,30 @@ rebuild. Otherwise, a nonzero source mask may seed the existing
 [dependency impact planner](impact.md); never use this result alone to skip
 the package builder’s existing locked verification.
 
+
+## Select across independent constraints
+
+Include `select-intersection.insi` after `semver.insi` and
+`constraint.insi`. A candidate must satisfy every row of an immutable
+LF-terminated list of one to eight existing bounded constraints (5–523 bytes
+each, at most 4,192 bytes including LF). The candidate list retains the same
+32-row and 4,128-byte limits of the previous selectors.
+
+`semver_select_intersection_offset(list, clauses)` returns the zero-based
+offset of the greatest matching exact version key, or -1 for no match.
+`semver_selected_intersection(list, clauses)` returns the corresponding
+borrowed view, or an empty view when no match exists. Distinct exact byte keys
+at the greatest matching precedence are refused; identical repetitions keep
+the first row. A later strictly greater match resolves an earlier lower tie.
+
+All constraints are validated first, including when no candidates exist.
+Every candidate is validated, even after a contradiction or lower match;
+malformed input is refused, not reported as no match. The API uses immutable
+views and bounded stack, no heap allocation or retained state. It is a
+building block for explicit offline dependency planning, not a dependency
+solver, registry, artifact authorization, installation or execution layer.
+Exact version keys still require independent artifact digests.
+
 ## Verify
 
 Use the pinned local compiler as described in the [compiler
