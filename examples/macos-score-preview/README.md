@@ -189,3 +189,41 @@ language source or generated executable is added by this candidate.
 The preview still uses its verified Swift UI and parser until the
 replacement implements and tests native controls, input state,
 submission, accessibility, layout and platform visual behavior.
+
+The [fixed ABI probe generator](appkit-abi-probe.insi) is the next native
+host foundation. It emits a small ARM64 Mach-O object with only fixed
+public Objective-C runtime calls, a private bounded workspace, a call
+to the parser object's `_insi_run` export and explicit cleanup.
+It uses the fixed class `NSString` and the public selectors
+`stringWithUTF8String:`, `lengthOfBytesUsingEncoding:` and
+`UTF8String` to copy a known three-byte string into the parser's
+workspace and checks the expected result. It neither creates a window
+nor executes any guest-supplied selector.
+
+Generate this probe using the verified Linux compiler and the native
+Apple object writer:
+
+```sh
+cat stdlib/native/io.insi stdlib/native/binary.insi compiler/targets/apple.insi \
+    examples/macos-score-preview/appkit-abi-probe.insi > "$work/abi-probe.insi"
+"$work/insic-linux-x64" < "$work/abi-probe.insi" > "$work/abi-probe"
+chmod 700 "$work/abi-probe"
+"$work/abi-probe" </dev/null > "$work/abi-probe.o"
+```
+
+On an authorized Mac, after compiling the parser entry to the Apple
+ARM64 object `input.o`, the intended link and execution check is:
+
+```sh
+xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=13.0 \
+    abi-probe.o input.o -framework Foundation -framework AppKit -lobjc -o abi-probe
+./abi-probe
+```
+
+The generator has reproduced its object byte-for-byte on Linux, and
+the object header, all 12 branch relocations and every executed
+instruction were structurally checked with LLVM disassembly. It has
+not yet been linked or executed on an actual Mac. This proves object
+generation, not a functioning AppKit window; future native controls,
+typed floating-point ABI calls, callbacks, state, accessibility and
+native Liquid Glass are separately gated.

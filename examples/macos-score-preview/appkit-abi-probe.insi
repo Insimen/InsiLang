@@ -1,0 +1,188 @@
+// Tiny native ABI probe only: no window, no guest imports, no UI claim.
+// Generate ARM64 Mach-O with fixed public Objective-C runtime imports.
+// Include native/io.insi, native/binary.insi, targets/apple.insi.
+// Link the generated object with input-entry's verified object and AppKit.
+// The probe asks NSString for a fixed "160" UTF-8 value, calls the pure
+// InsiLang parser, verifies its bounded canonical output, and frees memory.
+// Slots 0..2 are code cursor, import count and rejection count.
+fn word(pos, value)
+    write_i64_le(pos,value)
+
+fn arm_runtime(pos, entry)
+    pos
+
+fn op(value)
+    put(0,write_u32_le(get(0),value))
+
+fn ops(values: [int])
+    for i in 0..len(values) with cursor = get(0)
+        op(at(values,i))
+
+fn rel(site,dest,range)
+    let offset = (dest - site) / 4
+    offset + range * (offset < 0)
+
+fn reject_if(cond)
+    let index = get(2)
+    let stored = put(200 + index,get(0) + cond * 1048576)
+    let next = put(2,index + 1)
+    op(0)
+
+fn call(symbol)
+    let index = get(1)
+    let stored = put(100 + index,get(0) - 320 + 4294967296 * (0x2D000000 + symbol))
+    let next = put(1,index + 1)
+    op(0x94000000)
+
+// Address inline NUL-terminated metadata; skip the data with B.
+// These are fixed class/selector names and literal input bytes, not
+// foreign source. The public ABI signatures are fixed at each call.
+fn metadata(reg,text: [byte])
+    let adr = op(0x10000040 + reg)
+    let words = (len(text) + 4) / 4
+    let pos = op(0x14000001 + words)
+    let output = write_bytes(pos,text)
+    put(0,pos + 4 * words)
+
+fn compare_imm(reg,value)
+    op(0xF100001F + value * 1024 + reg * 32)
+
+fn nonnull(reg)
+    let cmp = compare_imm(reg,0)
+    reject_if(0)
+
+fn make_string(n)
+    // Save x19 (autorelease pool), x20 (NSString), x21 (workspace)
+    // and x22 (result status), then run a fixed class method call.
+    let frame = ops([0xD10103FF,0xA9007BFD,0x910003FD,0xA90153F3,0xA9025BF5,0xD2800015,0xD2800056])
+    let pool = call(1)
+    let save = op(0xAA0003F3)
+    let name = metadata(0,"NSString")
+    let cls = call(2)
+    let valid = nonnull(0)
+    let receiver = op(0xAA0003F4)
+    let selector = metadata(0,"stringWithUTF8String:")
+    let find = call(3)
+    let valid_selector = nonnull(0)
+    make_literal(0)
+
+fn make_literal(n)
+    let selector = op(0xAA0003E1)
+    let receiver = op(0xAA1403E0)
+    let text = metadata(2,"160")
+    let send = call(4)
+    let valid = nonnull(0)
+    let store = op(0xAA0003F4)
+    get(0)
+
+fn string_length(n)
+    let selector = metadata(0,"lengthOfBytesUsingEncoding:")
+    let find = call(3)
+    let valid = nonnull(0)
+    // NSUInteger lengthOfBytesUsingEncoding:(NSUTF8StringEncoding=4).
+    let args = ops([0xAA0003E1,0xAA1403E0,0xD2800082])
+    let send = call(4)
+    let length = compare_imm(0,3)
+    reject_if(1)
+
+fn allocate(n)
+    // calloc(1, 2MiB): exact private zero-filled aligned workspace.
+    let args = ops([0xD2800020,0xD2A00401])
+    let allocation = call(5)
+    let valid = nonnull(0)
+    op(0xAA0003F5)
+
+fn string_copy(n)
+    let selector = metadata(0,"UTF8String")
+    let find = call(3)
+    let valid = nonnull(0)
+    let args = ops([0xAA0003E1,0xAA1403E0])
+    let send = call(4)
+    let available = nonnull(0)
+    // Exactly three bytes, no strlen or unbounded read.
+    let copy = ops([0x39400002,0x390002A2,0x39400402,0x390006A2,0x39400802,0x39000AA2])
+    get(0)
+
+fn parse(n)
+    let args = ops([0xAA1503E0,0xD2800061])
+    let parser = call(6)
+    let len = compare_imm(0,4)
+    let valid = reject_if(1)
+    // Result offset 1MiB; compare exactly four output bytes.
+    let pointer = op(0x914402A1)
+    let value = op(0xB9400022)
+    let expected = ops([0xD286C623,0xF2A14603])
+    let cmp = op(0xEB03005F)
+    let checked = reject_if(1)
+    mov_success(0)
+
+fn mov_success(n)
+    op(0xD2800016)
+
+fn cleanup(n)
+    let target = get(0)
+    let skip = get(0)
+    let empty = op(0)
+    let address = op(0xAA1503E0)
+    let free_call = call(7)
+    let after = get(0)
+    let patched = write_u32_le(skip,0xB4000015 + 32 * rel(skip,after,0x80000))
+    let pool = op(0xAA1303E0)
+    let pop = call(8)
+    let status = op(0xAA1603E0)
+    let restore = ops([0xA9425BF5,0xA94153F3,0xA9407BFD,0x910103FF,0xD65F03C0])
+    for i in 0..get(2) with end = restore
+        patch_branch(i,target)
+
+fn patch_branch(index,target)
+    let packed = get(200+index)
+    let pos = packed % 1048576
+    write_u32_le(pos,0x54000000 + 32 * rel(pos,target,0x80000) + packed / 1048576)
+
+fn undef(symbols,names,index,offset,name: [byte])
+    let record = word(symbols + 16 * index,offset + 4294967296)
+    write_bytes(names + offset,name) + 1 - names
+
+fn names(symbols)
+    let table = symbols + 9 * 16
+    let main = apple_pair(symbols,1,271)
+    let first = write_bytes(table + 1,"_main") + 1 - table
+    let pool = undef(symbols,table,1,first,"_objc_autoreleasePoolPush")
+    let cls = undef(symbols,table,2,pool,"_objc_getClass")
+    let selector = undef(symbols,table,3,cls,"_sel_registerName")
+    let send = undef(symbols,table,4,selector,"_objc_msgSend")
+    let alloc = undef(symbols,table,5,send,"_calloc")
+    let parse = undef(symbols,table,6,alloc,"_insi_run")
+    let free = undef(symbols,table,7,parse,"_free")
+    more_names(symbols,table,free)
+
+fn more_names(symbols,table,offset)
+    let pop = undef(symbols,table,8,offset,"_objc_autoreleasePoolPop")
+    let size = (pop + 7) / 8 * 8
+    let tabs = apple_tables(symbols,table,9,size)
+    let exports = apple_pair(248,0,1)
+    let imports = apple_pair(256,1,8)
+    table + size
+
+fn object(n)
+    let end = get(0)
+    let header = apple_header(end - 320,1,13)
+    let reloc = (end + 7) / 8 * 8
+    let count = get(1)
+    let section = apple_pair(160,reloc,count)
+    let symbols = for i in 0..count with pos = reloc
+        word(pos,get(100 + count - 1 - i))
+    names(symbols)
+
+fn main(n)
+    if n != 0
+        fail "The fixed AppKit ABI probe takes no input."
+    else
+        let pos = put(0,320)
+        let string = make_string(0)
+        let length = string_length(0)
+        let memory = allocate(0)
+        let copy = string_copy(0)
+        let parsed = parse(0)
+        let final = cleanup(0)
+        object(0)
