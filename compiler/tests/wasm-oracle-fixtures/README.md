@@ -36,3 +36,16 @@ The fixed guest sources for host memory properties are in
 original 400-function literal fixture and 511-function CRLF declaration
 fixture. Their exact source hashes are independently verified by the host
 before the generated source is compiled, avoiding duplicate large fixtures.
+
+The existing direct release gate runs the oracle replay in the same external
+WASI host process as the memory regression. Each compilation and program
+execution still creates a fresh WASI instance. Native results are checked
+against the same immutable data using the current native compiler. A host
+with Node.js installed can run the targeted sub-gate directly:
+
+```sh
+NODE_NO_WARNINGS=1 node compiler/tests/test-wasm-memory.cjs VERIFIED_WASM_COMPILER VERIFIED_NATIVE_COMPILER
+```
+
+Without Node.js, the direct release gate reports the independent external
+host oracle as unavailable; guest-only checks do not replace this evidence.

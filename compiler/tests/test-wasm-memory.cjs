@@ -7,15 +7,16 @@ const { createHash } = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
 const { WASI } = require("node:wasi");
+const { spawnSync } = require("node:child_process");
+const nativeCompiler=process.argv[3] && path.resolve(process.argv[3]);
 if (process.argv[2] === "--validate-module") {
   assert.ok(WebAssembly.validate(fs.readFileSync(process.argv[3])));
   process.exit(0);
 }
 const compiler = new WebAssembly.Module(fs.readFileSync(process.argv[2]));
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "insi-wasm-memory-"));
-let serial = 0;
 function invoke(module, input) {
-  const base = path.join(temp, String(serial++));
+  const base = path.join(temp,"guest");
   fs.writeFileSync(base + ".in", input);
   const stdin = fs.openSync(base + ".in", "r");
   const stdout = fs.openSync(base + ".out", "w");
@@ -112,6 +113,73 @@ function refuse(name, src, input, pages, message, initial=1) {
   if (message !== undefined) assert.equal(r.error.toString(), message, name);
   console.log("PASS", name, "refused at", pages, "pages");
 }
+// Replay immutable independent data through fresh guest instances in this
+// one external engine process. All source construction and result-frame
+// checking run as InsiLang; the host supplies actual process outcomes.
+function replayOracle() {
+  const generator=compile(fs.readFileSync(path.join(__dirname,"wasm-arithmetic-source.insi")));
+  const verifier=compile(fs.readFileSync(path.join(__dirname,"wasm-oracle-result.insi")));
+  const records=name=>fs.readFileSync(path.join(__dirname,"wasm-oracle-fixtures",name+".tsv"),"utf8")
+    .trimEnd().split("\n").map(row=>row.split("\t"));
+  const decode=s=>s==="-"?Buffer.alloc(0):Buffer.from(s,"base64");
+  function verify(status,out,err,actual) {
+    assert.equal(actual.exit,status);
+    assert.deepEqual(actual.output,out); assert.deepEqual(actual.error,err);
+    const lengths=[out.length,actual.output.length,err.length,actual.error.length];
+    assert.ok(lengths.every(n=>n<=255),"short oracle frame exceeds byte length");
+    const frame=Buffer.concat([Buffer.from([status,actual.exit,...lengths]),out,actual.output,err,actual.error]);
+    const result=invoke(verifier,frame);
+    assert.equal(result.exit,0,result.error.toString());
+    assert.equal(result.output.length,0); assert.equal(result.error.length,0);
+  }
+  function native(src,input,status,out,err) {
+    if (!nativeCompiler) return;
+    const artifact=spawnSync(nativeCompiler,[],{input:Buffer.from(src),timeout:5000});
+    assert.equal(artifact.status,0,artifact.stderr.toString());
+    assert.equal(artifact.stderr.length,0);
+    const executable=path.join(temp,"native");
+    fs.writeFileSync(executable,artifact.stdout,{mode:0o700});
+    const r=spawnSync(executable,[],{input,timeout:5000});
+    verify(status,out,err,{exit:r.status,output:r.stdout,error:r.stderr});
+  }
+  function program(src,input,status,out,err) {
+    verify(status,out,err,invoke(compile(src),input));
+    native(src,input,status,out,err);
+  }
+  let cases=0, accepted=0, refused=0;
+  for(const [args,status,out,err,sha] of records("arithmetic")){
+    const generated=invoke(generator,Buffer.from(args));
+    assert.equal(generated.exit,0,generated.error.toString());
+    assert.equal(generated.error.length,0);
+    assert.equal(createHash("sha256").update(generated.output).digest("hex"),sha);
+    program(generated.output,Buffer.alloc(0),Number(status),decode(out),decode(err));
+    cases++;
+  }
+  for(const [kind,src,input,status,out,err] of records("proofs")){
+    assert.ok(kind==="proof" || kind==="computed");
+    program(decode(src),decode(input),Number(status),decode(out),decode(err)); cases++;
+  }
+  for(const [src,input,status,ignored,err] of records("mutations")){
+    assert.equal(input,"-"); assert.equal(ignored,"-");
+    const source=decode(src), expected=Number(status), diagnostic=decode(err);
+    const w=invoke(compiler,source);
+    assert.equal(w.exit,expected); assert.deepEqual(w.error,diagnostic);
+    if(expected===0){
+      assert.ok(WebAssembly.validate(w.output)); accepted++;
+    } else {
+      verify(2,Buffer.alloc(0),diagnostic,w); refused++;
+    }
+    if(nativeCompiler){
+      const n=spawnSync(nativeCompiler,[],{input:source,timeout:5000});
+      assert.equal(n.status,expected); assert.deepEqual(n.stderr,diagnostic);
+      if(expected===0) assert.deepEqual(n.stdout.subarray(0,4),Buffer.from([127,69,76,70]));
+      else verify(2,Buffer.alloc(0),diagnostic,{exit:n.status,output:n.stdout,error:n.stderr});
+    }
+  }
+  assert.equal(cases,2933); assert.equal(accepted,32); assert.equal(refused,224);
+  console.log("PASS exact arithmetic/proof:",cases,"and deterministic parser mutations:",accepted,"accepted,",refused,"rejected;",nativeCompiler?"native + WASI":"WASI only");
+}
+
 try {
   const none = Buffer.alloc(0);
   check("scalar-no-output", fixture("scalar-no-output"), none, none, 1);
@@ -185,6 +253,7 @@ try {
   assert.match(over.error.toString(),/^Insi E7 at byte /);
   console.log("PASS compact prefix, CRLF, all optional kernels, declaration overflow");
   console.log("PASS: demand growth preserves all portable region bounds and zero-filled output.");
+  replayOracle();
 } finally {
   fs.rmSync(temp, {recursive:true, force:true});
 }
