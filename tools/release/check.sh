@@ -111,6 +111,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-cooperative.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative-results.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-ordered-set.sh" "$work/bundle/$target"
+        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-cooperative-group.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/tools/editor/test.sh" "$work/bundle/$target"; fi
         bash "$root/compiler/tools/test-format" "$work/bundle/$target"
         bash "$root/tools/format/test.sh"
@@ -161,6 +162,7 @@ for target in "${targets[@]}"; do
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative.sh" "$runner" "$work/bundle/$target"
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-results.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-ordered-set.sh" "$runner" "$work/bundle/$target"
+        if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-group.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/tools/editor/test.sh" "$runner" "$work/bundle/$target"; fi
         bash "$root/compiler/tools/test-format" "$runner" "$work/bundle/$target"
         if command -v node >/dev/null 2>&1; then
@@ -200,6 +202,9 @@ if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1; then
     else
         bash "$root/tools/dependencies/test.sh"
     fi
+fi
+if command -v python3 >/dev/null 2>&1 && [[ -n $runner ]]; then
+    bash "$root/tools/inventory-reconcile/test.sh" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
 fi
 bash "$root/compiler/tests/test-bootstrap-source" "$work/seed"
 bash "$root/compiler/device/test-packagers" "$work/seed"

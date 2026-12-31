@@ -105,9 +105,12 @@ def check_bad(commands, data, code, record):
 
 
 def main():
-    if len(sys.argv) != 4:
-        raise SystemExit('usage: test-oracle.py NATIVE WASI_RUNNER WASM')
-    commands = [[sys.argv[1]], sys.argv[2:]]
+    if len(sys.argv) not in (2, 4):
+        raise SystemExit('usage: test-oracle.py NATIVE [WASI_RUNNER WASM]')
+    commands = [[sys.argv[1]]]
+    if len(sys.argv) == 4:
+        commands.append(sys.argv[2:])
+    backends = 'native/WASI' if len(commands) == 2 else 'native'
     here = pathlib.Path(__file__).parent
     sample = (here/'sample.json').read_bytes()
     sample_records = json.loads(sample)['records']
@@ -159,7 +162,7 @@ def main():
     ]
     for data,code,record in bad:
         check_bad(commands,data,code,record)
-    print(f'PASS: {len(good)+4} exact independent native/WASI inventory reports, {len(bad)} exact refusals; maximum workload 256 SKUs / 1,024 records / {len(encode(maximum))} bytes.')
+    print(f'PASS: {len(good)+4} exact independent {backends} inventory reports, {len(bad)} exact refusals; maximum workload 256 SKUs / 1,024 records / {len(encode(maximum))} bytes.')
 
 if __name__ == '__main__':
     main()
