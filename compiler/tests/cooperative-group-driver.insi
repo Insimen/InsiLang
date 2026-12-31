@@ -87,7 +87,10 @@ fn cg_command(code,base,a,b)
     if code<12
         cg_scheduler(code,base,a,b)
     else
-        cg_group(code,base,a,b)
+        if code==27
+            coop_group_cancel(base)
+        else
+            cg_group(code,base,a,b)
 
 fn cg_line(data: [byte],offset,index)
     let result=cg_command(at(data,offset),read_i64_be(data,offset+1),read_i64_be(data,offset+9),read_i64_be(data,offset+17))

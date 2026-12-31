@@ -35,6 +35,7 @@ not mutate reserved storage or call these serial APIs concurrently.
 | `coop_group_size(base)` | Number of members, or −1 |
 | `coop_group_member(base,index)` | Exact token at zero-based membership index, or −1 |
 | `coop_group_seal(base)` | Seal membership; idempotent, 1 success or −1 invalid group |
+| `coop_group_cancel(base)` | Atomically seal and cancel pending members: count newly cancelled (0 if none), or −1 without any state changes |
 | `coop_group_snapshot(base)` | Nonnegative packed snapshot of member states and sealed flag, or −1 |
 | `coop_group_pending(snapshot)` | Count ready, running, blocked or sleeping members |
 | `coop_group_completed(snapshot)` | Count completed members |
@@ -113,3 +114,30 @@ lifecycle, signed bounds and randomized scheduler/group pairs. Separate
 guards cover the maximum 256-task group ending at slot 65535 and
 composition with a real result mailbox. Existing scheduler and mailbox
 oracles remain separate regression tests.
+
+
+## Group cancellation
+
+`coop_group_cancel(base)` performs a complete serial validation pass before
+writing any scheduler or group state. The group must belong to a valid
+scheduler, each member must still be its exact live generation token, no
+member may be duplicated, and the scheduler's active token must identify
+its running task. A stale, invalid or inconsistent group is rejected with
+−1; membership, seal state and all scheduler/task fields remain untouched.
+
+On success the membership becomes sealed, ready/running/blocked/sleeping
+members become cancelled through the ordinary scheduler cancellation
+operation, and completed or already-cancelled members retain their state.
+The return is the number newly cancelled, including zero for an empty or
+already-terminal group. Repeating cancellation while the exact tokens
+remain live is idempotent. New membership is refused after success.
+
+A running member is logically cancelled and releases the scheduler's
+active token; this operation does **not** interrupt or preempt executing
+code. The caller must be the serial dispatcher, not a concurrent worker.
+An active nonmember, unrelated task state, round-robin cursor, logical
+clock, and existing mailbox values are unchanged. If another group
+references one of the same tasks, its later snapshot reflects cancellation.
+No result is read, discarded, published or reaped. Validation uses bounded
+quadratic duplicate detection (at most 32,640 comparisons for 256 members),
+no allocation, and no extra reserved words.

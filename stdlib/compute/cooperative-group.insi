@@ -178,3 +178,49 @@ fn coop_group_reset(base,discard)
             let size=put(base+3,0)
             let sealed=put(base+4,0)
             1
+
+// First pass validates every exact member and scheduler active relation.
+// Never mutate a partial group when a member has gone stale.
+fn coop_group_cancel_member(base,index,active)
+    let scheduler=get(base+1)
+    let token=get(base+5+index)
+    let state=coop_state(scheduler,token)
+    if state<1 || ((state==2)+(active==token)==1)
+        0
+    else
+        let dup=for i in 0..index with seen=0
+            seen+(get(base+5+i)==token)
+        dup==0
+
+fn coop_group_cancel_valid(base)
+    let scheduler=get(base+1)
+    let active=get(scheduler+4)
+    if active!=0 && coop_state(scheduler,active)!=2
+        0
+    else
+        for i in 0..get(base+3) with valid=1
+            valid*coop_group_cancel_member(base,i,active)
+
+fn coop_group_cancel_one(base,index)
+    let scheduler=get(base+1)
+    let token=get(base+5+index)
+    let state=coop_state(scheduler,token)
+    if state<=4
+        coop_cancel(scheduler,token)
+    else
+        0
+
+// Seal and cancel all pending members in one serial operation. Return the
+// count newly cancelled, zero if already terminal, or -1 with no writes.
+// The complete validation pass precedes every task or group state change.
+fn coop_group_cancel(base)
+    if coop_group_valid(base)==0
+        -1
+    else
+        if coop_group_cancel_valid(base)==0
+            -1
+        else
+            let count=for i in 0..get(base+3) with cancelled=0
+                cancelled+coop_group_cancel_one(base,i)
+            let sealed=put(base+4,1)
+            count
