@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# A verified borrow permits only exact nonescaping first-vector observations.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+case $# in
+    1) compile=("$1"); runner='';;
+    2) compile=("$1" "$2"); runner=$1;;
+    *) exit 2;;
+esac
+run() {
+    chmod 700 "$1"
+    if [[ -z $runner ]]; then "$1"; else "$runner" "$1"; fi
+}
+"${compile[@]}" < "$here/verified-borrow.insi" > "$work/check"
+run "$work/check" </dev/null | cmp - <(printf A)
+reject() {
+    local code=$1 source=$2 rc=0
+    printf '%b' "$source" | "${compile[@]}" > "$work/rejected" 2> "$work/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$work/rejected"
+    grep -Eq "^Insi E$code at byte [0-9]+:" "$work/error"
+}
+reject 23 'fn f(v: [int]) -> int borrow\n    let a=v\n    len(a)\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int]) -> int borrow\n    let a=move v\n    len(a)\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int]) -> int borrow\n    len((v))\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int]) -> int borrow\n    at(v,len((v)))\nfn main(n)\n    n\n'
+reject 23 'fn g(v: [int])\n    len(v)\nfn f(v: [int]) -> int borrow\n    g(v)\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int]) -> int borrow\n    if len(v)\n        len(v)\n    else\n        f(v)\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int]) -> int borrow\n    g(v)\nfn g(v: [int]) -> int borrow\n    len(v)\nfn main(n)\n    n\n'
+reject 16 'fn f(v: [int]) -> [int] borrow\n    v\nfn main(n)\n    n\n'
+reject 16 'fn f(v) -> int borrow\n    v\nfn main(n)\n    n\n'
+reject 2 'fn f(v: [int]) -> int borrow scoped\n    len(v)\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int]) -> int borrow\n    len(v)\nfn main(n)\n    let a=[1]\n    let x=f((a))\n    let b=move a\n    at(b,0)\n'
+reject 23 'fn f(v: [int],other: [int]) -> int borrow\n    len(other)\nfn main(n)\n    let a=[1]\n    let x=f(a,a)\n    let b=move a\n    at(b,0)\n'
+reject 23 'fn f(v: [int],n) -> int borrow\n    len(v)\nfn g(v: [int])\n    len(v)\nfn main(n)\n    let a=[1]\n    let x=f(a,g(a))\n    let b=move a\n    at(b,0)\n'
+reject 23 'fn f(v: [int]) -> int borrow\n    len(v)\nfn main(n)\n    let a=[1]\n    let b=move a\n    f(a)\n'
+reject 23 'fn f(v: [int]) -> int borrow\n    len(v)\nfn g(v: [int]) -> [int] owned\n    f(v)\nfn main(n)\n    n\n'
+reject 23 'enum E\n    yes\n    no\nfn f(v: [int],e: E) -> int borrow\n    match e\n        case yes\n            len(v)\n        case no\n            let a=v\n            len(a)\nfn main(n)\n    n\n'
+reject 16 'struct Box\n    item: [int]\nfn f(v: [int]) -> int borrow\n    let a=Box(v)\n    len(a.item)\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int]) -> int borrow\n    put(0,v)\nfn main(n)\n    n\n'
+# A read-only contract is not a scoped capability. The portable targets
+# permit general calls in scoped bodies; the server explicitly does not.
+scope_source='fn f(v: [int]) -> int borrow\n    len(v)\nfn g(n) -> int scoped\n    let a=[65]\n    let count=f(a)\n    let b=move a\n    at(b,0)\nfn main(n)\n    let sent=send(0,g(n))\n    1\n'
+if [[ ${INSI_BORROW_SERVER:-0} == 1 ]]; then
+    reject 16 "$scope_source"
+else
+    printf '%b' "$scope_source" | "${compile[@]}" > "$work/scope"
+    run "$work/scope" </dev/null | cmp - <(printf A)
+fi
+printf '%s\n' 'PASS: verified first-vector read-only borrows, nested checked calls, moves after observation, and escape rejection.'

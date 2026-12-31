@@ -22,13 +22,13 @@ compares complete objects before the system linker adds its own metadata.
 
 | Output | Current bytes | Platform test coverage across revisions |
 | --- | ---: | --- |
-| Linux x86-64 ELF | 48,432 | Two native rebuilds and [benchmarks](../performance.md) |
-| [Windows x64 PE32+](windows.md) | 56,320 | Windows Server 2025 console, language, library and binary I/O checks |
-| [Linux and Android ARM64 CLI](arm64.md) | 69,636 | Two native Linux ARM64 rebuilds, language and library checks |
-| [Android ARM64 shared library](arm64.md) | 70,596 | Two native rebuilds through the Linux ARM64 loader |
-| [macOS ARM64 object](apple.md) | 71,872 | macOS 15 on Apple Silicon, language, library and binary I/O checks |
-| [iOS ARM64 device object](apple.md) | 69,488 | Full object reproduced by the ARM64 function on a Mac. Unsigned app built with the iPhoneOS SDK |
-| [WebAssembly wasm32-wasip1](wasm.md) | 40,409 | Two rebuilds in WasmEdge 0.14.1, WABT validation, library and web checks |
+| Linux x86-64 ELF | 49,313 | Two native rebuilds and [benchmarks](../performance.md) |
+| [Windows x64 PE32+](windows.md) | 57,344 | Windows Server 2025 console, language, library and binary I/O checks |
+| [Linux and Android ARM64 CLI](arm64.md) | 70,868 | Two native Linux ARM64 rebuilds, language and library checks |
+| [Android ARM64 shared library](arm64.md) | 71,828 | Two native rebuilds through the Linux ARM64 loader |
+| [macOS ARM64 object](apple.md) | 73,104 | macOS 15 on Apple Silicon, language, library and binary I/O checks |
+| [iOS ARM64 device object](apple.md) | 70,720 | Full object reproduced by the ARM64 function on a Mac. Unsigned app built with the iPhoneOS SDK |
+| [WebAssembly wasm32-wasip1](wasm.md) | 40,894 | Two rebuilds in WasmEdge 0.14.1, WABT validation, library and web checks |
 
 The [device tests](../device/README.md) cover Android's system loader
 and a development-signed iOS app. Both still need physical devices. A
@@ -95,8 +95,8 @@ compiler/build-source insic-ios.o "$work/insic" > "$work/ios.insi"
 ```
 
 The packer bounds each source file and assembled unit to 65,536 bytes.
-The current WASI compiler unit is 62,624 packed bytes; its raw source
-is 76,124 bytes and cannot be passed directly to the portable compiler.
+The current WASI compiler unit is 63,429 packed bytes; its raw source
+is 76,989 bytes and cannot be passed directly to the portable compiler.
 Raw application inputs keep their original limits. Packing preserves the
 code generator behavior; the WASI backend now grows memory on demand.
 
