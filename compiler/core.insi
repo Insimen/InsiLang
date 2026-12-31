@@ -469,7 +469,7 @@ fn struct_fields(slot,count,types)
 
 fn struct_construct(kind,depth)
     let slot = 6317 + (kind - 36) * 19
-    let signature = arguments(depth,1,0,0,0)
+    let signature = arguments(depth,1,0,0,0,0)
     let close = expect(41)
     let checked = require(signature == get(slot + 2),8)
     let emitted = array_value(get(slot + 1))
@@ -872,15 +872,15 @@ fn call_origin(pos,builtin)
 fn unproven(kind)
     kind+0*put(111,0)
 
-// The first bare local argument of len or at cannot escape: both
-// operations return scalars. Encode the first argument position and
-// expected delimiter in one word, not a local index or an entire call.
+// Only a selected bare local argument of a verified observation cannot
+// escape. Encode its source position and expected delimiter in one word,
+// not a local index or an entire call.
 // Nested index expressions use the ordinary ownership rule.
 // The lexer already advanced a bare name to the next token, so checking
 // here avoids scanning its spelling twice. Other expression shapes cannot
 // have the same variable position and delimiter.
 fn require_borrow_use(index,pos)
-    if get(126)*(index==1)
+    if get(126)==index
         let marker=get(124)
         let direct=(marker/2==pos+1)*(peek(0)==41+3*(marker%2))
         require(direct,23)
@@ -899,26 +899,26 @@ fn ownership_read(state,pos)
     else
         state==1
 
-fn observation_position(op,pos)
-    ((op==2)+(op==3))*(2*(pos+1)+(op==3))
+fn observation_position(observation,index)
+    (index==observation%16)*(2*(get(1)+1)+(index<observation/16))
 
 fn borrow_observation(pos,op)
     if op
-        observation_position(op,get(1))
+        17*(op==2)+33*(op==3)
     else
         let slot=find_function(pos,get(symbol_bucket(pos,0)))
         if slot
             let proven=get(slot+2560)/4096
             let arity=get(slot+1)/281474976710656
-            proven*(2*(get(1)+1)+(arity>1))
+            proven+(proven>0)*16*arity
         else
             0
 
 fn generic_call(pos,depth,code)
     let builtin = view_op(code)
     let origin = call_origin(pos,builtin)
-    let observation = put(124,borrow_observation(pos,builtin))
-    let signature = arguments(depth,1,0,origin,0)
+    let observation = borrow_observation(pos,builtin)
+    let signature = arguments(depth,1,0,origin,0,observation)
     let clear = put(124,0)
     let end = expect(41)
 // @wasm
@@ -929,14 +929,15 @@ fn generic_call(pos,depth,code)
     else
         normal_call(pos, signature, code)
 
-fn arguments(depth,index,types,origin,proof)
+fn arguments(depth,index,types,origin,proof,observation)
     let bounded = require(index < 9,8)
+    let marker = put(124,observation_position(observation,index))
     let value = expression(1,depth+1)
     let selected = proof+(index==origin)*get(111)
     let saved = push_value(value)
     let packed = types*64+value
     if peek(0)==44
-        arguments(depth,index+1,packed+0*advance(1),origin,selected)
+        arguments(depth,index+1,packed+0*advance(1),origin,selected,observation)
     else
         index*281474976710656+packed+0*put(111,selected)
 
@@ -979,9 +980,7 @@ fn scope_kind(kind)
         0*put(125,1)
     else
         if keyword(get(1))==131320545177442
-            let supported=require((kind==0)*(get(48)==2),16)
-            let word=identifier(get(1))
-            let borrowed=put(126,1)
+            let borrowed=borrow_parameter(kind)
             if keyword(get(1))==110386840822643
                 let scope=identifier(get(1))
                 1
@@ -989,6 +988,21 @@ fn scope_kind(kind)
                 0
         else
             scoped_kind(kind)
+
+// Preserve legacy first-parameter diagnostics and allow exactly one
+// explicit parameter ordinal. The named form uses a contextual `from`,
+// so a parameter named scoped is not a lifetime qualifier here.
+fn borrow_parameter(kind)
+    if keyword(skip(get(1)+6))==1836020326
+        let word=identifier(get(1))
+        let from=identifier(get(1))
+        let ordinal=find_local(name(get(1)),get(6))
+        let supported=require((kind==0)*(ordinal>0)*(get(47+ordinal)==2),16)
+        put(126,ordinal)
+    else
+        let supported=require((kind==0)*(get(48)==2),16)
+        let word=identifier(get(1))
+        put(126,1)
 
 fn scoped_kind(kind)
     if keyword(get(1)) == 110386840822643
