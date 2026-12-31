@@ -80,7 +80,21 @@ fn alias_wasm_tail(t: [byte])
     let part4 = 339 * same8(t,"wasm_compare",0) + 340 * same8(t,"wasm_type",0) + 341 * same8(t,"wasm_pool",0) + 342 * same8(t,"wasm_move",0) + 343 * same8(t,"wasm_update",0) + 344 * same8(t,"wasm_header",0) + 345 * same8(t,"wasm_ensure",0) + 346 * same8(t,"scoped_kind",0)
     let part5 = 347 * same8(t,"wasm_sum",0) + 348 * same8(t,"wasm_i32",0) + 349 * same8(t,"elements",0) + 350 * same8(t,"wasm_table",0) + 351 * same8(t,"wasm_start",0) + 352 * same8(t,"wasm_error",0) + 353 * same8(t,"wasm_drain",0) + 354 * same8(t,"wasm_bytes",0)
     let part6 = 355 * same8(t,"wasm_alloc",0) + 356 * same8(t,"slice_call",0) + 357 * same8(t,"match_body",0) + 358 * same8(t,"loop_upper",0) + 359 * same8(t,"find8_call",0)
-    part0 + part1 + part2 + part3 + part4 + part5 + part6
+    part0 + part1 + part2 + part3 + part4 + part5 + part6 + alias_common(t)
+
+// Additional exact, audited internal scalar and emitter names.
+fn alias_common(t: [byte])
+    let part0 = 360 * same8(t,"kind",0) + 361 * same8(t,"code",0) + 362 * same8(t,"four",0) + 363 * same8(t,"slot",0) + 364 * same8(t,"record",0) + 365 * same8(t,"emit",0) + 366 * same8(t,"sel_spaces",0) + 367 * same8(t,"word",0)
+    let part1 = 368 * same8(t,"base",0) + 369 * same8(t,"char",0) + 370 * same8(t,"ordinal",0) + 371 * same8(t,"site",0) + 372 * same8(t,"left",0) + 373 * same8(t,"next",0) + 374 * same8(t,"sel_operand",0) + 375 * same8(t,"cursor",0)
+    let part2 = 376 * same8(t,"direct_user_call",0) + 377 * same8(t,"clear",0) + 378 * same8(t,"size",0) + 379 * same8(t,"emitted",0) + 380 * same8(t,"sel_inline_body",0) + 381 * same8(t,"sel_inline_done",0) + 382 * same8(t,"which",0) + 383 * same8(t,"sel_indent",0)
+    let part3 = 384 * same8(t,"xhex",0) + 385 * same8(t,"skip",0) + 386 * same8(t,"adjacent_arithmetic",0) + 387 * same8(t,"right",0) + 388 * same8(t,"head",0) + 389 * same8(t,"adjacent_left",0) + 390 * same8(t,"bound",0) + 391 * same8(t,"sel_atom",0)
+    let part4 = 392 * same8(t,"sel_load",0) + 393 * same8(t,"load_local",0) + 394 * same8(t,"state",0) + 395 * same8(t,"track_push",0) + 396 * same8(t,"middle",0) + 397 * same8(t,"sel_name_end",0) + 398 * same8(t,"sel_stack_inline",0) + 399 * same8(t,"types",0)
+    let part5 = 400 * same8(t,"adjacent_binary",0) + 401 * same8(t,"binary",0) + 402 * same8(t,"close",0) + 403 * same8(t,"done",0) + 404 * same8(t,"name",0) + 405 * same8(t,"ordinary_binary",0) + 406 * same8(t,"ownership",0) + 407 * same8(t,"peek",0)
+    let part6 = 408 * same8(t,"sel_pair_inline",0) + 409 * same8(t,"store",0) + 410 * same8(t,"supported",0) + 411 * same8(t,"adjacent_right",0) + 412 * same8(t,"arity",0) + 413 * same8(t,"field",0) + 414 * same8(t,"sel_stack_load",0) + 415 * same8(t,"typed",0)
+    let part7 = 416 * same8(t,"call_limit",0) + 417 * same8(t,"cli_length",0) + 418 * same8(t,"ensure",0) + 419 * same8(t,"header",0) + 420 * same8(t,"linked",0) + 421 * same8(t,"pe_api",0) + 422 * same8(t,"primitives",0) + 423 * same8(t,"declared",0)
+    let part8 = 424 * same8(t,"initial",0) + 425 * same8(t,"internal",0) + 426 * same8(t,"mark",0) + 427 * same8(t,"mismatch",0) + 428 * same8(t,"pointer",0) + 429 * same8(t,"sel_calculate",0) + 430 * same8(t,"sel_expr_last",0) + 431 * same8(t,"sel_expr_more",0)
+    let part9 = 432 * same8(t,"sel_parameter",0) + 433 * same8(t,"sel_pick",0) + 434 * same8(t,"args",0) + 435 * same8(t,"check",0) + 436 * same8(t,"checked_read",0) + 437 * same8(t,"cli_count",0) + 438 * same8(t,"dot8_call",0) + 439 * same8(t,"found",0)
+    part0 + part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8 + part9
 
 fn carry(next,out)
     next * 1048576 + out
@@ -122,7 +136,7 @@ fn replace_word(data: [byte], i, out)
         if id == 0
             carry(end,copy8(out,token))
         else
-            if id > 359
+            if id > 439
                 fail "bootstrap alias overflow"
             else
                 carry(end,emit_alias(id,out))

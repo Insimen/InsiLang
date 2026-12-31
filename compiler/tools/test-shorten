@@ -14,7 +14,7 @@ chmod 700 "$work/shorten"
 grep -Eo '[0-9]+ \* same8\(t,"[A-Za-z_][A-Za-z0-9_]*",0\)' "$root/compiler/tools/shorten.insi" |
     sed -E 's/^([0-9]+) \* same8\(t,"([^"]+)",0\)$/\1 \2/' > "$work/table"
 awk '
-    $1 != NR || $1 > 359 || length($2) <= 4 || seen[$2]++ {exit 1}
+    $1 != NR || $1 > 439 || length($2) <= 3 || seen[$2]++ {exit 1}
     END {if (NR < 1) exit 1}
 ' "$work/table"
 awk '{print $2}' "$work/table" > "$work/words"
@@ -99,6 +99,12 @@ reject 'let QZZ9 = 1\n' 'reserved bootstrap alias'
 reject 'let value=1\nlet Q01=2\n' 'reserved bootstrap alias'
 reject 'let Q6Z=2\n' 'reserved bootstrap alias'
 reject 'let Q9Z=2\n' 'reserved bootstrap alias'
+# Four-character internal names now shorten as well, while exact words,
+# their longer relatives and program syntax remain distinguishable.
+printf 'kind code four slot found kind2 code_name fourier else byte int bool\n' | "$work/shorten" |
+    cmp - <(printf 'QA0 QA1 QA2 QA3 QC7 kind2 code_name fourier else byte int bool\n')
+reject 'let QA0=1\n' 'reserved bootstrap alias'
+reject 'let QC7=1\n' 'reserved bootstrap alias'
 printf 'Qaa Q01suffix Q0 Q_1 Q01x "Q01 Q6Z" // Q01 Q6Z\n' | "$work/shorten" |
     cmp - <(printf 'Qaa Q01suffix Q0 Q_1 Q01x "Q01 Q6Z" // Q01 Q6Z\n')
 printf '%s\n' '"value \ literal Q01" // value \ Q6Z' | "$work/shorten" |
