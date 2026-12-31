@@ -5,8 +5,11 @@ import re
 import subprocess
 import sys
 
-native, runner, wasm = sys.argv[1:]
-targets = ([native], [runner, wasm])
+assert len(sys.argv) in (2, 4)
+targets = [[sys.argv[1]]]
+if len(sys.argv) == 4:
+    targets.append(sys.argv[2:])
+backend = "native/WASI" if len(targets) == 2 else "native"
 word = re.compile(r"[0-9A-Za-z\u00A0-\U0010FFFF]+")
 fold = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
@@ -50,7 +53,7 @@ def good(label, data):
         assert proc.stdout.endswith(b"\n")
         assert json.loads(proc.stdout) == expect, (label, json.loads(proc.stdout), expect)
         output.append(proc.stdout)
-    assert output[0] == output[1], (label, "native/WASI output differs")
+    assert all(x == output[0] for x in output), (label, "native/WASI output differs")
     return output[0]
 
 
@@ -155,4 +158,4 @@ invalid = [
 ]
 for label, data, code, index in invalid:
     bad(label, data, code, index)
-print(f"PASS: {len(valid)+4} valid reports and {len(invalid)} precise refusals on native/WASI; identical bytes, no partial stdout.")
+print(f"PASS: {len(valid)+4} valid reports and {len(invalid)} precise refusals on {backend}; exact bytes, no partial stdout.")
