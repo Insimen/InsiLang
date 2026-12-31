@@ -110,6 +110,7 @@ for target in "${targets[@]}"; do
         if command -v python3 >/dev/null 2>&1; then bash "$root/tools/editor/test.sh" "$work/bundle/$target"; fi
         bash "$root/compiler/tools/test-format" "$work/bundle/$target"
         bash "$root/tools/format/test.sh"
+        bash "$root/tools/format/test-package.sh"
         printf 'RAN %s self-rebuild and native language check\n' "$target"
     elif [[ $target == insic.wasm && -n $runner ]]; then
         "$runner" "$work/bundle/$target" < "$work/unit" > "$work/self.wasm"

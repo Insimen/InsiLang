@@ -23,6 +23,13 @@ printf ' // quote " stays\nfn main(n)\n    let data = [65, 66]\n    let value = 
 run "$work/formatter" < "$work/source" > "$work/formatted"
 cmp "$work/formatted" "$work/expected"
 run "$work/formatter" < "$work/formatted" | cmp - "$work/formatted"
+# A module fragment need not have a main function. The lexical core is
+# deterministic independently of the later whole-package compile check.
+printf 'module values\r\n// preserved é😀  \r\nexport fn pair( a:int,b:int ) -> int\r\n    a+b' > "$work/module"
+printf 'module values\n// preserved é😀  \nexport fn pair(a: int, b: int) -> int\n    a + b\n' > "$work/module-expected"
+run "$work/formatter" < "$work/module" > "$work/module-formatted"
+cmp "$work/module-formatted" "$work/module-expected"
+run "$work/formatter" < "$work/module-formatted" | cmp - "$work/module-formatted"
 # Verify exact complete binaries across syntax features and source styles.
 equivalence() {
     local input=$1
@@ -76,4 +83,4 @@ run "$work/formatter" < "$work/max-out" | cmp - "$work/max-out"
 # A final LF past the portable bound fails without output.
 { cat "$work/max"; printf 'x'; } > "$work/oversize"
 reject "$work/oversize"
-printf '%s\n' 'PASS: formatter exact whitespace and comment bytes, 15 program binary comparisons, idempotence, malformed token/byte/indent/literal refusals and 64 KiB bound.'
+printf '%s\n' 'PASS: formatter exact whitespace and module fragments, 15 program binary comparisons, idempotence, malformed token/byte/indent/literal refusals and 64 KiB bound.'
