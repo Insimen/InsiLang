@@ -291,6 +291,61 @@ function argvHostChecks() {
   console.log("PASS WASI argv: actual Preview1 and controlled host, exact argument bytes, count/length caps, malformed pointers and errno, 1/9/41 pages and unchanged unused 33-page cap.");
 }
 
+// The checked formatter worker is a guest. This independent host
+// supplies argv/stdin and verifies actual bytes, status and memory.
+function formatterWorkerChecks() {
+  const tools=path.join(__dirname,"../tools");
+  const read=name=>fs.readFileSync(path.join(tools,name+".insi"));
+  const source=read("format");
+  const projected=invoke(compile(read("project-wasm")),source);
+  assert.equal(projected.exit,0,projected.error.toString());
+  const standalone=compile(source);
+  const worker=compile(Buffer.concat([projected.output,read("format-worker")]));
+  function workerRun(mode,input){
+    return invoke(worker,input,["insi-format",mode]);
+  }
+  function parity(input,complete=false){
+    const want=invoke(standalone,input);
+    const preview=workerRun("--stdout",input);
+    const check=workerRun("--check",input);
+    assert.equal(preview.exit,want.exit);assert.deepEqual(preview.output,want.output);
+    assert.deepEqual(preview.error,want.error);assert.equal(check.exit,want.exit);
+    assert.deepEqual(check.error,want.error);
+    if(want.exit===0){
+      assert.deepEqual(check.output,Buffer.from([input.equals(want.output)?0:1]));
+      assert.deepEqual(workerRun("--check",want.output).output,Buffer.from([0]));
+      assert.deepEqual(workerRun("--stdout",want.output).output,want.output);
+      if(complete){
+        const before=invoke(compiler,input),after=invoke(compiler,want.output);
+        assert.equal(before.exit,0,before.error.toString());assert.equal(after.exit,0,after.error.toString());
+        assert.deepEqual(before.output,after.output);
+      }
+    } else {
+      assert.equal(want.exit,2);assert.equal(check.output.length,0);
+    }
+    return {want,preview,check};
+  }
+  const tiny=parity(Buffer.from('fn main( n )\r\n    let s="a  // b"  // preserved\r\n    0'),true);
+  assert.equal(tiny.want.pages,1);assert.equal(tiny.preview.pages,1);assert.equal(tiny.check.pages,1);
+  assert.equal(tiny.check.initial,1);
+  parity(Buffer.from('module values\r\n// é😀  \r\nexport fn pair( a:int,b:int ) -> int\r\n    a+b'));
+  parity(Buffer.from('module sample\nexport enum Result[T,E]\n    ok(T)\n    err(E)\nspecialize Result[models.Pair[int,bool],models.Point]\n'));
+  const names=["language","bool","payload","match","nested-nominal","try-result","borrowed-arena","provenance-arena","call-provenance","local-move-observe","local-move-branches","local-move-matches","local-move-nested","local-move-scoped-branches"];
+  for(const name of names) parity(fs.readFileSync(path.join(__dirname,name+".insi")),true);
+  const max=Buffer.concat([Buffer.from("//"),Buffer.alloc(65533,120)]);
+  const wide=parity(max);assert.equal(wide.want.output.length,65536);
+  assert.ok(wide.check.pages<=wide.preview.pages);
+  parity(wide.want.output);parity(Buffer.concat([max,Buffer.from("x")]));
+  parity(Buffer.alloc(0));
+  for(const bad of ['fn main(n)\n  1\n','fn main(n)\n    "unterminated\n','fn main(n)\n    1;\n','// bad\0\n','fn main(n)\n    1\r']) parity(Buffer.from(bad));
+  for(const args of [[],["fmt"],["fmt","--help"],["fmt","--checkx"],["fmt","--check","extra"],["fmt",""]]){
+    const r=invoke(worker,Buffer.alloc(0),args);
+    assert.equal(r.exit,2);assert.equal(r.output.length,0);
+    assert.equal(r.error.toString(),"Expected --check or --stdout.\n");
+  }
+  console.log("PASS WASI pure formatter argv worker: exact bytes and compiled parity, check/refusal frames, and one-page small input.");
+}
+
 try {
   const none = Buffer.alloc(0);
   check("scalar-no-output", fixture("scalar-no-output"), none, none, 1);
@@ -365,6 +420,7 @@ try {
   console.log("PASS compact prefix, CRLF, all optional kernels, declaration overflow");
   console.log("PASS: demand growth preserves all portable region bounds and zero-filled output.");
   argvHostChecks();
+  formatterWorkerChecks();
   replayOracle();
 } finally {
   fs.rmSync(temp, {recursive:true, force:true});

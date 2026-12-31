@@ -9,23 +9,51 @@ fn fmt_op(c)
 fn fmt_comment(data: [byte], i, end)
     i + 1 < end && at(data, i) == 47 && at(data, i + 1) == 47
 
+// A cursor contains the 17-bit output position and two check-mode bits.
+// Mode 0 emits bytes; mode 1 checks equality; mode 2 records a difference.
+// No public scratch or speculative output is touched in check mode.
 fn fmt_room(out, count)
-    if out + count > 65536
+    if out%131072 + count > 65536
         fail "Formatted source exceeds portable input limit."
     else
-        out
+        out%131072
+
+fn fmt_match(data: [byte], start, end, out)
+    let count=end-start
+    if out+count>len(data)
+        0
+    else
+        same8(slice(data,start,count),slice(data,out,count),0)
 
 fn fmt_copy(data: [byte], start, end, out)
-    copy8(fmt_room(out, end-start), slice(data, start, end-start))
+    let checked=fmt_room(out,end-start)
+    let mode=out/131072
+    if mode==0
+        copy8(checked,slice(data,start,end-start))
+    else
+        if mode==2 || fmt_match(data,start,end,checked)==0
+            262144+checked+end-start
+        else
+            131072+checked+end-start
 
-fn fmt_byte(out, c)
-    let checked = fmt_room(out, 1)
-    let saved = send(checked, c)
-    checked + 1
+fn fmt_byte(data: [byte], out, c)
+    let checked=fmt_room(out,1)
+    let mode=out/131072
+    if mode==0
+        let saved=send(checked,c)
+        checked+1
+    else
+        if mode==2 || checked>=len(data)
+            262144+checked+1
+        else
+            if at(data,checked)!=c
+                262144+checked+1
+            else
+                131072+checked+1
 
-// 21 cursor bits contain 17-bit output and four-bit previous token kind.
+// 23 cursor bits contain 19-bit output/mode and four-bit token kind.
 fn fmt_state(next, out, kind)
-    next * 2097152 + out * 16 + kind
+    next * 8388608 + out * 16 + kind
 
 fn fmt_quote(data: [byte], i, end, left)
     if i >= end
@@ -105,7 +133,7 @@ fn fmt_emit(data: [byte], start, end, out, previous, kind)
     let gap = start > 0 && at(data, start-1) == 32
     let space = fmt_gap(previous, kind, gap)
     if space
-        fmt_state(end, fmt_copy(data, start, end, fmt_byte(out, 32)), kind)
+        fmt_state(end, fmt_copy(data, start, end, fmt_byte(data, out, 32)), kind)
     else
         fmt_state(end, fmt_copy(data, start, end, out), kind)
 
@@ -212,15 +240,15 @@ fn fmt_symbol(data: [byte], i, end, out, previous, c)
                     fail "Unexpected source byte."
 
 fn fmt_token_step(data: [byte], i, end, state)
-    if i == state / 2097152
-        fmt_token(data, i, end, (state % 2097152) / 16, state % 16)
+    if i == state / 8388608
+        fmt_token(data, i, end, (state % 8388608) / 16, state % 16)
     else
         state
 
 fn fmt_code(data: [byte], start, end, out)
     let state = for i in start..end with cursor = fmt_state(start, out, 0)
         fmt_token_step(data, i, end, cursor)
-    (state % 2097152) / 16
+    (state % 8388608) / 16
 
 fn fmt_line_body(data: [byte], start, end, out)
     let first = span8(data, start, end, 32, 32)
@@ -242,16 +270,24 @@ fn fmt_line(data: [byte], start, n, out)
     let cr = lf < n && lf > start && at(data, lf-1) == 13
     let end = lf-cr
     let copied = fmt_line_body(data, start, end, out)
-    next * 131072 + fmt_byte(copied, 10)
+    next * 524288 + fmt_byte(data, copied, 10)
 
 fn fmt_line_step(data: [byte], i, state)
-    if i == state / 131072
-        fmt_line(data, i, len(data), state % 131072)
+    if i == state / 524288
+        fmt_line(data, i, len(data), state % 524288)
     else
         state
 
-fn main(n)
+fn fmt_source(n,mode)
     let data = bytes(0, n)
-    let complete = for i in 0..n with state = 0
+    let complete = for i in 0..n with state = mode*131072
         fmt_line_step(data, i, state)
-    complete % 131072
+    complete % 524288
+
+// The existing pure region projector omits this entry only when building
+// the argv worker, on either native x64 or WASI. Standalone compilation
+// keeps the ordinary entry (also compatible with ARM64).
+// @wasm
+fn main(n)
+    fmt_source(n,0)
+// @end-wasm
