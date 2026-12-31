@@ -71,7 +71,9 @@ transitions, use [cooperative scheduling](cooperative.md). It is separate
 from OS worker parallelism and does not provide preemptive execution.
 For portable nonblocking FIFO messages between steps in that serial
 dispatcher, use [cooperative message channels](cooperative-channel.md),
-with explicit full/empty, close/drain and cancellation statuses.
+with explicit full/empty, close/drain and cancellation statuses. The optional
+[mixed readiness selector](cooperative-mixed-select.md) polls task, result,
+and channel readiness together without consumption or hidden wakeup.
 
 ## Worker communication
 

@@ -1,0 +1,75 @@
+// The test assembly includes cr_command and cc_command without their mains.
+fn cm_selector(code,base,a,b)
+    if code==60
+        coop_mixed_init(base,a)
+    else
+        if code==61
+            coop_mixed_watch_ready(base,a,b)
+        else
+            if code==62
+                coop_mixed_watch_terminal(base,a,b)
+            else
+                if code==63
+                    coop_mixed_watch_result(base,a,b)
+                else
+                    if code==64
+                        coop_mixed_watch_send(base,a)
+                    else
+                        if code==65
+                            coop_mixed_watch_recv(base,a)
+                        else
+                            if code==66
+                                coop_mixed_size(base)
+                            else
+                                if code==67
+                                    coop_mixed_kind(base,a)
+                                else
+                                    if code==68
+                                        coop_mixed_base(base,a)
+                                    else
+                                        if code==69
+                                            coop_mixed_token(base,a)
+                                        else
+                                            if code==70
+                                                coop_mixed_channel_capacity(base,a)
+                                            else
+                                                if code==71
+                                                    coop_mixed_status(base,a)
+                                                else
+                                                    if code==72
+                                                        coop_mixed_ready_count(base)
+                                                    else
+                                                        if code==73
+                                                            coop_mixed_stale_count(base)
+                                                        else
+                                                            if code==74
+                                                                coop_mixed_poll(base)
+                                                            else
+                                                                if code==75
+                                                                    coop_mixed_reset(base)
+                                                                else
+                                                                    if code==76
+                                                                        coop_mixed_words(a)
+                                                                    else
+                                                                        fail "Unknown mixed readiness command."
+
+fn cm_command(code,base,a,b)
+    if code<22
+        cr_command(code,base,a,b)
+    else
+        if code>=40 && code<=52
+            cc_command(code-40,base,a)
+        else
+            cm_selector(code,base,a,b)
+
+fn cm_line(data: [byte],offset,index)
+    let result=cm_command(at(data,offset),read_i64_be(data,offset+1),read_i64_be(data,offset+9),read_i64_be(data,offset+17))
+    write_lf(write_int(index,result))
+
+fn main(n)
+    if n%25
+        fail "Partial mixed readiness command."
+    else
+        let data=bytes(0,n)
+        for i in 0..n/25 with cursor=0
+            cm_line(data,25*i,cursor)
