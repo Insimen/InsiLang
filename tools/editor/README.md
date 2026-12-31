@@ -248,14 +248,31 @@ bash tools/editor/test.sh "$INSIC"
 bash tools/editor/test.sh "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
-Python 3 is used **only for synthetic QA**. The Linux native test drives a
-real stdio session and checks exact framing, initialization, versioned
-error publication, correction, stale/equal version suppression, close,
-shutdown, malformed input refusals, retained-buffer symbol, folding, hover and completion
-requests, UTF-16 symbol ranges, and exact multi-line fold ranges. The real compiler checks a
-synthetic direct program with `é` and an astral character in a preceding
-comment, then the corrected program; the compiler's actual byte cursor is
-independently converted to the expected UTF-16 position. The WASI suite
-runs all three identical pure InsiLang workers and the real WASI compiler,
-with exact output, declaration count, range, Unicode bounds, exact hover content, completion prefix/text-edit ranges and refusal checks.
-The launcher itself is Linux/native only.
+The fixed synthetic regression fixtures preserve all invocations from the
+independently asserted lifecycle suite at revision
+`63d86a1382d64d44b636b56e15df61883b90308f`. Each line stores a target, exit
+status, stdout comparison mode, and base64/gzip-encoded stdin, expected
+stdout and expected stderr. This is inert input/output data, not a
+program or executable. The guest remains the same three InsiLang workers;
+the supplied trusted compiler still actually checks the synthetic invalid
+and corrected documents. Successful compiler output is checked nonempty
+rather than compared across platforms and is never executed. The invalid
+compile must reproduce the exact diagnostic cursor, and the diagnostic
+worker must map it to the exact independently verified UTF-16 position.
+
+Both native and WASI replay 131 worker/compiler invocations (113 success,
+18 refusal) with exact inputs, statuses, stderr and worker output bytes.
+The native Linux launcher also executes eight real stdio transcripts
+(three successful sessions and five explicit refusals). These preserve
+initialization, versioned error publication, correction, stale/equal
+version suppression, close, shutdown, malformed input refusals, retained
+symbols, folding, hover, completion, Unicode bounds and byte-counted
+response frames. The original independent semantic assertions validated
+the snapshots before they were frozen; native and WASI worker bytes were
+verified identical.
+
+The existing Bash QA adapter uses base64, gzip and cmp to transport and
+compare bytes. Each invocation has a 30-second deadline. No Python source
+or Python interpreter is required for replay. The launcher itself remains
+Linux/native only; a runner-prefixed invocation tests workers and compiler
+without asserting stdio transport on that host.
