@@ -1,0 +1,29 @@
+fn hr_check_frame(n)
+    let wire=bytes(0,n)
+    let meta=http_response_frame(wire,0,65536,0)
+    (http_frame_wire(meta)==41)*(http_frame_body(meta)==38)*(http_frame_length(meta)==3)*(http_frame_mode(meta)==1)*(http_response_frame(wire,0,40,0)==-3)*(http_response_frame(slice(wire,0,40),0,65536,0)==-1)*(http_response_frame(slice(wire,0,40),0,65536,1)==-2)
+
+fn hr_check_metadata(n)
+    (http_frame_wire(-9223372036854775808)==-1)*(http_frame_body(-1)==-1)*(http_frame_length(9223372036854775807)==-1)*(http_frame_mode(1)==-1)*(http_frame_wire(0)==-1)
+
+fn hr_check_scratch(n)
+    let saved=for i in 0..256 with done=0
+        put(i,12345+i)
+    let host=put(999,123456789)
+    let decoder0=put(6000,123456)
+    let decoder1=put(6001,3)
+    let decoder2=put(6002,5)
+    let decoder3=put(6003,65535)
+    let request=put(65535,987654321)
+    let first=hr_check_frame(n)
+    let second=hr_check_frame(n)
+    let bad=for i in 0..256 with count=0
+        count+(get(i)!=12345+i)
+    first*second*(bad==0)*(get(999)==host)*(get(6000)==decoder0)*(get(6001)==decoder1)*(get(6002)==decoder2)*(get(6003)==decoder3)*(get(65535)==request)
+
+fn main(n)
+    let sent=send(0,65)
+    if hr_check_scratch(n)*hr_check_metadata(n)
+        1
+    else
+        fail "Response frame guard failed."

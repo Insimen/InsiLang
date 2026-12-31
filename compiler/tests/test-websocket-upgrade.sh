@@ -52,3 +52,38 @@ while IFS=$'\t' read -r target cases status input output diagnostic extra; do
 done < "$work/cases"
 [[ $batches == 479 && $accepted == 59 && $rejected == 420 ]]
 printf '%s\n' "PASS: $accepted exact opening accept values and $rejected fail-closed request refusals."
+
+# Independent immutable response-prefix framing; the opening request oracle
+# above remains unchanged. Inert transcripts include every relevant prefix,
+# signed arguments, bounded raw input, and expected metadata/status records.
+for test in response-frame-driver response-frame-raw response-frame-guards; do
+    {
+        cat "$root/stdlib/native/io.insi"
+        if [[ $test == response-frame-driver ]]; then cat "$root/stdlib/native/binary.insi"; fi
+        cat "$root/stdlib/web/"{views,response-frame}.insi "$here/$test.insi"
+    } | "${compiler[@]}" > "$work/$test"
+    chmod 700 "$work/$test"
+done
+printf 'HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabcnext' | run "$work/response-frame-guards" | cmp - <(printf A)
+transcripts=0 observations=0
+while IFS='|' read -r index kind count input output extra; do
+    [[ -z $extra && $index == "$((transcripts+1))" && $count =~ ^[1-9][0-9]{0,3}$ ]]
+    case "$kind" in
+        D) test=response-frame-driver;;
+        R) test=response-frame-raw;;
+        *) exit 1;;
+    esac
+    decode_field "$input" > "$work/input"
+    decode_field "$output" > "$work/expected-out"
+    [[ $(wc -l < "$work/expected-out") -eq $count ]]
+    rc=0
+    run "$work/$test" < "$work/input" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+    if [[ $rc != 0 || -s $work/actual-err ]] || ! cmp -s "$work/expected-out" "$work/actual-out"; then
+        printf '%s\n' "Response-frame fixture $index ($kind) failed: status $rc." >&2
+        exit 1
+    fi
+    transcripts=$((transcripts+1))
+    observations=$((observations+count))
+done < "$here/response-frame-fixtures.cases"
+[[ $transcripts == 151 && $observations == 965 ]]
+printf '%s\n' "PASS: $observations exact response-prefix observations in $transcripts transcripts."
