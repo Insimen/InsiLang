@@ -1,5 +1,6 @@
 // Internal server bootstrap identifiers only. Each fixed alias is injective.
-// The QZ prefix is reserved for this pass; input using it is rejected.
+// Internal source only: reject the historic QZ prefix and exact Q + two
+// uppercase base36 digits, the new three-character alias namespace.
 // No syntax, keyword, builtin, numeric literal, quoted byte or comment changes.
 fn word(c)
     c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
@@ -60,7 +61,7 @@ fn alias_final(t: [byte])
     part0 + part1 + part2 + part3 + part4 + part5 + part6 + alias_wasm(t)
 
 // Additional fixed aliases are internal frontend and WASM helper names.
-// Keep the existing 1..250 spellings and reserve the same QZ namespace.
+// Keep the existing 1..250 dictionary indices; encoding is injective.
 fn alias_wasm(t: [byte])
     let part0 = 251 * same8(t,"wasm_guard",0) + 252 * same8(t,"wasm_ops",0) + 253 * same8(t,"wasm_begin",0) + 254 * same8(t,"wasm_arg",0) + 255 * same8(t,"wasm_ensure_value",0) + 256 * same8(t,"wasm_section",0) + 257 * same8(t,"wasm_payload_lane",0) + 258 * same8(t,"range_clear",0)
     let part1 = 259 * same8(t,"wasm_load",0) + 260 * same8(t,"wasm_patch",0) + 261 * same8(t,"ownership_restore",0) + 262 * same8(t,"wasm_step",0) + 263 * same8(t,"wasm_broadcast",0) + 264 * same8(t,"wasm_string",0) + 265 * same8(t,"wasm_close",0) + 266 * same8(t,"wasm_leb",0)
@@ -79,35 +80,63 @@ fn alias_wasm_tail(t: [byte])
     let part4 = 339 * same8(t,"wasm_compare",0) + 340 * same8(t,"wasm_type",0) + 341 * same8(t,"wasm_pool",0) + 342 * same8(t,"wasm_move",0) + 343 * same8(t,"wasm_update",0) + 344 * same8(t,"wasm_header",0) + 345 * same8(t,"wasm_ensure",0) + 346 * same8(t,"scoped_kind",0)
     let part5 = 347 * same8(t,"wasm_sum",0) + 348 * same8(t,"wasm_i32",0) + 349 * same8(t,"elements",0) + 350 * same8(t,"wasm_table",0) + 351 * same8(t,"wasm_start",0) + 352 * same8(t,"wasm_error",0) + 353 * same8(t,"wasm_drain",0) + 354 * same8(t,"wasm_bytes",0)
     let part6 = 355 * same8(t,"wasm_alloc",0) + 356 * same8(t,"slice_call",0) + 357 * same8(t,"match_body",0) + 358 * same8(t,"loop_upper",0) + 359 * same8(t,"find8_call",0)
-    part0 + part1 + part2 + part3 + part4 + part5 + part6
+    part0 + part1 + part2 + part3 + part4 + part5 + part6 + alias_common(t)
+
+// Additional exact, audited internal scalar and emitter names.
+fn alias_common(t: [byte])
+    let part0 = 360 * same8(t,"kind",0) + 361 * same8(t,"code",0) + 362 * same8(t,"four",0) + 363 * same8(t,"slot",0) + 364 * same8(t,"record",0) + 365 * same8(t,"emit",0) + 366 * same8(t,"sel_spaces",0) + 367 * same8(t,"word",0)
+    let part1 = 368 * same8(t,"base",0) + 369 * same8(t,"char",0) + 370 * same8(t,"ordinal",0) + 371 * same8(t,"site",0) + 372 * same8(t,"left",0) + 373 * same8(t,"next",0) + 374 * same8(t,"sel_operand",0) + 375 * same8(t,"cursor",0)
+    let part2 = 376 * same8(t,"direct_user_call",0) + 377 * same8(t,"clear",0) + 378 * same8(t,"size",0) + 379 * same8(t,"emitted",0) + 380 * same8(t,"sel_inline_body",0) + 381 * same8(t,"sel_inline_done",0) + 382 * same8(t,"which",0) + 383 * same8(t,"sel_indent",0)
+    let part3 = 384 * same8(t,"xhex",0) + 385 * same8(t,"skip",0) + 386 * same8(t,"adjacent_arithmetic",0) + 387 * same8(t,"right",0) + 388 * same8(t,"head",0) + 389 * same8(t,"adjacent_left",0) + 390 * same8(t,"bound",0) + 391 * same8(t,"sel_atom",0)
+    let part4 = 392 * same8(t,"sel_load",0) + 393 * same8(t,"load_local",0) + 394 * same8(t,"state",0) + 395 * same8(t,"track_push",0) + 396 * same8(t,"middle",0) + 397 * same8(t,"sel_name_end",0) + 398 * same8(t,"sel_stack_inline",0) + 399 * same8(t,"types",0)
+    let part5 = 400 * same8(t,"adjacent_binary",0) + 401 * same8(t,"binary",0) + 402 * same8(t,"close",0) + 403 * same8(t,"done",0) + 404 * same8(t,"name",0) + 405 * same8(t,"ordinary_binary",0) + 406 * same8(t,"ownership",0) + 407 * same8(t,"peek",0)
+    let part6 = 408 * same8(t,"sel_pair_inline",0) + 409 * same8(t,"store",0) + 410 * same8(t,"supported",0) + 411 * same8(t,"adjacent_right",0) + 412 * same8(t,"arity",0) + 413 * same8(t,"field",0) + 414 * same8(t,"sel_stack_load",0) + 415 * same8(t,"typed",0)
+    let part7 = 416 * same8(t,"call_limit",0) + 417 * same8(t,"cli_length",0) + 418 * same8(t,"ensure",0) + 419 * same8(t,"header",0) + 420 * same8(t,"linked",0) + 421 * same8(t,"pe_api",0) + 422 * same8(t,"primitives",0) + 423 * same8(t,"declared",0)
+    let part8 = 424 * same8(t,"initial",0) + 425 * same8(t,"internal",0) + 426 * same8(t,"mark",0) + 427 * same8(t,"mismatch",0) + 428 * same8(t,"pointer",0) + 429 * same8(t,"sel_calculate",0) + 430 * same8(t,"sel_expr_last",0) + 431 * same8(t,"sel_expr_more",0)
+    let part9 = 432 * same8(t,"sel_parameter",0) + 433 * same8(t,"sel_pick",0) + 434 * same8(t,"args",0) + 435 * same8(t,"check",0) + 436 * same8(t,"checked_read",0) + 437 * same8(t,"cli_count",0) + 438 * same8(t,"dot8_call",0) + 439 * same8(t,"found",0)
+    part0 + part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8 + part9
 
 fn carry(next,out)
     next * 1048576 + out
 
-fn emit_alias(id,out)
-    let a = send(out,81)
-    let b = send(out+1,90)
-    let c = send(out+2,alias_head(id))
-    let d = send(out+3,48+id%10)
-    out+4
-
-fn alias_head(id)
-    if id<100
-        48+id/10
+fn alias_digit(n)
+    if n<10
+        48+n
     else
-        65+(id-100)/10
+        65+n-10
+
+fn alias_digit_byte(c)
+    (c>=48 && c<=57) || (c>=65 && c<=90)
+
+fn reserved_alias(t: [byte])
+    if len(t)>=2 && at(t,0)==81
+        if at(t,1)==90
+            1
+        else
+            if len(t)==3
+                alias_digit_byte(at(t,1))*alias_digit_byte(at(t,2))
+            else
+                0
+    else
+        0
+
+fn emit_alias(id,out)
+    let a=send(out,81)
+    let b=send(out+1,alias_digit(id/36))
+    let c=send(out+2,alias_digit(id%36))
+    out+3
 
 fn replace_word(data: [byte], i, out)
     let end = token_end(data,i,64)
     let token = slice(data,i,end-i)
-    if len(token) >= 2 && at(token,0) == 81 && at(token,1) == 90
+    if reserved_alias(token)
         fail "reserved bootstrap alias"
     else
         let id = alias_id(token)
         if id == 0
             carry(end,copy8(out,token))
         else
-            if id > 359
+            if id > 439
                 fail "bootstrap alias overflow"
             else
                 carry(end,emit_alias(id,out))

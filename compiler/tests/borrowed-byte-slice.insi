@@ -1,0 +1,39 @@
+// Checked byte subviews retain the declared caller origin, even after
+// repeated temporary arena allocations and across terminal branches.
+fn crop(data: [byte],left,count) -> [byte] scoped data
+    let temporary=for i in 0..256
+        i
+    slice(data,left,count)
+
+fn nested(data: [byte],n) -> [byte] scoped data
+    let alias=data
+    crop(slice(alias,1,4),1,2)
+
+fn branch(data: [byte],other: [byte],choose) -> [byte] scoped data
+    if choose
+        slice(data,0,len(other))
+    else
+        let alias=data
+        slice(slice(alias,1,len(alias)-1),0,1)
+
+fn empty(data: [byte]) -> [byte] scoped data
+    slice(data,len(data),0)
+
+fn observe(data: [byte],n) -> int scoped
+    let part=crop(data,1,1)
+    at(part,0)
+
+fn main(n)
+    let root="XABCDY"
+    let direct=crop(root,1,4)
+    let chained=nested(root,n)
+    let left=branch(root,"z",1)
+    let right=branch(root,"unused",0)
+    let zero=empty(root)
+    let total=for i in 0..1024 with acc=0
+        acc+observe(root,i)
+    if len(direct)==4 && at(direct,0)==65 && at(direct,3)==68 && len(chained)==2 && at(chained,0)==66 && at(chained,1)==67 && at(left,0)==88 && at(right,0)==65 && len(zero)==0 && total==66560
+        let sent=send(0,65)
+        1
+    else
+        fail "Borrowed byte subview mismatch."

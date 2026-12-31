@@ -62,11 +62,14 @@ slash and dot boundaries. The original `pack.insi` behavior is unchanged.
 Packing preserves declarations and requires no runtime support in the
 resulting executable. Tests compare complete host and generated target
 binaries against the original packer whenever its output fits.
-The shortener is exclusive to trusted compiler bootstrap modules. It maps 250
-selected internal identifier spellings to distinct fixed-width aliases
-(`QZ01` through `QZ99`, then `QZA0` through `QZZ9`), rejects
-input identifiers with the reserved QZ prefix, and preserves all other word
-tokens, quoted bytes and comments. It rejects overlong words and unterminated
+The shortener is exclusive to trusted compiler bootstrap modules. It maps 439
+selected internal identifier spellings to distinct three-character aliases:
+`Q` followed by the two uppercase base36 digits of the fixed dictionary index.
+It rejects raw input identifiers in that exact three-character namespace and
+also the historical `QZ` prefix; the old four-character spellings are not
+accepted as raw input. All other word tokens, quoted bytes and comments are
+preserved. This reservation is internal to source assembly, not program
+syntax or the portable compiler's ordinary identifier namespace. It rejects overlong words and unterminated
 literals without output. The ordinary packer and compact packer remain
 unchanged for general callers. Compiler sources are not edited. Tests compare
 complete host and generated target bytes before and after shortening.
@@ -75,8 +78,11 @@ wide native-host generator from the verified frozen bootstrap.
 An explicit `--wide` option increases only the aggregate limit to 1 MiB;
 compile that output with the [native stage-zero cross-compiler](../server/README.md),
 not a portable seed.
-The final packed source sizes are 62,682 bytes for Linux x64, 63,188 bytes
-for ARM64 and 65,230 bytes for Windows x64; these change as source evolves.
+The final wide-server source sizes are 75,226 bytes for Linux x64, 62,627
+bytes for ARM64 and 74,134 bytes for Windows x64 at this revision; these
+change as source evolves. The packed portable compiler sources remain below
+65,536 bytes on all seven targets, without changing the admitted source
+limit for user programs.
 
 For explicit module names, direct imports and private functions, use the
 [bounded namespace resolver](../modules/README.md) on the bundled sources
