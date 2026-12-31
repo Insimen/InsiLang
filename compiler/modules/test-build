@@ -22,13 +22,15 @@ printf '\176' | './my grade' | cmp - <(printf '\007\010')
 "$build" -o 'same' -- "${args[@]}"; cmp 'my grade' same
 "$build" --target wasi -o 'grade.wasm' "${args[@]}"
 printf '\000asm\001\000\000\000' | cmp - <(head -c 8 grade.wasm)
-node --no-warnings -e '
+run_wasi() {
+    node --no-warnings -e '
 const { WASI }=require("node:wasi"),fs=require("node:fs");
 (async()=>{const w=new WASI({version:"preview1",returnOnExit:true});
 const m=await WebAssembly.compile(fs.readFileSync(process.argv[1]));
 const i=await WebAssembly.instantiate(m,{wasi_snapshot_preview1:w.wasiImport});
-process.exitCode=w.start(i);})().catch(e=>{console.error(e);process.exitCode=1;});' \
-    grade.wasm < <(printf '\052') | cmp - <(printf '\000\055')
+process.exitCode=w.start(i);})().catch(e=>{console.error(e);process.exitCode=1;});' "$1"
+}
+run_wasi grade.wasm < <(printf '\052') | cmp - <(printf '\000\055')
 # Type annotations and boolean casts must survive module lowering.
 printf '%b' 'module flags\nexport fn enabled(n: int) -> bool\n    bool(n)' > flags.insi
 printf '%b' 'module app\nuse flags\nfn main(n)\n    if flags.enabled(1) && true\n        let sent = send(0, int(true))\n        1\n    else\n        fail "wrong flag"' > flags-app.insi
@@ -65,6 +67,18 @@ reject 'branch-move-bad.insi:6: compiler error E23' -o invalid-branch-move -- br
 printf '%s\n' 'module app' 'fn main(n)' '    let a=[65]' '    let size=len(a)' '    let first=at(a,size-1)' '    let b=move a' '    let sent=send(0,at(b,0))' '    1' > observe-app.insi
 "$build" -o observe-move -- observe-app.insi
 ./observe-move </dev/null | cmp - <(printf A)
+
+# Selected multi-vector contracts survive separate module lowering,
+# and the original escape diagnostic remains mapped to the declaration.
+borrow="$root/compiler/tests/multi-borrow-modules"
+"$build" -o multi-borrow -- "$borrow/observe.insi" "$borrow/app.insi"
+./multi-borrow </dev/null | cmp - <(printf A)
+"$build" --target wasi -o multi-borrow.wasm -- "$borrow/observe.insi" "$borrow/app.insi"
+run_wasi multi-borrow.wasm </dev/null | cmp - <(printf A)
+for target in linux-x64 wasi; do
+    reject 'escape.insi:3: compiler error E23' --target "$target" -o invalid-borrow -- "$borrow/escape.insi" "$borrow/bad-app.insi"
+    [[ ! -e invalid-borrow ]]
+done
 
 # Original source LINE for a compiler type error, not a guessed column.
 printf '%b' 'module lib\r\n// comment\r\n\r\nexport fn value(n)\r\n    // body comment\r\n    "abc" + n' > 'my lib.insi'

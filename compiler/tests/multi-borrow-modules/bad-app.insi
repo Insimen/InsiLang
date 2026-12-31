@@ -1,0 +1,5 @@
+module app
+use escape
+fn main(n)
+    let a=[1]
+    escape.bad(a,a)

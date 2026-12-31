@@ -407,32 +407,45 @@ fn main(n)
     at(b, 0) + observed
 ```
 
-A function may instead name exactly one parameter with `borrow from`:
+A function may instead explicitly name the parameter with `borrow from`:
 
 ```insi
 fn score(i, values: [int]) -> int borrow from values
     at(values,i)
 ```
 
-All uses of the selected parameter must be direct first arguments to
-`len` or `at`, or the selected argument of a previously verified borrow
+All uses of each selected parameter must be direct first arguments to
+`len` or `at`, or a selected argument of a previously verified borrow
 function. This applies to all branches, match arms and loop operands.
 Grouping, aliasing, moving, passing it elsewhere or relying upon a
 recursive/forward contract is rejected. The declaration is fully checked
-before other functions can use its proof. Only a bare caller local in the
+before other functions can use its proof. Only a bare caller local in a
 selected argument retains its ownership. Other arguments are evaluated
 normally and can invalidate that same vector's ownership before or after
 the selected argument. The names `borrow`, `from` and `scoped` remain
 available as ordinary names where they are not contextual qualifiers.
 
-The selected parameter must be `[int]` and the result must be `int`.
-`borrow` without `from` still selects the first parameter. Exactly one
-parameter is selected; the suffix is mutually exclusive with `owned`. A plain `borrow` declaration does not grant
+Each selected parameter must be `[int]` and the result must be `int`.
+`borrow` without `from` still selects the first parameter. An explicit
+comma-separated list selects two or more distinct parameter names (up
+to eight), without changing either single-parameter spelling:
+
+```insi
+fn dot(left: [int], right: [int], i) -> int borrow from left,right
+    at(left,i)*at(right,i)
+```
+
+Both selected arguments must satisfy the same read-only proof on every
+body path. Two fresh vectors, or a single vector passed to multiple verified
+selected positions, remain eligible for later checked moves. Any ordinary
+argument that refers to the same local invalidates eligibility as before,
+irrespective of argument order. Duplicate names, unknown names and selected
+nonvector parameters are rejected. The suffix is mutually exclusive with `owned`. A plain `borrow` declaration does not grant
 scoped server-call permission, caller-origin results, mutable access, general
 lifetime inference, or individual arena reclamation.
 
 The optional exact spellings `borrow scoped` and `borrow from values scoped`
-combine the selected read-only vector contract with the temporary-arena
+(including explicit comma-separated lists) combine the selected read-only vector contract with the temporary-arena
 contract:
 
 ```insi

@@ -1,0 +1,10 @@
+module app
+use observe
+fn main(n)
+    let a=[30]
+    let b=[35]
+    let score=observe.score(a,0,b)
+    let c=move a
+    let d=move b
+    let sent=send(0,score+at(c,0)+at(d,0)-65)
+    1
