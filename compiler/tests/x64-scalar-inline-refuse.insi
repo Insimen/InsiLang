@@ -1,0 +1,17 @@
+fn anchor(n)
+    n
+
+fn choose(a,b)
+    if a<b
+        a+1
+    else
+        a+2
+
+fn argument(v)
+    if v==2
+        fail "Argument failed."
+    else
+        send(0,65)
+
+fn main(n)
+    choose(argument(1),argument(2))

@@ -105,3 +105,53 @@ for mode in 0 1 2; do
     test "$rc" -eq 2 && test ! -s "$work/arithmetic-rejected"
 done
 printf '%s\n' 'PASS: direct immutable operand arithmetic, exact signed values and overflow withholding.'
+
+# Selected-only scalar arithmetic, including nonselected overflow and
+# original evaluation order; these fixtures also run on ordinary WASI.
+cat "$root/stdlib/native/"{io,binary}.insi "$here/x64-scalar-select.insi" | "${compile[@]}" > "$work/select"
+select_input() {
+    printf "\\$(printf '%03o' "$1")"
+    printf '%b' "$2" "$3" "$4"
+}
+three='\000\000\000\000\000\000\000\003'
+five='\000\000\000\000\000\000\000\005'
+seven='\000\000\000\000\000\000\000\007'
+zero='\000\000\000\000\000\000\000\000'
+one='\000\000\000\000\000\000\000\001'
+huge='\033\301\155\147\116\310\000\000'
+select_expected=(24 -1 9 3 16 8 '10,3' 56 15)
+for mode in "${!select_expected[@]}"; do
+    select_input "$mode" "$three" "$five" "$seven" |
+        run "$work/select" | cmp - <(printf 'A%s' "${select_expected[$mode]}")
+done
+select_input 0 "$zero" "$one" "$huge" | run "$work/select" | cmp - <(printf A6000000000000000000)
+rc=0
+select_input 0 "$one" "$zero" "$huge" | run "$work/select" > "$work/select-rejected" 2> "$work/select-error" || rc=$?
+test "$rc" -eq 2 && test ! -s "$work/select-rejected"
+for fixture in args nested refuse; do
+    cat "$root/stdlib/native/io.insi" "$here/x64-scalar-inline-$fixture.insi" | "${compile[@]}" > "$work/inline-$fixture"
+done
+run "$work/inline-args" </dev/null | cmp - <(printf '20,12345678')
+run "$work/inline-nested" </dev/null | cmp - <(printf '3,1234')
+rc=0
+run "$work/inline-refuse" </dev/null > "$work/inline-rejected" 2> "$work/inline-error" || rc=$?
+test "$rc" -eq 2 && test ! -s "$work/inline-rejected"
+grep -Fq 'Argument failed.' "$work/inline-error"
+printf '%s\n' 'PASS: selected-only checked scalar arithmetic, ordered arguments, nested calls and refusal.'
+
+# The portable Linux x64 ABI has exact physical stack and logical call
+# limits. The candidate must admit the final legal call and refuse the next.
+if [[ -z $runner && $(uname -s) == Linux && $(uname -m) == x86_64 ]]; then
+    for fixture in fuel stack; do
+        "${compile[@]}" < "$here/x64-scalar-inline-$fixture.insi" > "$work/inline-$fixture"
+    done
+    printf '\003\377\373\376' | run "$work/inline-fuel" | cmp - <(printf AB)
+    rc=0
+    printf '\003\377\373\377' | run "$work/inline-fuel" > "$work/fuel-rejected" 2> "$work/fuel-error" || rc=$?
+    test "$rc" -eq 2 && test ! -s "$work/fuel-rejected"
+    printf '\252\247' | run "$work/inline-stack" | cmp - <(printf AB)
+    rc=0
+    printf '\252\250' | run "$work/inline-stack" > "$work/stack-rejected" 2> "$work/stack-error" || rc=$?
+    test "$rc" -eq 2 && test ! -s "$work/stack-rejected"
+    printf '%s\n' 'PASS: exact Linux x64 logical call and stack floor boundaries.'
+fi

@@ -11,7 +11,7 @@ fn function_start(slot, signature)
     let address = get(2)
     let drop = put(80,internal(slot) * (signature / 281474976710656))
     let head = prologue(address)
-    let saved = sel_begin(signature, head)
+    let saved = sel_begin(slot, signature, head)
     address
 
 fn function_end(slot)
@@ -232,6 +232,16 @@ fn internal(slot)
     (slot > 128) * (keyword(get(slot)) != 1852399981)
 
 fn user_call(slot, signature)
+    if get(118)==1 && slot>128 && get(slot+2)>0
+        let record=sel_find(slot,get(48004))
+        if record && signature==get(slot+1)
+            sel_inline(record,signature/281474976710656)
+        else
+            direct_user_call(slot,signature)
+    else
+        direct_user_call(slot,signature)
+
+fn direct_user_call(slot,signature)
     let site = byte(232)
     let next = emit(0, 4)
     if internal(slot)
@@ -241,7 +251,11 @@ fn user_call(slot, signature)
         site
 
 fn patch_call_at(site, address)
-    target(site, address)
+    // Zero denotes an already emitted, known scalar inline site only.
+    if site==0 && get(118)==1
+        get(2)
+    else
+        target(site,address)
 
 fn builtin_call(id)
     if id>=602
@@ -728,11 +742,12 @@ fn xsame(n)
 // terminal arms with the same checked arithmetic tree and one differing
 // leaf. Anything outside that grammar keeps its original emitted body.
 // Native-only scratch in the WASI literal-span region; no guest memory.
-fn sel_begin(sig,head)
+fn sel_begin(slot,sig,head)
     if get(118)==1
         let count=sig/281474976710656
         let start=put(48000,get(1)*(sig==count*281474976710656))
         let body=put(48001,head)
+        let current=put(48003,slot)
         put(48002,get(4))
     else
         head
@@ -904,6 +919,7 @@ fn sel_match(a,b,cmp,yes,no_record)
         let z=yes/4294967296%1024!=no/4294967296%1024
         let equal_ops=(yes/1024%64==no/1024%64)*(yes/67108864%64==no/67108864%64)
         if equal_ops && x+y+z==1
+            let cached=sel_cache(a,b,cmp,yes,no,x+2*y+3*z)
             sel_emit(a,b,cmp,yes,no,x+2*y+3*z)
         else
             get(2)
@@ -914,7 +930,12 @@ fn sel_load(code)
     if code<=512
         constant(code-257)
     else
-        read_slot(code-512,get(6))
+        if get(48005)
+            // R10 snapshots the exact argument stack before body pushes.
+            let clear=put(12,0)
+            four(73,139,66,(get(48005)-code+512)*8)
+        else
+            read_slot(code-512,get(6))
 
 fn sel_pick(expr,which)
     if which==1
@@ -931,6 +952,12 @@ fn sel_emit(a,b,cmp,yes,no,which)
     let back=put(2,get(48001))
     let clear=put(12,0)
     let saved=put(82,0)
+    let emitted=sel_lower(a,b,cmp,yes,no,which)
+    let clean=put(12,0)
+    let done=put(82,0)
+    return_value(0)
+
+fn sel_lower(a,b,cmp,yes,no,which)
     let left=sel_load(a)
     let remember=three(72,137,194)
     let right=sel_load(b)
@@ -941,10 +968,7 @@ fn sel_emit(a,b,cmp,yes,no,which)
     let no_value=sel_load(sel_pick(no,which))
     let nreg=three(73,137,192)
     let chosen=four(77,15,condition_code(cmp)-80,193)
-    let result=sel_calculate(yes,which)
-    let clean=put(12,0)
-    let done=put(82,0)
-    return_value(0)
+    sel_calculate(yes,which)
 
 fn sel_operand(expr,which,part)
     if which==part
@@ -975,3 +999,50 @@ fn sel_calculate(expr,which)
                 first
     else
         a
+
+// Bounded cache of fully validated scalar bodies. A full cache, a forward
+// call, external/first function, or unrecognized body always uses CALL.
+fn sel_cache(a,b,cmp,yes,no,which)
+    let count=get(48004)
+    let slot=get(48003)
+    if count<16 && slot>128 && internal(slot)
+        let record=48100+count*7
+        let id=put(record,slot)
+        let left=put(record+1,a)
+        let right=put(record+2,b)
+        let op=put(record+3,cmp)
+        let y=put(record+4,yes)
+        let n=put(record+5,no)
+        let leaf=put(record+6,which)
+        put(48004,count+1)
+    else
+        0
+
+fn sel_find(slot,count)
+    if count
+        let record=48100+(count-1)*7
+        if get(record)==slot
+            record
+        else
+            sel_find(slot,count-1)
+    else
+        0
+
+fn sel_inline(record,count)
+    // Arguments are already evaluated and pushed, exactly as for CALL.
+    // The original CALL would push eight bytes before its floor check.
+    let virtual_entry=four(72,141,68,36)
+    let same=byte(248)
+    let compare=three(76,57,232)
+    let bounded=jump_on(130)
+    let charged=call_limit(0)
+    let snapshot=three(73,137,226)
+    let active=put(48005,count)
+    let clean=put(12,0)
+    let pushed=put(82,0)
+    let result=sel_lower(get(record+1),get(record+2),get(record+3),get(record+4),get(record+5),get(record+6))
+    let cleanup=four(72,131,196,count*8)
+    let off=put(48005,0)
+    let clear=put(12,0)
+    let done=put(82,0)
+    0

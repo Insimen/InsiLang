@@ -1,0 +1,19 @@
+fn anchor(n)
+    n
+
+fn select(a,b,c,d,e,f,g,h)
+    if a<b
+        c*d+h
+    else
+        c*d+g
+
+fn effect(value)
+    let old=get(500)
+    let mark=put(500,old*10+value)
+    value
+
+fn main(n)
+    let begin=put(500,0)
+    let result=select(effect(1),effect(2),effect(3),effect(4),effect(5),effect(6),effect(7),effect(8))
+    let end=write_int(0,result)
+    write_int(write_byte(end,44),get(500))

@@ -1,0 +1,21 @@
+fn anchor(n)
+    n
+fn leaf(a,b)
+    if a<b
+        a+1
+    else
+        a+2
+
+fn chunk(n)
+    for i in 0..n with s=0
+        leaf(s,0)
+
+fn main(n)
+    let buffered=send(0,65)
+    let blocks=read(0)*256+read(1)
+    let tail=read(2)*256+read(3)
+    let total=for i in 0..blocks with s=0
+        s+chunk(65536)
+    let end=total+chunk(tail)
+    let output=send(1,66+(end<0))
+    2

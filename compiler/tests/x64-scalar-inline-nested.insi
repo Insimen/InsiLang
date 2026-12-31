@@ -1,0 +1,19 @@
+fn anchor(n)
+    n
+
+fn choose(a,b)
+    if a<b
+        a+1
+    else
+        a+2
+
+fn effect(v)
+    let old=get(500)
+    let saved=put(500,old*10+v)
+    v
+
+fn main(n)
+    let start=put(500,0)
+    let result=choose(choose(effect(1),effect(2)),choose(effect(3),effect(4)))
+    let end=write_int(0,result)
+    write_int(write_byte(end,44),get(500))

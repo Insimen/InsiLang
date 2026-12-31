@@ -727,3 +727,17 @@ every signed overflow check intact. The original function entry, actual
 call and return, frame, stack floor and call-fuel decrement are retained.
 No extra memory or runtime allocations are introduced. Other portable
 targets continue their ordinary lowering.
+
+A second portable Linux x64 lowering may inline an earlier fully checked
+internal scalar selection body. A fixed sixteen-entry compiler-only cache
+stores its descriptor; calls outside that cache or before the declaration
+keep the ordinary call. The caller still evaluates and pushes every
+argument in order. At the inline site the generated check compares the
+virtual call-entry stack pointer (current RSP minus the return-address
+width) to the original stack floor, then charges the original logical
+call budget exactly once. The original callee's checked arithmetic is
+lowered against a stable snapshot of the argument stack; only caller-save
+registers are used. Argument cleanup is exactly the original RET width.
+Forward, recursive, external, first-function and unsupported calls retain
+their ordinary ABI and emitted path. A full optimizer cache never rejects
+a source program or changes resource limits.
