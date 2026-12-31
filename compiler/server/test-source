@@ -369,8 +369,10 @@ cli_args_gate() {
     local reader errors memory emitter input expected actual
     local -a empty_args random_args
     mkdir -p "$area/artifacts"
-    # Compare outputs without argument primitives to byte digests recorded
-    # from the verified compiler before the CLI feature was introduced.
+    # Keep the original pre-CLI digests. The current Linux x64 emitter
+    # deliberately lowers the adjacent checked +1 as ADD immediate rather
+    # than PUSH/MOV/POP/ADD; the no-argv entry and behavior stay unchanged.
+    # All other historical format digests must remain exact.
     for target in insic-linux-x64 insic-arm64 insic.exe libinsi.so insic-macos.o insic-ios.o insic.wasm; do
         "$root/compiler/build-source" "$target" "$ic" > "$area/unit"
         "$ic" < "$area/unit" > "$area/emitter-$target"
@@ -384,8 +386,25 @@ cli_args_gate() {
             done
         fi
     done
-    (cd "$area/artifacts"; sha256sum --check --strict "$root/compiler/tests/cli-args-legacy.sha256")
+    cmp <(grep -v '  insic-linux-x64$' "$root/compiler/tests/cli-args-legacy.sha256") \
+        <(grep -v '  insic-linux-x64$' "$root/compiler/tests/cli-args-current.sha256")
+    (cd "$area/artifacts"; sha256sum --check --strict "$root/compiler/tests/cli-args-current.sha256")
     emitter=$area/emitter-insic-linux-x64
+    # Independently pinned unchanged no-argv source: both the prior
+    # compiler and current optimizer emit these exact bytes.
+    "$emitter" < "$root/compiler/tests/cli-args-noopt.insi" > "$area/noopt"
+    printf '%s  %s\n' 79664577f00fcc62d18fc6890323edb9e53921923a3381a8f4fd574ec7c18c00 "$area/noopt" | sha256sum --check --strict
+    local guest entry
+    for guest in "$area/artifacts/insic-linux-x64" "$area/noopt"; do
+        # ELF entry is the unchanged stdin runtime at 0x400100, not the
+        # appended opt-in argv shim. OS arguments must remain ignored.
+        read -r entry < <(od -An -N8 -j24 -tu8 "$guest")
+        [[ $entry == 4194560 ]]
+        chmod 700 "$guest"
+        "$guest" </dev/null | cmp - <(printf A)
+        "$guest" 'ignored argument' '' </dev/null | cmp - <(printf A)
+    done
+    printf '%s\n' 'PASS: historical unaffected formats, current checked Linux lowering and unchanged no-argv entry/output.'
     reader=$area/reader; errors=$area/errors; memory=$area/memory
     cat "$root/stdlib/native/io.insi" "$root/compiler/tests/cli-args.insi" | "$emitter" > "$reader"
     "$emitter" < "$root/compiler/tests/cli-args-errors.insi" > "$errors"
@@ -476,7 +495,7 @@ cli_args_gate() {
     "$root/compiler/modules/build" --package "$area/package/wasi.package" --locked "$area/package/wasi.lock" -o "$area/package/program.wasm"
     cli_wasi "$area/package/program.wasm" Z </dev/null | cmp - <(printf '21Z')
     cli_file_labels_gate "$area/file-labels" "$emitter" "$area/emitter-insic.wasm"
-    printf '%s\n' 'PASS: 28 real argv cases, 15 runtime refusals, 5 arity/type refusals, 21 guest-memory checks, 7 unchanged legacy target artifacts and 15 unsupported-target refusals.'
+    printf '%s\n' 'PASS: 28 real argv cases, 15 runtime refusals, 5 arity/type refusals, 21 guest-memory checks, 7 verified no-argv target artifacts and 15 unsupported-target refusals.'
     printf '%s\n' 'PASS: locked native and WASI argv packages, exact real host output.'
 }
 if [[ $(uname -sm) == 'Linux x86_64' ]]; then
