@@ -4,8 +4,9 @@ import base64
 import hashlib
 import random
 import re
-import subprocess
 import sys
+sys.dont_write_bytecode = True
+from wasi_batch import invoke_cases, oracle_command
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 KEY = b"dGhlIHNhbXBsZSBub25jZQ=="
@@ -138,19 +139,32 @@ def cases(policy, full):
         yield request(policy, base+[b"X-Large: "+b"x"*(size-overhead)])
 
 def main():
-    runner = sys.argv[1:-2]
-    drivers = sys.argv[-2:]
-    good=bad=0
+    command, in_process = oracle_command(sys.argv[1:])
+    if len(command) < 2:
+        raise SystemExit("Supply both local upgrade drivers and optional runner arguments.")
+    runner = command[:-2]
+    drivers = command[-2:]
+    good=bad=checked=0
     for index,(policy,driver) in enumerate(zip(POLICIES,drivers)):
-        for req in dict.fromkeys(cases(policy,index==0)):
+        requests = list(dict.fromkeys(cases(policy,index==0)))
+        actual = invoke_cases(runner+[driver], requests, in_process=in_process)
+        count=0
+        for label,(req,result) in enumerate(zip(requests,actual)):
             expected=oracle(req,policy)
-            result=subprocess.run(runner+[driver],input=req,capture_output=True,timeout=15)
             if expected is None:
-                assert result.returncode == 2 and result.stdout == b"", (req,result)
+                if (result.returncode,result.stdout,result.stderr) != (2,b"",b"Invalid WebSocket upgrade.\n"):
+                    raise AssertionError((index,label,req,result))
                 bad+=1
             else:
-                assert result.returncode == 0 and result.stdout == expected, (req,result,expected)
+                if (result.returncode,result.stdout,result.stderr) != (0,expected,b""):
+                    raise AssertionError((index,label,req,result,expected))
                 good+=1
+            count+=1
+        if count != len(requests):
+            raise AssertionError(("Incomplete upgrade policy oracle.",index,count,len(requests)))
+        checked+=count
+    if (good,bad,checked) != (59,420,479):
+        raise AssertionError(("Unexpected upgrade corpus totals.",good,bad,checked))
     print(f"PASS: {good} exact opening accept values and {bad} fail-closed request refusals.")
 
 if __name__=="__main__":
