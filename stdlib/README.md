@@ -55,6 +55,7 @@ by your program, then append a single `main`.
 | [Online perceptron training](ai/learning.md) | `ai/learning.insi` |
 | [Fixed-point scientific functions](math/scientific.md) | `math/decay.insi`, `math/scientific.insi` |
 | [Decimal roots and division](math/precision.md) | `native/io.insi`, `math/precision.insi` |
+| [Checked signed ratios and rounding](math/ratio.md) | `math/ratio.insi` |
 
 The [AI examples](../examples/ai/README.md) use `native/io.insi` to print
 their results. The older single-file compiler can bootstrap the modular
