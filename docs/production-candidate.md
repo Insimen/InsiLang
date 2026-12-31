@@ -4,7 +4,13 @@
 command-line program. This is a runnable, versioned installation contract,
 not a generally available release or a support promise for the whole
 language. Its identity is `linux-x86_64-portable-v21`.
-The version names this interface and manifest, not a language-wide ABI. Version 19 pins nonescaping scalar vector observations, terminal-branch moves, and the existing scoped provenance contract. Versions 1 through 18 remain available at their earlier pinned source revisions; install each version into a separate prefix if needed.
+The version names this interface and manifest, not a language-wide ABI.
+Version 21 pins restricted read-only integer-vector call borrows. It also
+includes the explicit owned-return contract from v20, nonescaping scalar
+observations from v19, terminal-branch moves and scoped provenance from
+earlier versions. These are scoped contracts, not a general borrow checker.
+Versions 1 through 20 remain available at their earlier pinned source
+revisions; install each version into a separate prefix if needed.
 
 ## Install and run
 

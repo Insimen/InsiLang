@@ -1,0 +1,29 @@
+// Append to the existing graph planner helpers (renamed entry).
+// Internal records: module count, existing stable topological order,
+// module name and direct dependency bitmap for each manifest index.
+fn dr_graph_bit(index)
+    for i in 0..index with bit=1
+        bit*2
+
+fn dr_graph_mask(m)
+    for dep in 1..get(1)+1 with mask=0
+        mask + get(graph_edge(m,dep))*dr_graph_bit(dep-1)
+
+fn dr_graph_row(m,out)
+    let name = write_bytes(out,graph_view(get(32+m)))
+    let mask = write_int(write_byte(name,32),dr_graph_mask(m))
+    write_lf(mask)
+
+fn main(n)
+    let size = put(0,n)
+    let scanned = graph_scan(0)
+    if get(3)==0
+        graph_stop(23,n)
+    else
+        let edges = graph_scan(1)
+        let count = write_lf(write_int(0,get(1)))
+        // Use the build planner's actual selection/validation routine.
+        let order = for i in 0..get(1) with out=count
+            graph_output(i,out)
+        for m in 1..get(1)+1 with out=order
+            dr_graph_row(m,out)

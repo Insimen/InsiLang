@@ -1,0 +1,110 @@
+# Local package dependencies
+
+Inspect the direct module graph and stable build order of an explicit InsiLang
+package without building or executing its program:
+
+```sh
+tools/dependencies/insi-deps examples/modules/package/insi.package
+tools/dependencies/insi-deps --json examples/modules/package/insi.package
+```
+
+The default `--text` output is for people:
+
+```text
+Target: linux-x64
+Entry: app.insi
+Direct package dependencies (manifest order):
+  number (number.insi): (none)
+  app (app.insi): number
+Build order:
+  1. number (number.insi)
+  2. app (app.insi)
+```
+
+Use `--json` for other developer tools. The same example produces this object
+(the actual output is one line followed by a newline):
+
+```json
+{
+  "format": 1,
+  "scope": "direct-package-dependencies",
+  "target": "linux-x64",
+  "entry": "app.insi",
+  "modules": [
+    {"name": "number", "path": "number.insi", "dependsOn": []},
+    {"name": "app", "path": "app.insi", "dependsOn": ["number"]}
+  ],
+  "order": ["number", "app"]
+}
+```
+
+Module records appear in manifest order. `dependsOn` lists only each module's
+explicit direct `use` dependencies, also in manifest order, not a transitive
+closure or the textual order of the use directives. The `order` array applies
+the compiler's existing stable topological planner: choose the first ready
+module in manifest order; always emit the application entry last.
+The entry is the relative path to the file declaring `module app`.
+No absolute paths, timestamps, machine-specific file names or temporary
+directory names appear on successful output. Moving an unchanged package
+does not change its report.
+
+## Scope and admission
+
+This is a graph outline, not a complete compile or a type check. The actual
+manifest parser and module graph planner are used, including the existing
+checks for missing, duplicate, self and application imports, duplicate module
+names and cycles. Each file must contain exactly one module, beginning with
+its module declaration after optional blank/comment lines; only the entry may
+declare `app`. The role check and graph scan do not validate function bodies,
+generic specialization, declaration visibility or type correctness. A graph
+can be valid while a build fails. For verified semantic and target compilation,
+use [the existing package build command](../../compiler/modules/README.md#local-package-and-optional-lock).
+This report neither reads nor writes package locks or caches.
+
+The host is Linux x86-64 with Bash and GNU coreutils. The manifest may select
+any target admitted by the checkout's package parser. This graph-only tool
+does not enumerate targets or require the selected target's compiler,
+linker or runtime. The launcher verifies the checkout's native
+compiler seed and builds only trusted worker programs: the existing manifest
+parser, an explicit file-role check backed by the graph lexer, the graph
+reporter using the existing graph planner, and the report renderer.
+The package files are scanned as data, not compiled into executable programs.
+No code or scripts from package contents are executed. There is no network,
+registry, dependency downloading, filesystem discovery or implicit package
+search.
+
+The launcher reads one bounded snapshot of the manifest and each source
+explicitly listed there. Paths use the existing manifest grammar (relative
+ASCII paths ending in `.insi`, at most 192 bytes); absolute paths, parent
+traversal, symbolic-link components, newline path aliases and missing files
+are refused. The manifest is limited to 16 KiB; the report admits at most
+16 modules, names up to 48 ASCII characters and a combined 64 KiB source
+bundle, including separators inserted at file boundaries, just as the
+graph planner does. All successful outputs are deterministic for the same
+snapshots. Snapshotting is per file, not an atomic multi-file transaction;
+use a trusted, stable local checkout.
+
+Exit 0 means a report was produced; malformed manifests, inadmissible file
+roles, invalid graphs, oversized inputs and other refusals return exit 2
+with diagnostics on standard error and no partial report on standard output.
+Graph diagnostics retain their `MOD` code and byte offset in the combined
+manifest-order source bundle. For full original-source diagnostics, run
+the normal build. The report command does not edit source files, manifests,
+locks, caches or package directories. Only private temporary files are
+created and removed.
+
+## Direct verification
+
+```sh
+bash tools/dependencies/test.sh
+bash tools/dependencies/test.sh /path/to/trusted/wasi-runner
+```
+
+The native test uses a synthetic independent stable-order oracle for
+20 deterministic DAGs (including the maximum module count), native/WASI
+and ARM64 target examples, exact text and JSON, CRLF and missing final newline handling,
+relocation, manifest/file/graph rejection and unchanged package bytes.
+The optional WASI suite verifies the checkout's WASI compiler seed and
+compiles the same pure InsiLang workers; it tests exact report output
+and malformed internal record rejection. Python is used only in the
+synthetic tests.

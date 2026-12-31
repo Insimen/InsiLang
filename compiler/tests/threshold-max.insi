@@ -1,0 +1,9 @@
+fn main(n)
+    let source=bytes(0,n)
+    let guard=put(65533,91)
+    let status=threshold_bytes(source,0,n,0,1,65534)
+    if status!=1 || get(65533)!=91
+        fail "Threshold max range."
+    else
+        let a=write_byte(write_int(0,get(65534)),9)
+        write_lf(write_int(a,get(65535)))

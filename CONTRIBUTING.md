@@ -30,16 +30,23 @@ for a complete InsiLang source file. Exit 1 means formatting differs; exit 2
 means the input or operation was refused. See [formatter guidance](tools/format/README.md).
 
 Run the relevant checks described by the component's README and the
-[workflows](.github/workflows). Record the commit, architecture, runner,
-commands, results and any skipped tests. Distinguish cross-compilation
-from actual execution. Do not commit generated build outputs, credentials
-or production data.
+[workflow recipes](.github/workflows), directly on the applicable host.
+GitHub Actions is disabled for this repository; do not dispatch or rerun
+those workflows. For actual WASI execution, use the verification guide's
+`--require-wasi` option with an installed supported runtime.
+
+Record the exact commit, host architecture, runtime, commands, results
+and any skipped tests. Distinguish cross-compilation from actual
+execution. Do not commit generated build outputs, credentials or
+production data.
 
 ## Review
 
 Submit changes as a pull request. Maintainers review correctness,
 security, resource consumption, compatibility and licensing before merge.
-A successful CI run is not a guarantee of production readiness.
+The required Direct compiler verification status records the maintainer's
+direct checks for that commit. Passing these checks is not a guarantee of
+production readiness.
 
 Be respectful and keep discussions focused on the work. Do not disclose
 security vulnerabilities in public issues; see [SECURITY.md](SECURITY.md).

@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Read-only explicit package dependency report; trusted compiler workers only.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+usage() {
+    printf '%s\n' 'Usage: insi-deps [--text|--json] MANIFEST' \
+        'Linux x86-64 host. Reports direct dependencies and stable build order; no compilation of package bodies or writes to the package.'
+}
+die() { printf 'insi-deps: %s\n' "$*" >&2; exit 2; }
+mode=text
+case ${1:-} in
+    --help|-h) [[ $# == 1 ]] || die 'too many arguments'; usage; exit 0;;
+    --text|--json) mode=${1#--}; shift;;
+    -*) usage >&2; exit 2;;
+esac
+[[ $# == 1 && -n $1 ]] || die 'expected one manifest'
+[[ $(uname -sm) == 'Linux x86_64' ]] || die 'Linux x86-64 host required'
+path_text() { [[ $1 != *$'\n'* && $1 != *$'\r'* ]] || die 'line break in path'; }
+resolve_plain() {
+    local dest=$1 path=$2 logical physical
+    path_text "$path"
+    IFS= read -r -d '' logical < <(realpath -s -z -- "$path") || die 'cannot resolve input path'
+    IFS= read -r -d '' physical < <(realpath -e -z -- "$path") || die 'input path does not exist'
+    path_text "$logical"; path_text "$physical"
+    [[ $logical == "$physical" && -f $physical && -r $physical ]] || die "expected regular input without symlink traversal: $path"
+    printf -v "$dest" '%s' "$physical"
+}
+resolve_plain manifest "$1"
+package_dir=$(dirname -- "$manifest"); package_dir=${package_dir%/}
+path_text "${BASH_SOURCE[0]}"
+IFS= read -r -d '' driver < <(realpath -e -z -- "${BASH_SOURCE[0]}") || die 'cannot resolve trusted tool path'
+path_text "$driver"
+IFS= read -r -d '' root < <(realpath -e -z -- "$(dirname -- "$driver")/../..") || die 'cannot resolve checkout'
+path_text "$root"
+path_text "${TMPDIR:-/tmp}"
+IFS= read -r -d '' temporary_root < <(realpath -e -z -- "${TMPDIR:-/tmp}") || die 'cannot resolve temporary directory'
+path_text "$temporary_root"
+[[ -d $temporary_root ]] || die 'temporary root is not a directory'
+work=$(mktemp -d -- "${temporary_root%/}/.insi-deps.XXXXXXXX") || die 'cannot create private temporary directory'
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+snapshot() {
+    local from=$1 to=$2 max=$3
+    head -c "$((max+1))" -- "$from" > "$to" || die 'cannot read input snapshot'
+    (( $(wc -c < "$to") <= max )) || die "input exceeds limit: $from"
+}
+snapshot "$manifest" "$work/manifest" 16384
+
+# Execute only the verified native seed and trusted tool workers. This
+# builds the existing manifest and graph algorithms, not package sources.
+name=insic-linux-x64
+tr a-f A-F < "$root/compiler/seeds/$name.hex" | basenc --base16 --decode > "$work/insic" || die 'cannot decode compiler seed'
+expected=$(awk -v name="$name" '$2 == name {print $1}' "$root/compiler/seeds/SHA256SUMS") || die 'cannot read seed manifest'
+[[ $expected =~ ^[a-f0-9]{64}$ ]] || die 'missing or ambiguous compiler checksum'
+actual=$(sha256sum < "$work/insic") || die 'cannot hash compiler seed'
+[[ $actual == "$expected  -" ]] || die 'compiler seed checksum mismatch'
+chmod 700 "$work/insic"
+cp -- "$root/compiler/modules/graph.insi" "$work/graph-source"
+# Reuse the real graph functions with a trusted-only entry rename.
+# No edits to the locked compiler recipe or to user source.
+[[ $(grep -xc 'fn main(n)' "$work/graph-source") == 1 ]] || die 'graph entry recipe changed'
+sed 's/^fn main(n)$/fn graph_plan(n)/' "$work/graph-source" > "$work/graph-helpers"
+cat "$root/stdlib/native/io.insi" "$root/compiler/modules/package.insi" | timeout 30 "$work/insic" > "$work/plan-reader" || die 'cannot build package parser'
+for tool in role graph; do
+    cat "$root/stdlib/native/io.insi" "$work/graph-helpers" "$root/tools/dependencies/$tool.insi" | timeout 30 "$work/insic" > "$work/$tool" || die "cannot build $tool worker"
+done
+cat "$root/stdlib/native/"{io,utf8,utf8_text,web}.insi "$root/tools/dependencies/report.insi" | timeout 30 "$work/insic" > "$work/render" || die 'cannot build report renderer'
+chmod 700 "$work/"{plan-reader,role,graph,render}
+timeout 10 "$work/plan-reader" < "$work/manifest" > "$work/plan" || die 'package manifest rejected'
+target= total=0 count=0 entry_seen=0
+: > "$work/bundle"
+while IFS=' ' read -r key value extra; do
+    [[ -z $extra && -n $value ]] || die 'unexpected checked plan row'
+    case $key in
+        target)
+            # The manifest parser, not this graph-only tool, admits target
+            # names. Keep the normalized metadata bounded, not enumerated.
+            [[ -z $target && ${#value} -le 64 ]] || die 'unexpected package target'
+            target=$value;;
+        source|entry)
+            [[ -n $target && $entry_seen == 0 ]] || die 'unexpected source row'
+            ((count<16)) || die 'package exceeds 16-module limit'
+            resolve_plain source "$package_dir/$value"
+            [[ $source == "$package_dir/$value" ]] || die 'unexpected package source path'
+            snapshot "$source" "$work/part" 65536
+            module=$(timeout 10 "$work/role" < "$work/part") || die "expected one module in $value"
+            [[ $module =~ ^[A-Za-z_][A-Za-z0-9_]{0,47}$ ]] || die 'unexpected checked module name'
+            if [[ $key == entry ]]; then
+                [[ $module == app ]] || die 'entry must declare module app'
+                entry_seen=1
+            else
+                [[ $module != app ]] || die 'only entry may declare module app'
+            fi
+            # Match the build driver's exact inter-file newline separator.
+            if ((total>0)); then
+                last=$(tail -c 1 "$work/bundle" | od -An -tu1)
+                if ((last!=10)); then printf '\n' >> "$work/bundle"; total=$((total+1)); fi
+            fi
+            total=$((total+$(wc -c < "$work/part")))
+            ((total<=65536)) || die 'combined source exceeds 65536 bytes'
+            cat -- "$work/part" >> "$work/bundle"
+            count=$((count+1));;
+        *) die 'unexpected checked plan row';;
+    esac
+done < "$work/plan"
+[[ -n $target && $entry_seen == 1 && $count -gt 0 ]] || die 'missing package entry'
+timeout 10 "$work/graph" < "$work/bundle" > "$work/graph-report" || die 'dependency graph rejected'
+{ printf '%s\n' "$mode"; cat "$work/plan" "$work/graph-report"; } | timeout 10 "$work/render" > "$work/report" || die 'dependency report rejected'
+[[ -s $work/report ]] || die 'empty dependency report'
+cat -- "$work/report"

@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Verify ordinary Windows x64 cross-output on Linux, never run the PE files.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+build=$root/compiler/modules/build
+work=$(mktemp -d)
+trap 'chmod -R u+w "$work"; rm -rf -- "$work"' EXIT
+cd -- "$work"
+# Independently reproduce the existing Windows compiler using its portable
+# source recipe and the verified Linux x64 compiler seed.
+tr a-f A-F < "$root/compiler/seeds/insic-linux-x64.hex" | basenc --base16 --decode > seed
+grep -F '  insic-linux-x64' "$root/compiler/seeds/SHA256SUMS" | sed 's/insic-linux-x64$/seed/' | sha256sum -c --strict
+chmod 700 seed
+"$root/compiler/build-source" insic.exe ./seed > windows.insi
+./seed < windows.insi > generator
+chmod 700 generator
+./generator < windows.insi > insic.exe
+grep -F '  insic.exe' "$root/compiler/seeds/SHA256SUMS" | sha256sum -c --strict
+# A direct ordinary application and equivalent single-module package must
+# emit the same complete PE bytes, not merely matching headers.
+printf 'fn main(n)\n    let written=send(0,65)\n    1\n' > direct.insi
+./generator < direct.insi > direct.exe
+mkdir simple
+{ printf 'module app\n'; cat direct.insi; } > simple/app.insi
+printf 'format 1\ntarget windows-x64\nentry app.insi\n' > simple/insi.package
+"$build" --package simple/insi.package -o simple.exe
+cmp direct.exe simple.exe
+[[ $(stat -c '%a' simple.exe) == 600 ]]
+# Independent structural inspection with Python standard library, QA only.
+# Confirm ordinary PE signature, machine, deterministic timestamp, console
+# subsystem, section layout and entry address; no Windows runtime involved.
+python3 -I - simple.exe <<'PY'
+import pathlib, struct, sys
+b = pathlib.Path(sys.argv[1]).read_bytes()
+assert 4096 < len(b) <= 1048576 and b[:2] == b'MZ'
+p = struct.unpack_from('<I',b,0x3c)[0]
+assert p == 64 and b[p:p+4] == b'PE\0\0'
+machine, count, timestamp, syms, nsyms, optional_size, characteristics = struct.unpack_from('<HHIIIHH',b,p+4)
+assert (machine,count,timestamp,syms,nsyms,optional_size) == (0x8664,2,0,0,0,240)
+assert characteristics & 2 and not characteristics & 0x2000
+opt = p + 24
+assert struct.unpack_from('<H',b,opt)[0] == 0x20b  # PE32+
+entry, code_base = struct.unpack_from('<II',b,opt+16)
+assert (entry,code_base) == (4096,4096)
+imagebase, section_alignment, file_alignment = struct.unpack_from('<QII',b,opt+24)
+assert (imagebase,section_alignment,file_alignment) == (0x400000,4096,512)
+image_size, header_size = struct.unpack_from('<II',b,opt+56)
+assert header_size == 4096 and image_size >= len(b)
+assert struct.unpack_from('<H',b,opt+68)[0] == 3  # Windows console
+sections = []
+for i in range(count):
+    name, virtual_size, rva, raw_size, raw_offset, *_ = struct.unpack_from('<8sIIIIIIHHI',b,opt+optional_size+40*i)
+    assert rva % section_alignment == 0 and raw_offset % file_alignment == 0
+    assert raw_offset >= header_size and raw_offset + raw_size <= len(b)
+    sections.append((name.rstrip(b'\0'),rva,raw_offset,raw_size))
+assert [section[0] for section in sections] == [b'.text',b'.data']
+assert sections[0][1] == entry and sections[0][2] == header_size
+assert sections[0][2] + sections[0][3] == sections[1][2]
+assert sections[1][2] + sections[1][3] == len(b)
+print('PASS: independent PE32+ x86-64 console structure, deterministic timestamp and complete section layout.')
+PY
+if command -v file >/dev/null 2>&1; then file simple.exe | grep -F 'PE32+ executable'; fi
+# Reverse dependency order, ordinary module program, positional build,
+# moved package, exact locks and cold/warm cache outputs.
+mkdir project
+printf 'module alpha\r\nexport fn value(n)\r\n    41' > project/alpha.insi
+printf 'module beta\nuse alpha\nexport fn value(n)\n    alpha.value(n)+1\n' > project/beta.insi
+printf 'module app\nuse beta\nfn main(n)\n    let a=send(0,beta.value(n))\n    1\n' > project/app.insi
+printf 'format 1\ntarget windows-x64\nsource beta.insi\nsource alpha.insi\nentry app.insi\n' > project/insi.package
+printf 'format 1\ntarget windows-x64\nsource alpha.insi\nsource beta.insi\nentry app.insi\n' > project/ordered.package
+"$build" --package project/insi.package -o reverse.exe
+"$build" --package project/ordered.package -o ordered.exe
+"$build" --target windows-x64 -o positional.exe project/{alpha,beta,app}.insi
+cmp reverse.exe ordered.exe
+cmp reverse.exe positional.exe
+"$build" --package project/insi.package --write-lock -o windows.lock
+cp -R project moved
+"$build" --package moved/insi.package --write-lock -o moved.lock
+cmp windows.lock moved.lock
+"$build" --package moved/insi.package --locked windows.lock -o locked.exe
+cmp reverse.exe locked.exe
+check_lock() {
+    local key=$1 path=$2 digest
+    digest=$(sha256sum < "$root/$path")
+    grep -Fxq "$key ${digest%% *}" windows.lock
+}
+grep -Fxq 'target windows-x64' windows.lock
+check_lock core compiler/core.insi
+check_lock x64 compiler/targets/x64.insi
+for path in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/targets/windows.insi; do
+    check_lock "recipe $path" "$path"
+done
+! grep -Fq "$work" windows.lock
+! grep -Eq '^wasm |^arm64 |project-wasm|wasm-proof|elf-arm64|linux-android|targets/apple|targets/macos' windows.lock
+mkdir -m 700 cache
+"$build" --package project/insi.package --locked windows.lock --cache cache -o cold.exe
+"$build" --package moved/insi.package --locked windows.lock --cache cache -o warm.exe 2> cache.log
+grep -F 'cache hit' cache.log
+cmp reverse.exe cold.exe
+cmp cold.exe warm.exe
+[[ $(stat -c '%a' warm.exe) == 600 ]]
+# One ordinary scalar generic example verifies the existing lowering pipeline.
+"$build" --target windows-x64 -o generic.exe "$root/examples/modules/generics/"{types,app}.insi
+"$build" --target windows-x64 -o generic-again.exe "$root/examples/modules/generics/"{types,app}.insi
+cmp generic.exe generic-again.exe
+reject() {
+    local token=$1 rc=0; shift
+    "$build" "$@" > stdout 2> stderr || rc=$?
+    [[ $rc == 2 && ! -s stdout && ! -e refused && ! -L refused ]]
+    grep -Fq "$token" stderr
+}
+for target in linux-x64 linux-arm64 macos-arm64-object wasi; do
+    sed "s/target windows-x64/target $target/" project/insi.package > project/other.package
+    reject 'lock does not match' --package project/other.package --locked windows.lock -o refused
+done
+sed 's/target windows-x64/target windows/' project/insi.package > project/bad.package
+reject 'package error 16' --package project/bad.package -o refused
+printf 'module app\nuse beta\nfn main(n)\n    "b" + n\n' > moved/app.insi
+reject 'moved/app.insi:4: compiler error E16' --package moved/insi.package -o refused
+reject 'lock does not match' --package moved/insi.package --locked windows.lock -o refused
+reject 'output already exists' --package project/insi.package -o reverse.exe
+cmp reverse.exe ordered.exe
+printf '%s\n' 'PASS: Windows x64 pinned generator, exact PE and complete package bytes, dependency order, generic lowering, locks/cache and original diagnostic mapping. Cross-output only; Windows execution not tested.'

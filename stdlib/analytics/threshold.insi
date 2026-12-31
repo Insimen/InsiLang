@@ -1,0 +1,53 @@
+// Checked threshold count/sum over a half-open byte or signed integer range.
+// Results occupy exactly two caller-owned scalar slots: count, sum.
+// Return 1 on success, -1 on invalid arguments, -2 on an out-of-domain
+// integer value. Neither result slot is modified on refusal.
+fn threshold_valid(length,start,end,cap,inclusive,base)
+    length<=cap && start>=0 && end>=start && end<=length && (inclusive==0 || inclusive==1) && base>=0 && base<=65534
+
+fn threshold_match(value,cut,inclusive)
+    (value>cut)+(value==cut)*inclusive
+
+// Byte count fits in 17 bits (up to 65,536). The maximum selected
+// sum is 255*65536; the packed nonnegative fold fits in a signed int.
+fn threshold_byte_step(value,cut,inclusive)
+    threshold_match(value,cut,inclusive)*(1+131072*value)
+
+fn threshold_store(base,count,sum)
+    let first=put(base,count)
+    1+0*put(base+1,sum)
+
+fn threshold_bytes(source: [byte],start,end,cut,inclusive,base)
+    if threshold_valid(len(source),start,end,65536,inclusive,base)==0 || cut<0 || cut>255
+        -1
+    else
+        let packed=for i in start..end with total=0
+            total+threshold_byte_step(at(source,i),cut,inclusive)
+        threshold_store(base,packed%131072,packed/131072)
+
+fn threshold_int32(value)
+    value>=-2147483648 && value<=2147483647
+
+// Bias admitted signed32 values into a nonnegative sum; the selected
+// count fits in 9 bits (up to 256). A negative state means refusal.
+// Max packed value: 256*(1+512*4294967295), below 2^49.
+fn threshold_int_step(state,value,cut,inclusive)
+    if state<0
+        state
+    else
+        if threshold_int32(value)==0
+            -1
+        else
+            state+threshold_match(value,cut,inclusive)*(1+512*(value+2147483648))
+
+fn threshold_ints(source: [int],start,end,cut,inclusive,base)
+    if threshold_valid(len(source),start,end,256,inclusive,base)==0 || threshold_int32(cut)==0
+        -1
+    else
+        let packed=for i in start..end with total=0
+            threshold_int_step(total,at(source,i),cut,inclusive)
+        if packed<0
+            -2
+        else
+            let count=packed%512
+            threshold_store(base,count,packed/512-count*2147483648)

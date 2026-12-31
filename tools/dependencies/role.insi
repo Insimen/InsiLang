@@ -1,0 +1,29 @@
+// Append to the existing graph planner helpers (renamed entry).
+// Verify one manifest file's module role without compiling its body.
+fn dr_first_step(i,next)
+    if next < 0 || i != next
+        next
+    else
+        let lf = find8(bytes(0,get(0)),i,get(0),10)
+        let end = lf-(lf>i && graph_ch(lf-1)==13)
+        let q = graph_gap(i,end)
+        if q==end || graph_match(q,end,"//")
+            lf+1
+        else
+            if graph_match(i,end,"module ")
+                0-i-1
+            else
+                graph_stop(11,i)
+
+fn main(n)
+    let size = put(0,n)
+    let first = for i in 0..n with next=0
+        dr_first_step(i,next)
+    if first>=0
+        graph_stop(23,n)
+    else
+        let scanned = graph_scan(0)
+        if get(1)!=1
+            graph_stop(20,n)
+        else
+            write_lf(write_bytes(0,graph_view(get(33))))

@@ -1,0 +1,21 @@
+fn main(n)
+    let input=bytes(0,n)
+    if n<6
+        fail "Threshold test header."
+    else
+        let source=slice(input,6,n-6)
+        let cut=at(input,0)
+        let inclusive=at(input,1)
+        let first=read_u16_le(input,2)
+        let end=read_u16_le(input,4)
+        let before=put(31,91)
+        let count=put(32,123)
+        let sum=put(33,-456)
+        let after=put(34,92)
+        let status=threshold_bytes(source,first,end,cut,inclusive,32)
+        if get(31)!=91 || get(34)!=92
+            fail "Threshold scratch guard."
+        else
+            let a=write_byte(write_int(0,status),9)
+            let b=write_byte(write_int(a,get(32)),9)
+            write_lf(write_int(b,get(33)))

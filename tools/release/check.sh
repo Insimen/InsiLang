@@ -106,6 +106,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-lsp-frame.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-position.sh" "$work/bundle/$target"
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-csv.sh" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-threshold.sh" "$work/bundle/$target"; fi
         bash "$root/compiler/tests/test-utc.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative-results.sh" "$work/bundle/$target"
@@ -117,6 +118,7 @@ for target in "${targets[@]}"; do
         if [[ $(uname -m) == x86_64 ]]; then
             bash "$root/compiler/modules/test-package-arm64"
             bash "$root/compiler/modules/test-package-macos-object"
+            bash "$root/compiler/modules/test-package-windows-x64"
         fi
         if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
             bash "$root/tools/order-summary/test.sh"
@@ -154,6 +156,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-lsp-frame.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-position.sh" "$runner" "$work/bundle/$target"
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-csv.sh" "$runner" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-threshold.sh" "$runner" "$work/bundle/$target"; fi
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-utc.sh" "$runner" "$work/bundle/$target"
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative.sh" "$runner" "$work/bundle/$target"
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-results.sh" "$runner" "$work/bundle/$target"
@@ -190,6 +193,13 @@ if command -v python3 >/dev/null 2>&1; then
     fi
 else
     printf '%s\n' 'SKIP independent memory oracle (Python 3 unavailable)'
+fi
+if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1; then
+    if [[ -n $runner ]]; then
+        bash "$root/tools/dependencies/test.sh" "$runner"
+    else
+        bash "$root/tools/dependencies/test.sh"
+    fi
 fi
 bash "$root/compiler/tests/test-bootstrap-source" "$work/seed"
 bash "$root/compiler/device/test-packagers" "$work/seed"

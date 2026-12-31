@@ -1,0 +1,21 @@
+fn main(n)
+    let input=bytes(0,n)
+    if n<13 || (n-13)%8 || (n-13)/8>256
+        fail "Threshold test header."
+    else
+        let cut=read_i64_le(input,0)
+        let inclusive=at(input,8)
+        let first=read_u16_le(input,9)
+        let end=read_u16_le(input,11)
+        let values=for i in 0..(n-13)/8
+            read_i64_le(input,13+8*i)
+        let before=put(65533,91)
+        let count=put(65534,123)
+        let sum=put(65535,-456)
+        let status=threshold_ints(values,first,end,cut,inclusive,65534)
+        if get(65533)!=91
+            fail "Threshold scratch guard."
+        else
+            let a=write_byte(write_int(0,status),9)
+            let b=write_byte(write_int(a,get(65534)),9)
+            write_lf(write_int(b,get(65535)))

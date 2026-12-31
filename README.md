@@ -48,8 +48,10 @@ the example in a temporary directory. It installs nothing.
 Expected output: `Hello, InsiLang!`
 
 On another host, choose a [platform seed](compiler/seeds/README.md).
-For several source files, see the [module build](compiler/modules/README.md#build-in-one-command)
-for Linux x64 and WASI. Use the [verified formatter](tools/format/README.md)
+For several source files, see the [module build](compiler/modules/README.md#build-in-one-command).
+The Linux x64 host builds Linux x64, Linux ARM64, Windows x64, WASI and
+macOS ARM64 objects. Cross-output checks are separate from native execution
+and linking. Use the [verified formatter](tools/format/README.md)
 to check or format complete portable programs without editing the input.
 
 ## What you can build

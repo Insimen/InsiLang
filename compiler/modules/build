@@ -65,7 +65,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 usage() {
-    printf '%s\n' 'Usage: build [--target linux-x64|linux-arm64|macos-arm64-object|wasi] -o NEW_OUTPUT [--] SOURCE...' \
+    printf '%s\n' 'Usage: build [--target linux-x64|linux-arm64|macos-arm64-object|windows-x64|wasi] -o NEW_OUTPUT [--] SOURCE...' \
         '       build --package MANIFEST [--locked LOCK] -o NEW_OUTPUT' \
         '       build --package MANIFEST --locked LOCK --cache PRIVATE_DIR -o NEW_OUTPUT' \
         '       build --package MANIFEST --write-lock -o NEW_LOCK' \
@@ -92,7 +92,7 @@ while (( $# )); do
         *) break ;;
     esac
 done
-[[ $target == linux-x64 || $target == linux-arm64 || $target == macos-arm64-object || $target == wasi ]] || die "unsupported target: $target"
+[[ $target == linux-x64 || $target == linux-arm64 || $target == macos-arm64-object || $target == windows-x64 || $target == wasi ]] || die "unsupported target: $target"
 [[ -n $out ]] || { usage >&2; exit 2; }
 path_text "$out"
 if [[ -n $package ]]; then
@@ -186,13 +186,15 @@ fi
 # The selected cross-target recipe is snapshotted before lock comparison.
 # Preserve existing target recipe inputs and order; each target uses the
 # portable backend and its actual lexical packing tools.
-if [[ $target == wasi || $target == linux-arm64 || $target == macos-arm64-object ]]; then
+if [[ $target == wasi || $target == linux-arm64 || $target == macos-arm64-object || $target == windows-x64 ]]; then
     if [[ $target == wasi ]]; then
         cross_files=(compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten,project-wasm}.insi compiler/core.insi compiler/targets/{wasm,wasm-proof}.insi)
     elif [[ $target == linux-arm64 ]]; then
         cross_files=(compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/core.insi compiler/targets/{arm64,elf-arm64,linux-android}.insi)
-    else
+    elif [[ $target == macos-arm64-object ]]; then
         cross_files=(compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/core.insi compiler/targets/{arm64,apple,macos}.insi)
+    else
+        cross_files=(compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/core.insi compiler/targets/{x64,windows}.insi)
     fi
     for file in "${cross_files[@]}"; do
         mkdir -p "$work/snapshot/$(dirname "$file")"
@@ -227,6 +229,12 @@ if (( record )); then
             lock_digest core "$work/snapshot/compiler/core.insi"
             lock_digest arm64 "$work/snapshot/compiler/targets/arm64.insi"
             for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/targets/{apple,macos}.insi; do
+                lock_digest "recipe $file" "$work/snapshot/$file"
+            done
+        elif [[ $target == windows-x64 ]]; then
+            lock_digest core "$work/snapshot/compiler/core.insi"
+            lock_digest x64 "$work/snapshot/compiler/targets/x64.insi"
+            for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/targets/windows.insi; do
                 lock_digest "recipe $file" "$work/snapshot/$file"
             done
         fi
@@ -505,6 +513,14 @@ elif [[ $target == macos-arm64-object ]]; then
     "$ic" < "$work/macos.insi" > "$work/to-macos"
     chmod 700 "$work/to-macos"
     ic="$work/to-macos"
+elif [[ $target == windows-x64 ]]; then
+    # Compile the existing portable PE32+ generator for the x86-64 Linux
+    # host. The generated Windows console program is only written as data;
+    # this driver does not invoke a Windows runtime or execute that program.
+    "$work/snapshot/compiler/build-source" insic.exe "$ic" > "$work/windows.insi"
+    "$ic" < "$work/windows.insi" > "$work/to-windows"
+    chmod 700 "$work/to-windows"
+    ic="$work/to-windows"
 fi
 if "$ic" < "$work/flat" > "$work/program" 2> "$work/diagnostic"; then :; else
     rc=$?; cat "$work/diagnostic" >&2
