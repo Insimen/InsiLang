@@ -5,7 +5,9 @@
 // 36 name column; 37 range end line; 38 range end column; 39 output
 // cursor; 40 emitted count; 41 overflow; 42 current physical line;
 // 43 recognized declarations (including skipped one-line folds);
-// 44 outline mode: 1 symbols, 2 folding.
+// 44 outline mode: 1 symbols, 2 folding, 4 completion.
+// 45 prefix byte offset; 46 prefix length; 47 cursor line; 48 cursor column.
+// 64..243 store emitted completion labels (offset*64 + length).
 fn es_char(data: [byte], pos)
     if (pos < 0) + (pos >= len(data))
         -1
@@ -160,11 +162,54 @@ fn es_fold(index)
     let b = write_int(ed_next_key(a,"endLine"),get(37))
     write_byte(b,125)
 
+fn ec_kind(kind)
+    if kind==12
+        3
+    else
+        if kind==10
+            13
+        else
+            22
+
+fn ec_written(data: [byte], packed, name: [byte])
+    let first = packed/64
+    let count = packed%64
+    if count==len(name)
+        same8(slice(data,first,count),name,0)
+    else
+        0
+
+fn ec_candidate(data: [byte])
+    let count = get(46)
+    if get(34)<count
+        0
+    else
+        if same8(slice(data,get(33),count),slice(data,get(45),count),0)==0
+            0
+        else
+            let name = slice(data,get(33),get(34))
+            let hits = for i in 0..get(40) with found = 0
+                found+ec_written(data,get(64+i),name)
+            hits==0
+
+fn ec_write(data: [byte], index)
+    let name = slice(data,get(33),get(34))
+    let a = write_json_string(ed_key(write_byte(index,123),"label"),name)
+    let b = write_int(ed_next_key(a,"kind"),ec_kind(get(32)))
+    let c = write_byte(ed_next_key(b,"textEdit"),123)
+    let d = es_range(ed_key(c,"range"),get(47),get(48)-get(46),get(47),get(48))
+    let e = write_json_string(ed_next_key(d,"newText"),name)
+    let saved = put(64+get(40),get(33)*64+get(34))
+    write_bytes(e,"}}")
+
 fn es_record(data: [byte], index)
     if get(44) == 2
         es_fold(index)
     else
-        es_write(data,index)
+        if get(44)==4
+            ec_write(data,index)
+        else
+            es_write(data,index)
 
 fn es_comma(index,count)
     if count > 0
@@ -178,9 +223,18 @@ fn es_emit_record(data: [byte])
     if (get(44) == 2) * (get(37) <= get(35))
         0
     else
-        let index = es_comma(get(39),get(40))
-        let next = put(39,es_record(data,index))
-        put(40,get(40)+1)
+        if get(44)==4
+            if ec_candidate(data)
+                es_emit_selected(data)
+            else
+                0
+        else
+            es_emit_selected(data)
+
+fn es_emit_selected(data: [byte])
+    let index = es_comma(get(39),get(40))
+    let next = put(39,es_record(data,index))
+    put(40,get(40)+1)
 
 fn es_emit(data: [byte])
     if get(32) == 0
@@ -213,7 +267,7 @@ fn es_body_end(data: [byte], p, end)
     else
         let line = put(37,get(42))
         // Folding is line-only, so no character-column scan is necessary.
-        if get(44) == 2
+        if (get(44) == 2)+(get(44)==4)
             line
         else
             put(38,es_column(data,p,end))
@@ -259,7 +313,7 @@ fn es_tail(data: [byte], first)
         0
 
 fn es_overflow(id: [byte],mode)
-    if mode == 2
+    if (mode == 2)+(mode==4)
         es_error(id,"Document declaration count exceeds local limit.")
     else
         es_error(id,"Document symbol count exceeds local limit.")
@@ -335,21 +389,66 @@ fn es_hover(id: [byte], data: [byte], line, col)
         else
             es_hover_result(id,data,first,end,es_header(data,first,end),line,col,offset)
 
-fn es_host_hover(record: [byte], id: [byte], start)
+// Completion is deliberately conservative: a nonempty ASCII identifier
+// at its end in a row without any preceding quote or comment marker.
+fn ec_prefix_step(data: [byte], i, first)
+    if first<0
+        first
+    else
+        let c = at(data,i)
+        if (c==34)+(c==39)+(c==47)*(es_char(data,i+1)==47)
+            -1
+        else
+            if es_word(c)
+                first
+            else
+                i+1
+
+fn ec_empty(id: [byte])
+    write_bytes(ed_next_key(ed_response(0,id),"result"),"[]}")
+
+fn ec_select(id: [byte], data: [byte], line, col, offset, first)
+    if (first<0)+(first==offset)+(offset-first>48)+(es_word(es_char(data,offset))>0)+(es_char(data,offset)>=128)
+        ec_empty(id)
+    else
+        if (es_head(es_char(data,first))==0)+(es_char(data,first-1)>=128)
+            ec_empty(id)
+        else
+            let a = put(45,first)
+            let b = put(46,offset-first)
+            let c = put(47,line)
+            let d = put(48,col)
+            es_outline(id,data,4)
+
+fn es_completion(id: [byte], data: [byte], line, col)
+    let offset = lsp_utf16_offset(data,line,col)
+    if offset<0
+        es_error(id,"Position is outside a UTF-16 character boundary.")
+    else
+        let row = for i in 0..offset with first = 0
+            es_hover_first(data,i,first)
+        let prefix = for i in row..offset with first = row
+            ec_prefix_step(data,i,first)
+        ec_select(id,data,line,col,offset,prefix)
+
+fn es_host_position(record: [byte], id: [byte], start, mode)
     let a = ed_line(record,start)
     let b = ed_line(record,a+1)
     let line = ed_number(start,a,32768)
     let col = ed_number(a+1,b,32768)
     let data = slice(record,b+1,len(record)-b-1)
     if len(data)>32768
-        fail "Invalid hover host record."
+        fail "Invalid position host record."
     else
-        es_hover(id,data,line,col)
+        if mode==4
+            es_completion(id,data,line,col)
+        else
+            es_hover(id,data,line,col)
 
 fn main(n)
     let record = bytes(0,n)
     let mode_end = ed_line(record,0)
-    let mode = same8(bytes(0,mode_end),"symbols",0) + 2*same8(bytes(0,mode_end),"folding",0) + 3*same8(bytes(0,mode_end),"hover",0)
+    let mode = same8(bytes(0,mode_end),"symbols",0) + 2*same8(bytes(0,mode_end),"folding",0) + 3*same8(bytes(0,mode_end),"hover",0) + 4*same8(bytes(0,mode_end),"completion",0)
     let id_first = mode_end+1
     let id_end = ed_line(record,id_first)
     let id_node = json_parse(id_first,id_end-id_first,0,16)
@@ -358,8 +457,8 @@ fn main(n)
         fail "Invalid outline host record."
     else
         let id = json_raw(id_node)
-        if mode == 3
-            es_host_hover(record,id,start)
+        if mode >= 3
+            es_host_position(record,id,start,mode)
         else
             let data = bytes(start,n-start)
             if len(data)>32768

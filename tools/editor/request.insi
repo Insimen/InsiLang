@@ -11,7 +11,8 @@ fn ed_initialize_result(id: [byte])
     let h = write_bytes(ed_next_key(g, "documentSymbolProvider"), "true")
     let i = write_bytes(ed_next_key(h, "foldingRangeProvider"), "true")
     let j = write_bytes(ed_next_key(i, "hoverProvider"), "true")
-    write_bytes(j, "}}}")
+    let k = write_bytes(ed_next_key(j, "completionProvider"), "{}")
+    write_bytes(k, "}}}")
 
 fn ed_error(id: [byte], code, message: [byte])
     let a = ed_response(write_lf(write_bytes(0, "reply")), id)
@@ -161,18 +162,32 @@ fn ed_outline(params, old: [byte], id: [byte], mode: [byte])
         else
             ed_error(id, -32602, "Document is not open.")
 
-// Hover is limited to a declaration name in the current retained text.
-fn ed_hover(params, old: [byte], id: [byte])
+// Read-only position queries operate on the retained document. Completion
+// permits the standard explicit-invocation context, but no trigger chars.
+fn ed_position_context(params, mode: [byte])
+    if same8(mode,"completion",0)
+        let ctx = ed_optional_key(params,"context")
+        if ctx == 0
+            json_count(params)==2
+        else
+            if ctx<0
+                0
+            else
+                (json_kind(ctx)==7)*(json_count(ctx)==1)*(json_count(params)==3)*(json_integer(json_key(ctx,"triggerKind"),-1)==1)
+    else
+        json_count(params)==2
+
+fn ed_position_query(params, old: [byte], id: [byte], mode: [byte])
     let doc = json_key(params, "textDocument")
     let uri = json_key(doc, "uri")
     let pos = json_key(params, "position")
     let line = json_integer(json_key(pos, "line"), -1)
     let col = json_integer(json_key(pos, "character"), -1)
-    if (json_kind(params) != 7) + (json_count(params) != 2) + (json_kind(doc) != 7) + (json_count(doc) != 1) + (ed_uri_ok(uri) == 0) + (json_kind(pos) != 7) + (json_count(pos) != 2) + (line < 0) + (line > 32768) + (col < 0) + (col > 32768)
+    if (json_kind(params) != 7) + (ed_position_context(params,mode) == 0) + (json_kind(doc) != 7) + (json_count(doc) != 1) + (ed_uri_ok(uri) == 0) + (json_kind(pos) != 7) + (json_count(pos) != 2) + (line < 0) + (line > 32768) + (col < 0) + (col > 32768)
         ed_error(id, -32602, "Expected a bounded UTF-16 position and open document URI.")
     else
         if ed_uri_same(json_raw(uri), old)
-            let a = write_lf(write_bytes(0, "hover"))
+            let a = write_lf(write_bytes(0, mode))
             let b = write_lf(write_bytes(a, id))
             let c = write_lf(write_int(b, line))
             write_lf(write_int(c, col))
@@ -214,9 +229,12 @@ fn ed_request(root, phase, old: [byte], version)
                                     ed_outline(params, old, json_raw(id), "folding")
                                 else
                                     if json_equals(method, "textDocument/hover") * (phase == 1)
-                                        ed_hover(params, old, json_raw(id))
+                                        ed_position_query(params, old, json_raw(id), "hover")
                                     else
-                                        ed_error(json_raw(id), -32601, "Method not supported.")
+                                        if json_equals(method, "textDocument/completion") * (phase == 1)
+                                            ed_position_query(params, old, json_raw(id), "completion")
+                                        else
+                                            ed_error(json_raw(id), -32601, "Method not supported.")
 
 fn main(n)
     let data = bytes(0, n)
