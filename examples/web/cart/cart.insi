@@ -1,0 +1,119 @@
+// Offline synthetic cart journal. All amounts are exact integer cents.
+// Scratch slots 0..2047 retain JSON nodes; 2048..2051 hold quantities.
+fn cart_id(index)
+    (index+1)*101
+
+fn cart_index(id)
+    if (id < 101) + (id > 404)
+        -1
+    else
+        if id%101 != 0
+            -1
+        else
+            id/101-1
+
+fn cart_price(index)
+    if index == 0
+        125
+    else
+        if index == 1
+            400
+        else
+            if index == 2
+                123456
+            else
+                999999999
+
+fn cart_capacity(index)
+    if index == 0
+        30
+    else
+        if index == 1
+            100
+        else
+            if index == 2
+                1000
+            else
+                10000
+
+fn cart_quantity(index)
+    get(2048+index)
+
+fn cart_line_total(index)
+    // Valid quantities are limited by the fixed catalog capacities. The
+    // largest line is <10^13 cents; even four such lines fit signed i64.
+    cart_quantity(index)*cart_price(index)
+
+fn cart_update(index, delta)
+    if (index < 0) + (delta == 0) + (delta < -10000) + (delta > 10000)
+        fail "Unknown item or invalid quantity delta."
+    else
+        let quantity = cart_quantity(index)+delta
+        if (quantity < 0) + (quantity > cart_capacity(index))
+            fail "Cart quantity exceeds available stock."
+        else
+            put(2048+index,quantity)
+
+fn cart_replay(operations, node)
+    if (json_kind(node) != 7) + (json_count(node) != 2)
+        fail "Expected an item operation."
+    else
+        let id = json_integer(json_key(node,"id"),0)
+        let delta = json_integer(json_key(node,"delta"),0)
+        let changed = cart_update(cart_index(id),delta)
+        json_next(operations,node)
+
+fn cart_key(position, name: [byte])
+    let a = write_bytes(write_byte(position,34),name)
+    write_byte(write_byte(a,34),58)
+
+fn cart_next_key(position, name: [byte])
+    cart_key(write_byte(position,44),name)
+
+fn cart_line(position,index)
+    if cart_quantity(index) == 0
+        position
+    else
+        let a = cart_key(write_byte(position,123),"id")
+        let b = write_int(a,cart_id(index))
+        let c = write_int(cart_next_key(b,"quantity"),cart_quantity(index))
+        let d = write_int(cart_next_key(c,"unit_cents"),cart_price(index))
+        let e = write_int(cart_next_key(d,"line_cents"),cart_line_total(index))
+        write_bytes(e,"},")
+
+fn cart_write(count,quantity,total)
+    let a = write_int(cart_key(write_byte(0,123),"operation_count"),count)
+    let b = write_int(cart_next_key(a,"quantity"),quantity)
+    let c = write_int(cart_next_key(b,"total_cents"),total)
+    let d = write_byte(cart_next_key(c,"items"),91)
+    let end = for i in 0..4 with cursor = d
+        cart_line(cursor,i)
+    // Replace the final comma if at least one line was emitted.
+    write_lf(write_bytes(end-(end>d),"]}"))
+
+fn cart_finish(count, expected)
+    let quantity = for index in 0..4 with sum = 0
+        sum+cart_quantity(index)
+    let total = for index in 0..4 with sum = 0
+        sum+cart_line_total(index)
+    if total != expected
+        fail "Cart total does not match expected cents."
+    else
+        cart_write(count,quantity,total)
+
+fn main(n)
+    if (n == 0) + (n > 16384)
+        fail "Cart journal exceeds input bounds."
+    else
+        let root = json_parse(0,n,0,2048)
+        let operations = json_key(root,"operations")
+        let expected = json_integer(json_key(root,"expected_total_cents"),-1)
+        let count = json_count(operations)
+        if (json_kind(root) != 7) + (json_count(root) != 2) + (json_kind(operations) != 6) + (count > 128) + (expected < 0) + (expected > 10000123489750)
+            fail "Expected bounded cart journal and total cents."
+        else
+            let reset = for index in 0..4 with ignored = 0
+                put(2048+index,0)
+            let end = for i in 0..count with node = json_first(operations)
+                cart_replay(operations,node)
+            cart_finish(count,expected)
