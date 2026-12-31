@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export LC_ALL=C
+export LC_ALL=C NODE_NO_WARNINGS=1
 umask 077
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd -- "$here/../.." && pwd -P)
@@ -17,12 +17,8 @@ for test in cooperative-timer-driver cooperative-timer-guards; do
 done
 if [[ -n $runner ]]; then
     "$runner" "$work/cooperative-timer-guards" </dev/null | cmp - <(printf A)
-    if [[ ${INSI_TEST_WASI_BATCH:-0} == 1 ]] && command -v node >/dev/null 2>&1; then
-        python3 "$here/test-cooperative-timer-oracle.py" --in-process-wasi "$runner" "$work/cooperative-timer-driver"
-    else
-        python3 "$here/test-cooperative-timer-oracle.py" "$runner" "$work/cooperative-timer-driver"
-    fi
+    bash "$here/test-cooperative.sh" --replay "$here/cooperative-fixtures/cooperative-timer.cases" 21294 26 scheduler/timer "$runner" "$work/cooperative-timer-driver"
 else
     "$work/cooperative-timer-guards" </dev/null | cmp - <(printf A)
-    python3 "$here/test-cooperative-timer-oracle.py" "$work/cooperative-timer-driver"
+    bash "$here/test-cooperative.sh" --replay "$here/cooperative-fixtures/cooperative-timer.cases" 21294 26 scheduler/timer "$work/cooperative-timer-driver"
 fi

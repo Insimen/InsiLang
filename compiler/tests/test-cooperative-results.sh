@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export LC_ALL=C
+export LC_ALL=C NODE_NO_WARNINGS=1
 umask 077
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd -- "$here/../.." && pwd -P)
@@ -19,10 +19,8 @@ run() {
     if [[ -n $runner ]]; then "$runner" "$1"; else "$1"; fi
 }
 run "$work/cooperative-results-guards" </dev/null | cmp - <(printf A)
-if [[ -z $runner ]]; then
-    python3 "$here/test-cooperative-results-oracle.py" "$work/cooperative-results-driver"
-elif [[ ${INSI_TEST_WASI_BATCH:-0} == 1 ]] && command -v node >/dev/null 2>&1; then
-    python3 "$here/test-cooperative-results-oracle.py" --in-process-wasi "$runner" "$work/cooperative-results-driver"
+if [[ -n $runner ]]; then
+    bash "$here/test-cooperative.sh" --replay "$here/cooperative-fixtures/cooperative-results.cases" 32546 32 scheduler/result "$runner" "$work/cooperative-results-driver"
 else
-    python3 "$here/test-cooperative-results-oracle.py" "$runner" "$work/cooperative-results-driver"
+    bash "$here/test-cooperative.sh" --replay "$here/cooperative-fixtures/cooperative-results.cases" 32546 32 scheduler/result "$work/cooperative-results-driver"
 fi
