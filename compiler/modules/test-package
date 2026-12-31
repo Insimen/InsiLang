@@ -7,6 +7,12 @@ build=$root/compiler/modules/build
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd -- "$work"
+tr a-f A-F < "$root/compiler/seeds/insic-linux-x64.hex" | basenc --base16 --decode > graph-host
+grep -F '  insic-linux-x64' "$root/compiler/seeds/SHA256SUMS" | sed 's/insic-linux-x64$/graph-host/' | sha256sum --check --strict
+chmod 700 graph-host
+cat "$root/stdlib/native/io.insi" "$root/compiler/modules/graph.insi" | ./graph-host > graph-plan
+chmod 700 graph-plan
+node "$root/compiler/modules/test-graph.cjs" "$work/graph-plan"
 package=project/insi.package
 cp -R "$root/examples/modules/package" project
 cp -R project moved
