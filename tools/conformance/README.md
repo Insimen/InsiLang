@@ -46,10 +46,19 @@ comparison must submit every consecutive chunk (including the final
 short chunk), for both stdout and stderr. The worker checks each frame
 rather than persisting invocation state.
 
-The CSV test uses the same native worker to compare both native and WASI
-report process outputs on Linux x86-64, preserving the existing decoder
-execution on actual WASI. Both decoders share the same pure field
-operation. The existing external WASI runner's one-module interface is
-unchanged. Other native hosts retain stdin-only decode and host
-comparison until they have process-argument primitives. The ordinary report programs and
-independent, frozen conformance data remain unchanged.
+The CSV, catalog-query, inventory-reconcile, keyword-rank and
+order-summary gates reuse the same native worker to compare both native
+and WASI report process outputs on Linux x86-64. Their frozen independent
+fixtures, case counts, expected exit statuses, deterministic builds and
+sample checks remain unchanged. CSV additionally retains its original
+decoder execution on actual WASI. Both decoders share the same pure
+field operation. The external WASI runner's existing one-module
+interface is unchanged. Other native hosts retain stdin-only decoding
+and host comparison until they have process-argument primitives.
+
+The existing CSV test script now shares only the transitional host
+functions when sourced by these gates. It does not execute a test or
+modify host state merely by being sourced. Order-summary still uses its
+original locked package builds and independently verifies the pinned
+compiler seed before compiling the trusted conformance worker. There is
+no new shell source file or report application source change.

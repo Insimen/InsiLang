@@ -9,36 +9,10 @@ build=$root/compiler/modules/build
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-# Frozen synthetic reference data. No fixture is evaluated as code.
-decode_flag=-d
-if ! base64 -d </dev/null >/dev/null 2>&1; then decode_flag=-D; fi
-decode_fixture() {
-    if [[ $1 == - ]]; then :; else printf '%s' "$1" | base64 "$decode_flag"; fi
-}
-verify_fixtures() {
-    local ordinal expected input wantout wanterr extra status header count=0 valid=0 refused=0
-    exec 3< "$here/conformance.tsv"
-    IFS= read -r header <&3
-    [[ $header == $'ordinal\texit\tinput_base64\tstdout_base64\tstderr_base64' ]]
-    while IFS=$'\t' read -r ordinal expected input wantout wanterr extra <&3; do
-        count=$((count+1))
-        [[ $ordinal == "$count" && ( $expected == 0 || $expected == 2 ) && -n $input && -n $wantout && -n $wanterr && -z $extra ]]
-        decode_fixture "$input" > "$work/fixture.in"
-        decode_fixture "$wantout" > "$work/fixture.expected.out"
-        decode_fixture "$wanterr" > "$work/fixture.expected.err"
-        status=0
-        "$@" < "$work/fixture.in" > "$work/fixture.out" 2> "$work/fixture.err" || status=$?
-        if [[ $status != "$expected" ]] || ! cmp -s "$work/fixture.out" "$work/fixture.expected.out" || ! cmp -s "$work/fixture.err" "$work/fixture.expected.err"; then
-            printf 'Fixture %s mismatch for %s (expected exit %s, got %s).\n' "$ordinal" "$1" "$expected" "$status" >&2
-            return 1
-        fi
-        if [[ $status == 0 ]]; then valid=$((valid+1)); else refused=$((refused+1)); fi
-    done
-    exec 3<&-
-    [[ $valid == 33 && $refused == 48 && $count == 81 ]]
-    printf 'PASS: %s exact reports and %s precise refusals on %s.\n' "$valid" "$refused" "$1"
-}
-
+# Reuse the existing host-only adapter; actual fixture decoding and
+# byte comparisons run in the shared InsiLang worker.
+source "$root/tools/csv-report/test.sh"
+prepare_report_checker
 cd "$work"
 "$build" --package "$here/insi.package" --locked "$here/insi.lock" -o native
 "$build" --package "$here/wasi.package" --locked "$here/wasi.lock" -o wasi
@@ -62,8 +36,8 @@ process.exitCode=w.start(i);})().catch(e=>{console.error(e);process.exitCode=1;}
 RUNNER
 chmod 700 runner
 ./runner wasi < "$here/sample.tsv" | cmp - "$here/expected.tsv"
-verify_fixtures "$work/native"
-verify_fixtures "$work/runner" "$work/wasi"
+verify_report_fixtures 33 48 "$work/native"
+verify_report_fixtures 33 48 "$work/runner" "$work/wasi"
 test "$(wc -c < native)" -le 12288
 test "$(wc -c < wasi)" -le 12288
 # A nominal Line cannot stand in for Totals in the public Report.
