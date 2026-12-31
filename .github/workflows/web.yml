@@ -271,10 +271,10 @@ jobs:
             *) exit 1 ;;
           esac
           bash examples/web/insimen/build.sh "$RUNNER_TEMP/directory-check" 38571
-          python3 examples/web/insimen/test.py "$RUNNER_TEMP/directory-check" 38571
-          python3 examples/web/insimen/data_test.py "$RUNNER_TEMP/directory-check/$seed"
+          bash examples/web/insimen/build.sh --verify "$RUNNER_TEMP/directory-check" 38571
+          bash examples/web/insimen/build.sh --verify-data "$RUNNER_TEMP/directory-check/$seed"
       - name: Verify an independent native catalogue and pricing form
         run: |
           set -euo pipefail
           bash examples/web/gear-library/build.sh "$RUNNER_TEMP/gear-check" 38572
-          python3 examples/web/gear-library/test.py "$RUNNER_TEMP/gear-check" 38572
+          bash examples/web/gear-library/build.sh --verify "$RUNNER_TEMP/gear-check" 38572

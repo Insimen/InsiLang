@@ -114,7 +114,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-weighted-quantile.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-form.sh" "$work/bundle/$target"
         bash "$root/tools/dependency-impact/test.sh" "$work/bundle/$target"
-        if command -v python3 >/dev/null 2>&1; then bash "$root/examples/web/cart/test.sh" "$work/bundle/$target"; fi
+        bash "$root/examples/web/cart/test.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative-timer.sh" "$work/bundle/$target"
         bash "$root/stdlib/package/test.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-utc.sh" "$work/bundle/$target"
@@ -176,7 +176,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-weighted-quantile.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-form.sh" "$runner" "$work/bundle/$target"
         bash "$root/tools/dependency-impact/test.sh" "$runner" "$work/bundle/$target"
-        if command -v python3 >/dev/null 2>&1; then bash "$root/examples/web/cart/test.sh" "$runner" "$work/bundle/$target"; fi
+        bash "$root/examples/web/cart/test.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative-timer.sh" "$runner" "$work/bundle/$target"
         bash "$root/stdlib/package/test.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-utc.sh" "$runner" "$work/bundle/$target"
