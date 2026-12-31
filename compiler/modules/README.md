@@ -33,6 +33,11 @@ source bytes, and diagnostics refer to the original files after ordering.
 This is a bounded build graph, not independent native object compilation
 or a package registry.
 
+For a read-only explanation of a local package's direct dependencies and
+stable topological build order, use [the dependency report](../../tools/dependencies/README.md). It reuses the package parser and graph
+planner without compiling or executing the package body; reports are
+available as text or JSON.
+
 Calls to the current module use the bare name. Portable built-ins keep their
 normal meaning and cannot be redefined. The resolver does not modify strings
 or trailing comments. Whole-line comments and blank lines are omitted.

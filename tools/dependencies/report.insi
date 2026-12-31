@@ -1,0 +1,276 @@
+// Render the checked package plan plus the checked graph report.
+// Input: text|json LF, target/source/entry plan lines, graph count,
+// order indexes, manifest-order module-name/bitmap lines. No filesystem.
+// Scratch: 0 count; 1 target view; 2 mode; 16+ paths; 32+ names;
+// 48+ dependency bitmaps; 64+ topological indexes; 80+ ranks.
+fn dr_fail(unused)
+    fail "Invalid dependency report records."
+
+fn dr_line(p,n)
+    if p>=n
+        dr_fail(0)
+    else
+        let end=find8(bytes(0,n),p,n,10)
+        if end==n
+            dr_fail(0)
+        else
+            end
+
+fn dr_match(p,end,word: [byte])
+    len(word)<=end-p && same8(bytes(p,len(word)),word,0)
+
+fn dr_view(key) -> [byte]
+    bytes(key/256,key%256)
+
+fn dr_uint_step(c,value)
+    if value<0 || c<48 || c>57
+        -1
+    else
+        let next=value*10+c-48
+        if next>65535
+            -1
+        else
+            next
+
+fn dr_uint(p,end)
+    if p==end
+        dr_fail(0)
+    else
+        let value=for i in p..end with a=0
+            dr_uint_step(read(i),a)
+        if value<0
+            dr_fail(0)
+        else
+            value
+
+fn dr_target(p,end)
+    if dr_match(p,end,"target ")==0
+        dr_fail(0)
+    else
+        let first=p+7
+        let size=end-first
+        // The checked manifest parser owns target admission; the graph
+        // renderer only bounds its printable normalized target token.
+        if size<1 || size>64 || span8(bytes(0,end),first,end,33,126)!=end
+            dr_fail(0)
+        else
+            put(1,first*256+size)
+
+fn dr_path_row(p,n,count)
+    if count>=16
+        dr_fail(0)
+    else
+        let end=dr_line(p,n)
+        let entry=dr_match(p,end,"entry ")
+        if dr_match(p,end,"source ")+entry!=1
+            dr_fail(0)
+        else
+            let first=p+7-entry
+            let size=end-first
+            if size<6 || size>192 || span8(bytes(0,n),first,end,33,126)!=end
+                dr_fail(0)
+            else
+                let stored=put(16+count,first*256+size)
+                if entry
+                    let total=put(0,count+1)
+                    end+1
+                else
+                    dr_path_row(end+1,n,count+1)
+
+fn dr_order(p,n,i)
+    if i==get(0)
+        p
+    else
+        let end=dr_line(p,n)
+        let index=dr_uint(p,end)
+        if index>=get(0)
+            dr_fail(0)
+        else
+            if get(80+index)!=0
+                dr_fail(0)
+            else
+                let rank=put(80+index,i+1)
+                let saved=put(64+i,index)
+                dr_order(end+1,n,i+1)
+
+fn dr_head(c)
+    c==95 || (c>=65 && c<=90) || (c>=97 && c<=122)
+
+fn dr_word(c)
+    dr_head(c) || (c>=48 && c<=57)
+
+fn dr_bit(i)
+    for j in 0..i with bit=1
+        bit*2
+
+fn dr_dep(m,d)
+    get(48+m)/dr_bit(d)%2
+
+fn dr_name_exists(i,name: [byte],found)
+    found || same8(dr_view(get(32+i)),name,0)
+
+fn dr_names(p,n,i)
+    if i==get(0)
+        if p==n
+            1
+        else
+            dr_fail(0)
+    else
+        let end=dr_line(p,n)
+        let split=find8(bytes(0,n),p,end,32)
+        let size=split-p
+        if size<1 || size>48 || split>=end || dr_head(read(p))==0
+            dr_fail(0)
+        else
+            let legal=for j in p..split with ok=1
+                ok*dr_word(read(j))
+            let dup=for j in 0..i with found=0
+                dr_name_exists(j,bytes(p,size),found)
+            let app=same8(bytes(p,size),"app",0)
+            let mask=dr_uint(split+1,end)
+            if legal==0 || dup || app!=(i==get(0)-1) || mask>=dr_bit(get(0))
+                dr_fail(0)
+            else
+                let name=put(32+i,p*256+size)
+                let deps=put(48+i,mask)
+                dr_names(end+1,n,i+1)
+
+fn dr_edge_valid(m,d)
+    (dr_dep(m,d)==0)+(get(80+d)<get(80+m))
+
+fn dr_module_valid(m)
+    for d in 0..get(0) with ok=1
+        ok*(dr_edge_valid(m,d)>0)
+
+fn dr_graph(p,n)
+    let end=dr_line(p,n)
+    if dr_uint(p,end)!=get(0)
+        dr_fail(0)
+    else
+        let names=dr_order(end+1,n,0)
+        let checked=dr_names(names,n,0)
+        let edges=for m in 0..get(0) with ok=1
+            ok*dr_module_valid(m)
+        if edges==0 || get(64+get(0)-1)!=get(0)-1
+            dr_fail(0)
+        else
+            1
+
+fn dr_key(out,name: [byte])
+    write_byte(write_json_string(out,name),58)
+
+fn dr_next_key(out,name: [byte])
+    dr_key(write_byte(out,44),name)
+
+fn dr_name(out,i)
+    write_json_string(out,dr_view(get(32+i)))
+
+fn dr_path(out,i)
+    write_json_string(out,dr_view(get(16+i)))
+
+fn dr_has_prior(m,d)
+    for i in 0..d with seen=0
+        seen+dr_dep(m,i)
+
+fn dr_json_dep(m,d,out)
+    if dr_dep(m,d)
+        let prior=dr_has_prior(m,d)
+        let first=dr_dep_comma(out,prior)
+        dr_name(first,d)
+    else
+        out
+
+fn dr_dep_comma(out,prior)
+    if prior
+        write_byte(out,44)
+    else
+        out
+
+fn dr_json_module(m,out)
+    let first=dr_dep_comma(out,m)
+    let a=dr_name(dr_key(write_byte(first,123),"name"),m)
+    let b=dr_path(dr_next_key(a,"path"),m)
+    let c=write_byte(dr_next_key(b,"dependsOn"),91)
+    let deps=for d in 0..get(0) with cursor=c
+        dr_json_dep(m,d,cursor)
+    write_bytes(deps,"]}")
+
+fn dr_json_order(i,out)
+    dr_name(dr_dep_comma(out,i),get(64+i))
+
+fn dr_json(unused)
+    let a=write_int(dr_key(write_byte(0,123),"format"),1)
+    let b=write_json_string(dr_next_key(a,"scope"),"direct-package-dependencies")
+    let c=write_json_string(dr_next_key(b,"target"),dr_view(get(1)))
+    let d=dr_path(dr_next_key(c,"entry"),get(0)-1)
+    let e=write_byte(dr_next_key(d,"modules"),91)
+    let mods=for m in 0..get(0) with out=e
+        dr_json_module(m,out)
+    let start=write_byte(dr_next_key(write_byte(mods,93),"order"),91)
+    let order=for i in 0..get(0) with out=start
+        dr_json_order(i,out)
+    write_lf(write_bytes(order,"]}"))
+
+fn dr_text_label(out,m)
+    let a=write_bytes(out,dr_view(get(32+m)))
+    let b=write_bytes(write_bytes(a," ("),dr_view(get(16+m)))
+    write_byte(b,41)
+
+fn dr_text_dep(m,d,out)
+    if dr_dep(m,d)
+        let prior=dr_has_prior(m,d)
+        let first=dr_text_join(out,prior)
+        write_bytes(first,dr_view(get(32+d)))
+    else
+        out
+
+fn dr_text_join(out,prior)
+    if prior
+        write_bytes(out,", ")
+    else
+        out
+
+fn dr_text_module(m,out)
+    let a=dr_text_label(write_bytes(out,"  "),m)
+    let b=write_bytes(a,": ")
+    let deps=for d in 0..get(0) with cursor=b
+        dr_text_dep(m,d,cursor)
+    if deps==b
+        write_lf(write_bytes(b,"(none)"))
+    else
+        write_lf(deps)
+
+fn dr_text_order(i,out)
+    let a=write_int(write_bytes(out,"  "),i+1)
+    let b=dr_text_label(write_bytes(a,". "),get(64+i))
+    write_lf(b)
+
+fn dr_text(unused)
+    let a=write_lf(write_bytes(write_bytes(0,"Target: "),dr_view(get(1))))
+    let b=write_lf(write_bytes(write_bytes(a,"Entry: "),dr_view(get(16+get(0)-1))))
+    let start=write_lf(write_bytes(b,"Direct package dependencies (manifest order):"))
+    let mods=for m in 0..get(0) with out=start
+        dr_text_module(m,out)
+    let next=write_lf(write_bytes(mods,"Build order:"))
+    for i in 0..get(0) with out=next
+        dr_text_order(i,out)
+
+fn main(n)
+    // This internal record cannot exceed the manifest's 16 KiB plus
+    // the graph's small bounded metadata. No partial publication.
+    if n>24576
+        dr_fail(0)
+    else
+        let mode_end=dr_line(0,n)
+        let mode=same8(bytes(0,mode_end),"text",0)+2*same8(bytes(0,mode_end),"json",0)
+        if mode==0
+            dr_fail(0)
+        else
+            let target_end=dr_line(mode_end+1,n)
+            let target=dr_target(mode_end+1,target_end)
+            let graph=dr_path_row(target_end+1,n,0)
+            let checked=dr_graph(graph,n)
+            if mode==2
+                dr_json(0)
+            else
+                dr_text(0)
