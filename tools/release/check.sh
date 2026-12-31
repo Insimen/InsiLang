@@ -101,6 +101,8 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-owned-results.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-websocket.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-websocket-handshake.sh" "$work/bundle/$target"
+        bash "$root/compiler/tools/test-format" "$work/bundle/$target"
+        bash "$root/tools/format/test.sh"
         printf 'RAN %s self-rebuild and native language check\n' "$target"
     elif [[ $target == insic.wasm && -n $runner ]]; then
         "$runner" "$work/bundle/$target" < "$work/unit" > "$work/self.wasm"
@@ -124,6 +126,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-owned-results.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-websocket.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-websocket-handshake.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tools/test-format" "$runner" "$work/bundle/$target"
         if command -v node >/dev/null 2>&1; then
             node "$root/compiler/tests/test-wasm-memory.cjs" "$work/bundle/$target" "$work/seed"
         else
