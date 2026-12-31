@@ -1,0 +1,77 @@
+// Shared helpers for the local stdio editor adapter. Host records use LF
+// fields; URI fields are raw validated JSON string tokens, never file paths.
+fn ed_line(data: [byte], start)
+    let end = find8(data, start, len(data), 10)
+    if end == len(data)
+        fail "Incomplete host record."
+    else
+        end
+
+fn ed_number(start, end, maximum)
+    let value = decimal_up_to(bytes(start, end - start), maximum)
+    if value < 0
+        fail "Invalid host number."
+    else
+        value
+
+fn ed_key(index, name: [byte])
+    write_byte(write_json_string(index, name), 58)
+
+fn ed_next_key(index, name: [byte])
+    ed_key(write_byte(index, 44), name)
+
+fn ed_json(index)
+    write_json_string(ed_key(write_byte(index, 123), "jsonrpc"), "2.0")
+
+fn ed_response(index, id: [byte])
+    write_bytes(ed_next_key(ed_json(index), "id"), id)
+
+fn ed_publish(index, uri: [byte])
+    let a = write_json_string(ed_next_key(ed_json(index), "method"), "textDocument/publishDiagnostics")
+    let b = write_byte(ed_next_key(a, "params"), 123)
+    write_bytes(ed_key(b, "uri"), uri)
+
+fn ed_empty(index, uri: [byte])
+    let a = ed_next_key(ed_publish(index, uri), "diagnostics")
+    write_bytes(a, "[]}}")
+
+// Compare decoded URI strings without allocating or treating them as paths.
+// Each input token has already passed the JSON parser.
+fn ed_uri_step(a: [byte], b: [byte], state)
+    if state < 0
+        state
+    else
+        let x = state / 2048
+        let y = state - x * 2048
+        if (x == len(a) - 1) + (y == len(b) - 1)
+            if (x == len(a) - 1) * (y == len(b) - 1)
+                state
+            else
+                -1
+        else
+            let u = json_unit(a, x, at(a, x))
+            let v = json_unit(b, y, at(b, y))
+            let uw = u / 2097152
+            let vw = v / 2097152
+            if u - uw * 2097152 == v - vw * 2097152
+                (x + uw) * 2048 + y + vw
+            else
+                -1
+
+fn ed_uri_same(a: [byte], b: [byte])
+    if (len(a) < 2) + (len(a) > 1024) + (len(b) < 2) + (len(b) > 1024)
+        0
+    else
+        let state = for i in 0..len(a) with cursor = 2049
+            ed_uri_step(a, b, cursor)
+        state >= 0
+
+fn ed_uri_ok(node)
+    if json_kind(node) != 5
+        0
+    else
+        let raw = json_raw(node)
+        (len(raw) > 2) * (len(raw) <= 1024)
+
+fn ed_noop(unused)
+    write_lf(write_bytes(0, "noop"))

@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Local stdio transport/launcher for the pure InsiLang editor workers.
+# The supplied compiler must be independently verified; never run its output.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+die() { printf 'insi-editor: %s\n' "$*" >&2; exit 2; }
+[[ $# == 1 && -f $1 && -x $1 ]] || die 'usage: insi-editor VERIFIED_NATIVE_COMPILER'
+[[ $(uname -s) == Linux ]] || die 'Linux host required'
+[[ $1 != *$'\n'* && $1 != *$'\r'* ]] || die 'unsupported compiler path'
+IFS= read -r -d '' compiler < <(realpath -e -z -- "$1") || die 'cannot resolve compiler path'
+[[ $compiler != *$'\n'* && $compiler != *$'\r'* ]] || die 'unsupported compiler path'
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+common=("$root/stdlib/native/io.insi" "$root/stdlib/native/utf8.insi" "$root/stdlib/native/utf8_text.insi" "$root/stdlib/native/web.insi" "$root/stdlib/web/views.insi" "$root/stdlib/json/parse.insi" "$root/stdlib/json/query.insi")
+for worker in request diagnostic; do
+    if [[ $worker == request ]]; then module=lsp-frame; else module=lsp-position; fi
+    cat "${common[@]}" "$root/stdlib/editor/$module.insi" "$root/tools/editor/protocol.insi" "$root/tools/editor/$worker.insi" | timeout 30 "$compiler" > "$work/$worker"
+    chmod 700 "$work/$worker"
+done
+phase=0 version=0 uri=
+# Read exact ASCII header bytes without NUL-dropping or over-reading the
+# following frame. LSP validation itself runs in the request worker.
+read_header() {
+    header= length= seen=0
+    local char line digits
+    while [[ $header != *$'\r\n\r\n' ]]; do
+        if ! IFS= read -r -d '' -n 1 char; then
+            [[ -z $header ]] && return 1
+            die 'truncated frame header'
+        fi
+        [[ -n $char ]] || die 'NUL in frame header'
+        header+=$char
+        ((${#header}<=1024)) || die 'frame header exceeds limit'
+    done
+    # Obtain the transport read count; the native frame parser independently
+    # checks every header byte, length, type, duplicate and body.
+    while IFS= read -r line; do
+        line=${line%$'\r'}
+        if [[ ${line,,} =~ ^content-length:[[:blank:]]*([0-9]+)[[:blank:]]*$ ]]; then
+            ((seen==0)) || die 'duplicate content length'
+            seen=1; digits=${BASH_REMATCH[1]}
+            while [[ ${#digits} -gt 1 && $digits == 0* ]]; do digits=${digits#0}; done
+            ((${#digits}<=5)) || die 'frame body exceeds limit'
+            length=$((10#$digits))
+            ((length>0 && length<=49152)) || die 'invalid frame body length'
+        fi
+    done < <(printf '%s' "$header")
+    ((seen==1)) || die 'missing content length'
+}
+frame_output() {
+    local size
+    size=$(wc -c < "$work/response")
+    ((size>0 && size<=49152)) || die 'invalid response size'
+    printf 'Content-Length: %d\r\n\r\n' "$size"
+    cat "$work/response"
+}
+while read_header; do
+    dd iflag=fullblock,count_bytes count="$length" status=none > "$work/body"
+    [[ $(wc -c < "$work/body") == "$length" ]] || die 'truncated frame body'
+    { printf '%s\n%s\n%s\n' "$phase" "$version" "$uri"; printf '%s' "$header"; cat "$work/body"; } | timeout 10 "$work/request" > "$work/action" || die 'editor request refused'
+    exec 3< "$work/action"
+    IFS= read -r operation <&3 || die 'missing editor action'
+    case $operation in
+        ready|reply|shutdown|close)
+            cat <&3 > "$work/response"
+            frame_output
+            case $operation in
+                ready) phase=1;;
+                shutdown) phase=2;;
+                close) version=0; uri=;;
+            esac
+            ;;
+        check)
+            IFS= read -r next <&3 && IFS= read -r next_uri <&3 || die 'missing document record'
+            [[ $next =~ ^[0-9]{1,10}$ && -n $next_uri ]] || die 'invalid document record'
+            cat <&3 > "$work/document"
+            count=$(wc -c < "$work/document")
+            ((count<=32768)) || die 'document exceeds compile limit'
+            status=0
+            timeout 10 "$compiler" < "$work/document" > /dev/null 2> "$work/compiler-stderr" || status=$?
+            (($(wc -c < "$work/compiler-stderr")<=4096)) || die 'compiler diagnostic exceeds limit'
+            { printf '%s\n%s\n%s\n%s\n' "$next" "$next_uri" "$status" "$count"; cat "$work/document" "$work/compiler-stderr"; } | timeout 10 "$work/diagnostic" > "$work/response" || die 'compiler outcome cannot be mapped'
+            frame_output
+            version=$((next+1)); uri=$next_uri
+            ;;
+        noop) ;;
+        exit) exit 0;;
+        *) die 'unknown editor action';;
+    esac
+    exec 3<&-
+done
+die 'input closed before shutdown and exit'

@@ -1,0 +1,77 @@
+// Convert one direct compiler diagnostic to a versioned LSP notification.
+// Adapter input: version LF, raw URI LF, status LF, source size LF,
+// original source bytes, exact compiler stderr. Never inspect binaries.
+fn ed_versioned(index, uri: [byte], version)
+    let a = ed_publish(index, uri)
+    let b = write_int(ed_next_key(a, "version"), version)
+    ed_next_key(b, "diagnostics")
+
+fn ed_location(index, name: [byte], position)
+    let a = write_byte(ed_key(index, name), 123)
+    let b = write_int(ed_key(a, "line"), lsp_position_line(position))
+    let c = write_int(ed_next_key(b, "character"), lsp_position_column(position))
+    write_byte(c, 125)
+
+fn ed_diagnostic_json(uri: [byte], version, code, position, message: [byte])
+    let a = write_bytes(ed_versioned(0, uri, version), "[{")
+    let b = write_byte(ed_key(a, "range"), 123)
+    let c = ed_location(b, "start", position)
+    let d = ed_location(write_byte(c, 44), "end", position)
+    let e = write_byte(d, 125)
+    let f = write_int(ed_next_key(e, "severity"), 1)
+    let g = write_int(ed_next_key(f, "code"), code)
+    let h = write_json_string(ed_next_key(g, "source"), "InsiLang")
+    let i = write_json_string(ed_next_key(h, "message"), message)
+    write_bytes(i, "}]}}")
+
+fn ed_compiler_error(data: [byte], first, source: [byte], uri: [byte], version)
+    let n = len(data)
+    if n - first < 20
+        fail "Compiler refused without a supported diagnostic."
+    else
+        let code_end = find8(data, first + 6, n, 32)
+        if (same8(bytes(first, 6), "Insi E", 0) == 0) + (code_end + 12 > n)
+            fail "Compiler diagnostic format not supported."
+        else
+            if same8(bytes(code_end, 9), " at byte ", 0) == 0
+                fail "Compiler diagnostic format not supported."
+            else
+                let colon = find8(data, code_end + 9, n, 58)
+                if colon + 3 >= n
+                    fail "Compiler diagnostic format not supported."
+                else
+                    let code = ed_number(first + 6, code_end, 65535)
+                    let offset = ed_number(code_end + 9, colon, len(source))
+                    let message = bytes(colon + 2, n - colon - 3)
+                    let position = lsp_utf16_position(source, offset)
+                    if (code == 0) + (position < 0) + (at(data, colon + 1) != 32) + (at(data, n - 1) != 10) + (find8(message, 0, len(message), 10) != len(message)) + (find8(message, 0, len(message), 13) != len(message))
+                        fail "Compiler cursor has no supported editor location."
+                    else
+                        ed_diagnostic_json(uri, version, code, position, message)
+
+fn main(n)
+    let data = bytes(0, n)
+    let a = ed_line(data, 0)
+    let b = ed_line(data, a + 1)
+    let c = ed_line(data, b + 1)
+    let d = ed_line(data, c + 1)
+    let version = ed_number(0, a, 2147483647)
+    let uri_node = json_parse(a + 1, b - a - 1, 0, 16)
+    let status = ed_number(b + 1, c, 255)
+    let length = ed_number(c + 1, d, 32768)
+    let first = d + 1
+    let end = first + length
+    if (ed_uri_ok(uri_node) == 0) + (end > n) + (n - end > 4096)
+        fail "Invalid diagnostic host record."
+    else
+        let uri = json_raw(uri_node)
+        if status == 0
+            if end == n
+                write_bytes(ed_versioned(0, uri, version), "[]}}")
+            else
+                fail "Unexpected compiler diagnostic on success."
+        else
+            if status == 2
+                ed_compiler_error(data, end, bytes(first, length), uri, version)
+            else
+                fail "Compiler execution did not complete normally."
