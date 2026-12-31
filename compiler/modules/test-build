@@ -62,6 +62,10 @@ reject 'branch-move-bad.insi:6: compiler error E23' -o invalid-branch-move -- br
 [[ ! -e invalid-branch-move ]]
 
 
+printf '%s\n' 'module app' 'fn main(n)' '    let a=[65]' '    let size=len(a)' '    let first=at(a,size-1)' '    let b=move a' '    let sent=send(0,at(b,0))' '    1' > observe-app.insi
+"$build" -o observe-move -- observe-app.insi
+./observe-move </dev/null | cmp - <(printf A)
+
 # Original source LINE for a compiler type error, not a guessed column.
 printf '%b' 'module lib\r\n// comment\r\n\r\nexport fn value(n)\r\n    // body comment\r\n    "abc" + n' > 'my lib.insi'
 printf '%b' 'module app\nuse lib\nfn main(n)\n    lib.value(n)' > ./-app.insi

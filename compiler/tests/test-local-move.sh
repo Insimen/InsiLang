@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ownership is restricted to never-read fresh local integer vectors.
+# Ownership is restricted to unaliased fresh local integer vectors.
 set -euo pipefail
 export LC_ALL=C
 umask 077
@@ -28,14 +28,18 @@ reject 23 'fn main(n)\n    let a=[1]\n    let b=move a\n    at(a,0)\n'
 reject 23 'fn main(n)\n    let a=[1]\n    let b=move a\n    let c=move a\n    at(c,0)\n'
 reject 23 'fn main(n)\n    let a=[1]\n    let b=a\n    let c=move a\n    at(c,0)\n'
 reject 23 'fn main(n)\n    let a=[1]\n    let b=a\n    let c=move b\n    at(c,0)\n'
-reject 23 'fn main(n)\n    let a=[1]\n    let b=at(a,0)\n    let c=move a\n    at(c,0)\n'
+reject 23 'fn main(n)\n    let a=[1]\n    let b=at((a),0)\n    let c=move a\n    at(c,0)\n'
+reject 23 'fn f(v: [int])\n    0\nfn main(n)\n    let a=[1]\n    let b=at(a,f(a))\n    let c=move a\n    at(c,0)\n'
+reject 23 'fn main(n)\n    let a=[1]\n    let b=len((a))\n    let c=move a\n    at(c,0)\n'
+reject 23 'fn main(n)\n    let a=[1]\n    let observed=len(a)\n    let b=a\n    let c=move a\n    at(c,0)\n'
+reject 23 'fn main(n)\n    let a=[1]\n    let b=move a\n    len(a)\n'
 reject 23 'fn maker(n) -> [int]\n    [n]\nfn main(n)\n    let a=maker(n)\n    let b=move a\n    at(b,0)\n'
 reject 23 'fn f(v: [int])\n    let a=move v\n    at(a,0)\nfn main(n)\n    n\n'
 reject 23 'fn main(n)\n    let a=([1])\n    let b=move a\n    at(b,0)\n'
 reject 23 'fn main(n)\n    let a=n\n    let b=move a\n    n\n'
 reject 23 'fn main(n)\n    let b=move missing\n    n\n'
 # Each terminal alternative may independently consume a fresh vector.
-for case in branches nested matches scoped-branches; do
+for case in branches nested matches scoped-branches observe; do
     "${compile[@]}" < "$here/local-move-$case.insi" > "$work/$case"
     run "$work/$case" </dev/null | cmp - <(printf A)
 done
@@ -72,7 +76,7 @@ run "$work/deep" </dev/null | cmp - <(printf A)
 "${compile[@]}" < "$work/match-wide.insi" > "$work/match-wide"
 run "$work/match-wide" </dev/null | cmp - <(printf A)
 # The condition and scrutinee are evaluated before ownership is snapshotted.
-reject 23 'fn main(n)\n    let a=[1]\n    if at(a,0)\n        let b=move a\n        at(b,0)\n    else\n        0\n'
+reject 23 'fn f(v: [int])\n    1\nfn main(n)\n    let a=[1]\n    if f(a)\n        let b=move a\n        at(b,0)\n    else\n        0\n'
 reject 23 'fn main(n)\n    let a=[1]\n    if n\n        let b=move a\n        at(a,0)\n    else\n        0\n'
 reject 23 'fn main(n)\n    let a=[1]\n    if n\n        let b=a\n        let c=move a\n        at(c,0)\n    else\n        0\n'
 reject 23 'fn main(n)\n    let a=[1]\n    let b=move a\n    if n\n        at(b,0)\n    else\n        let c=move a\n        at(c,0)\n'

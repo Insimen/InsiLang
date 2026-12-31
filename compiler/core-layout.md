@@ -4,7 +4,7 @@ InsiLang native compiler. One process compiles one source buffer.
 Slots 0..9 hold input size, cursor, code size, symbol end, relocation end,
 entry address, parameter count, bound names, extension count and result type.
 Names/kinds 16..38 and 48..70; scoped flag 71, borrowed origin 87; local ownership/provenance states 88..110; current expression provenance 111.
-Target kernel slots 72..86; functions start at 128.
+Target kernel slots 72..86; slot 124 encodes twice the first argument position plus two, with a low delimiter bit for a nonescaping scalar observation; functions start at 128.
 Function records 128..1663, buckets 1664..1919, result-kind plus 64 times the scoped origin parameter index plus 1024 times the scoped declaration flag at slot+2560, links at slot+2561.
 Extension records 1920..2047; kinds and links end at 4222.
 Enum count 4299, 32 records of 32 words at 4300..5323.
@@ -59,7 +59,10 @@ Local metadata states: 0 ordinary immutable value (unproven origin),
 1 caller-rooted reference, 2 fresh unaliased integer vector eligible for
 transfer, 3 consumed binding. State 2 is assigned only by direct array or
 vector-loop initialization or a checked move. Every ordinary variable use
-clears state 2 conservatively, even a read; it never becomes origin proof.
+clears state 2 conservatively, except a bare local as the first argument of
+checked scalar `len` or `at`. The marker is consumed on owned-local load and reset
+at the end of each call; nested index expressions cannot inherit it.
+An observation never becomes caller-origin proof.
 A contextual `let dst = move src` checks state 2 and integer-vector
 kind, emits a normal pointer load, sets src to state 3 and dst to state 2.
 A state-3 local cannot be loaded. Terminal conditional and exhaustive match

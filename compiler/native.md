@@ -326,7 +326,9 @@ fn score(n) -> int scoped
 The compiler permits a move only from a local created directly by an array
 literal, vector loop, or a prior move. After transfer, the previous name is
 consumed: using it or moving it again is a compile-time E23 error.
-A normal reference to a fresh vector, even a read such as `at`, relinquishes
+A bare owned local passed directly to `len` or as the first argument of
+`at` remains eligible after the scalar observation. A normal reference to a
+fresh vector, including grouped arguments or user-defined calls, relinquishes
 eligibility conservatively; aliased values, parameters, ordinary function
 results, and grouped expressions cannot establish ownership. Move is
 contextual syntax in a function binding, not a reserved name. Terminal
