@@ -1,4 +1,4 @@
-# Editor protocol framing
+# Editor protocol helpers
 
 `lsp-frame.insi` reads the bounded base protocol used by the Language Server
 Protocol (LSP). Use it as a front end for an editor transport. It does not
@@ -74,3 +74,69 @@ bash compiler/tests/test-lsp-frame.sh "$WASI_RUNNER" "$INSIC_WASM"
 The suite checks header case and whitespace, UTF-8 byte counts, all strict
 prefixes of a sample frame, multiple complete/incomplete frames, duplicate
 headers, malformed framing, unsupported charset and exact size limits.
+
+## Default LSP UTF-16 positions
+
+[`lsp-position.insi`](lsp-position.insi) maps byte offsets in a UTF-8
+source document to zero-based line and UTF-16 code-unit column positions,
+and maps those positions back to byte offsets. This is useful when adapting
+compiler byte-based diagnostics to an editor using the default LSP position
+encoding. It does not convert the compiler's diagnostics automatically or
+negotiate other position encodings.
+
+Include `stdlib/native/utf8.insi` before `stdlib/editor/lsp-position.insi`,
+then the application. Supply the exact UTF-8 source document as a `[byte]`
+view, not the LSP header or JSON-escaped document representation. The input
+view can hold at most 65,536 bytes. No file access or stream transport is
+performed by this module.
+
+| Function | Result |
+| --- | --- |
+| `lsp_utf16_position(data, offset)` | Packed line/column for a valid zero-based byte offset, or `-1`. |
+| `lsp_position_line(position)` | Zero-based line from a returned position, or `-1` on failure. |
+| `lsp_position_column(position)` | Zero-based UTF-16 code-unit column from a returned position, or `-1` on failure. |
+| `lsp_utf16_offset(data, line, column)` | Exact byte offset for an existing editor position, or `-1`. |
+
+Both directions validate the entire document, including bytes following the
+requested position. Ordinary Unicode scalars occupy one UTF-16 code unit;
+supplementary-plane scalars occupy two. Combining marks, tabs and NUL bytes
+are counted as scalars, not display cells. LF, CRLF and lone CR each count as
+one line break and reset the column. The ending byte offset and the start of
+an empty trailing line are valid. The empty document has a single position
+at line 0, column 0. Invalid UTF-8, negative or out-of-range offsets/positions,
+continuation-byte interiors, the middle of a UTF-16 surrogate pair, and the
+middle of a CRLF sequence return `-1`. Positions past a line end are **not**
+clamped: this strict conversion refuses them; a host may apply a protocol's
+clamping policy separately. The mapping does not perform grapheme or visual
+cursor measurement.
+
+For example, in the text `Aé😀`, byte offset 3 maps to line 0, column 2;
+byte offset 7 maps to line 0, column 4. Column 3 is rejected because it
+would split the supplementary scalar's UTF-16 representation.
+
+```insi
+fn main(n)
+    let source = bytes(0, n)
+    let position = lsp_utf16_position(source, n)
+    if position < 0
+        fail "Invalid source document."
+    else
+        let next = write_int(0, lsp_position_line(position))
+        write_int(write_byte(next, 44), lsp_position_column(position))
+```
+
+For the printing example include `stdlib/native/io.insi` first. Each query
+uses linear time and scalar accumulators after whole-document validation.
+It copies no document bytes, creates no line table and uses no scratch-table
+slots. For many queries against a larger document, a host may construct a
+separate bounded line index. The portable runtime still reserves its normal
+input, output, stack and scratch areas.
+
+```sh
+bash compiler/tests/test-lsp-position.sh "$INSIC"
+bash compiler/tests/test-lsp-position.sh "$WASI_RUNNER" "$INSIC_WASM"
+```
+
+Tests exercise round-trip boundaries, UTF-8 validation including malformed
+suffixes, combining marks, astral characters, line break variants, invalid
+positions and the 65,536-byte maximum, including line and column 65,536.
