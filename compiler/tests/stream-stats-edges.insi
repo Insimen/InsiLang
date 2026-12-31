@@ -1,0 +1,19 @@
+fn main(n)
+    let a=put(65528,91)
+    let b=stream_init(65531)
+    let c=stream_push(65531,-32768)
+    let d=stream_init(0)
+    let e=stream_push(0,32767)
+    let f=stream_merge(65531,0)
+    let g=stream_variance(65531,1,65529)
+    if b!=1 || c!=1 || d!=1 || e!=1 || f!=1 || g!=1 || get(65528)!=91 || get(65529)!=4294836225 || get(65530)!=2 || get(65531)!=2 || get(65532)!=-1 || get(65533)!=2147418113 || get(65534)!=-32768 || get(65535)!=32767
+        fail "High reservation statistics."
+    else
+        let invalid=put(0,65537)
+        let no_push=stream_push(0,4)
+        let no_merge=stream_merge(65531,0)
+        let no_var=stream_variance(0,0,65529)
+        if no_push!=-1 || no_merge!=-1 || no_var!=-1 || get(0)!=65537 || get(1)!=32767 || get(2)!=1073676289 || get(3)!=32767 || get(4)!=32767 || get(65529)!=4294836225 || get(65530)!=2 || get(65531)!=2 || get(65532)!=-1 || get(65533)!=2147418113 || get(65534)!=-32768 || get(65535)!=32767
+            fail "Invalid statistics state."
+        else
+            write_byte(0,65)
