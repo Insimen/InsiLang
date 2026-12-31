@@ -1,0 +1,137 @@
+// Bounded validation of already supplied field byte views; no transport,
+// decoding, allocation, trimming or normalization. Stable status codes:
+// 0 accepted, 1 optional missing, 2 required missing, 3 invalid rule,
+// 4 too short, 5 too long, 6 malformed, 7 outside integer interval.
+fn form_presence(value: [byte], present, required)
+    if (present < 0) + (present > 1) + (required < 0) + (required > 1) + (present == 0)*(len(value) != 0)
+        3
+    else
+        if present == 0
+            1+required
+        else
+            0
+
+fn form_length(count, minimum, maximum)
+    if count < minimum
+        4
+    else
+        if count > maximum
+            5
+        else
+            0
+
+fn form_head(c)
+    (c == 95) + (c >= 65)*(c <= 90) + (c >= 97)*(c <= 122)
+
+fn form_word(c)
+    form_head(c) + (c >= 48)*(c <= 57)
+
+fn form_identifier_chars(value: [byte])
+    if form_head(at(value,0)) == 0
+        6
+    else
+        let ok = for i in 1..len(value) with valid = 1
+            valid*form_word(at(value,i))
+        6*(ok == 0)
+
+fn form_identifier(value: [byte], present, required, minimum, maximum)
+    if (minimum < 1) + (maximum < minimum) + (maximum > 128)
+        3
+    else
+        let status = form_presence(value,present,required)
+        if status
+            status
+        else
+            let length = form_length(len(value),minimum,maximum)
+            if length
+                length
+            else
+                form_identifier_chars(value)
+
+fn form_control_byte(c)
+    (c < 32) + (c == 127)
+
+fn form_text_ascii_control(value: [byte], start, count)
+    if count <= 256
+        for i in 0..count with hits = 0
+            hits + form_control_byte(at(value,start+i))
+    else
+        let half = count/2
+        form_text_ascii_control(value,start,half)+form_text_ascii_control(value,start+half,count-half)
+
+fn form_text_content(value: [byte], minimum, maximum)
+    if len(value)>16384
+        5
+    else
+        let count = utf8_size(value)
+        if count < 0
+            6
+        else
+            if form_text_ascii_control(value,0,len(value))
+                6
+            else
+                form_length(count,minimum,maximum)
+
+fn form_text(value: [byte], present, required, minimum, maximum)
+    if (minimum < 0) + (maximum < minimum) + (maximum > 4096)
+        3
+    else
+        let status = form_presence(value,present,required)
+        if status
+            status
+        else
+            form_text_content(value,minimum,maximum)
+
+fn form_integer_store(value, minimum, maximum, result_slot)
+    if (value < minimum) + (value > maximum)
+        7
+    else
+        let saved = put(result_slot,value)
+        0
+
+fn form_integer_magnitude(data: [byte], negative, first, minimum, maximum, result_slot)
+    let count = len(data)-first
+    let last = at(data,len(data)-1)-48
+    if count > 19
+        7
+    else
+        // Parse all but the last digit with the existing bounded decimal
+        // helper, then keep the final magnitude negative for signed MIN.
+        let prefix = form_integer_prefix(data,first,count-1)
+        if (prefix < 0) + (prefix == 922337203685477580)*(last > 7+negative)
+            7
+        else
+            let magnitude = 0-prefix*10-last
+            form_integer_store(magnitude*(2*negative-1),minimum,maximum,result_slot)
+
+fn form_integer_prefix(data: [byte], first, count)
+    if count == 0
+        0
+    else
+        decimal_up_to(slice(data,first,count),922337203685477580)
+
+fn form_integer_content(value: [byte], minimum, maximum, result_slot)
+    if len(value)==0
+        4
+    else
+        if len(value)>20
+            5
+        else
+            let negative = at(value,0)==45
+            let first = negative
+            if (len(value)==first) + (span8(value,first,len(value),48,57)!=len(value))
+                6
+            else
+                form_integer_magnitude(value,negative,first,minimum,maximum,result_slot)
+
+// Writes one caller-owned scratch slot only on status 0. Every failure
+// and optional missing preserves its prior contents. Exact signed i64.
+fn form_integer(value: [byte], present, required, minimum, maximum, result_slot)
+    if (minimum > maximum) + (result_slot < 0) + (result_slot > 65535)
+        3
+    else
+        let status = form_presence(value,present,required)
+        if status
+            status
+        else
+            form_integer_content(value,minimum,maximum,result_slot)
