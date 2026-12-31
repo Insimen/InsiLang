@@ -1,0 +1,66 @@
+// Consumer receives exactly 1000 ordered values before cancelling.
+// Producer has to observe cancelled while still trying to publish.
+fn ch_live_produce(sequence)
+    if sequence == -3
+        -3
+    else
+        let status = channel_try_send(2,7,sequence)
+        if status == -3
+            let seen = poke(0,sequence)
+            -3
+        else
+            if status < 0
+                fail "Live producer unexpectedly closed."
+            else
+                sequence + status
+
+fn ch_live_consume(sequence)
+    if sequence == 1000
+        sequence
+    else
+        let result = channel_try_recv(2,7)
+        if result == -1
+            sequence
+        else
+            if result < 0
+                fail "Live consumer unexpectedly stopped."
+            else
+                if channel_value(result) != sequence
+                    fail "Live cancellation order mismatch."
+                else
+                    if sequence == 999
+                        let stopped = channel_cancel(2,7)
+                        let seen = poke(1,1000)
+                        1000
+                    else
+                        sequence + 1
+
+fn ch_live_worker(id)
+    if id == 0
+        let result = for attempt in 0..10000000 with sequence = 0
+            ch_live_produce(sequence)
+        if result != -3
+            fail "Producer did not observe cancellation."
+        else
+            1
+    else
+        let result = for attempt in 0..10000000 with sequence = 0
+            ch_live_consume(sequence)
+        if result != 1000
+            fail "Consumer did not reach cancellation point."
+        else
+            1
+
+fn main(n)
+    let reserve = arena(32)
+    let setup = channel_init(2,7)
+    let sentinel = poke(31,-72)
+    let id = launch(2)
+    let done = ch_live_worker(id)
+    let barrier = join(id)
+    let count = raw(0)
+    if (count<1000)+(count>1007)+(raw(1)!=1000)+(raw(31)!=-72)+(channel_close(2,7)!=-3)+(channel_try_recv(2,7)!=-3)
+        fail "Live cancellation final state mismatch."
+    else
+        let output = send(0,65)
+        1

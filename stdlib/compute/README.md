@@ -64,6 +64,13 @@ as [the byte scanner](buffer.insi) does.
 - The portable backend rejects a multi-worker request. To schedule
   parallel portable analytics, use the [rank protocol](../../examples/compute/README.md#parallel-jobs-on-portable-targets).
 
+## Worker communication
+
+A Linux x86-64 server team can use [bounded worker channels](channel.md)
+for nonblocking single-producer/single-consumer messages, close/drain,
+and cooperative cancellation. These are separate from range aggregation;
+they use checked atomic control words and a fixed caller-reserved arena.
+
 ## Event queries
 
 The [example format](../../examples/compute/README.md#wire-format)

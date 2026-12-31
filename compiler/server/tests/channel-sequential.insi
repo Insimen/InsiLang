@@ -1,0 +1,42 @@
+// Capacity one, nonblocking backpressure, wraparound, signed boundaries,
+// close/drain and cancellation. Exercise nonzero base and adjacent lanes.
+fn ch_assert(ok)
+    if ok == 1
+        0
+    else
+        fail "Sequential channel assertion failed."
+
+fn ch_cancel_checks(base)
+    let setup = channel_init(base,2)
+    let sent = ch_assert(channel_try_send(base,2,-19)==1)
+    let cancelled = ch_assert(channel_cancel(base,2)==1)
+    let again = ch_assert(channel_cancel(base,2)==1)
+    let no_recv = ch_assert(channel_try_recv(base,2)==-3)
+    let no_send = ch_assert(channel_try_send(base,2,19)==-3)
+    let closure = ch_assert(channel_close(base,2)==-3)
+    1
+
+fn ch_one(base)
+    let setup = channel_init(base,1)
+    let initial = ch_assert(channel_try_recv(base,1)==-1)
+    let sent = ch_assert(channel_try_send(base,1,-2147483648)==1)
+    let full = ch_assert(channel_try_send(base,1,2147483647)==0)
+    let minimum = ch_assert(channel_value(channel_try_recv(base,1))==-2147483648)
+    let missing = ch_assert(channel_try_recv(base,1)==-1)
+    let maximum = ch_assert(channel_try_send(base,1,2147483647)==1)
+    let closed = ch_assert(channel_close(base,1)==1)
+    let again = ch_assert(channel_close(base,1)==1)
+    let after = ch_assert(channel_try_send(base,1,0)==-2)
+    let drained = ch_assert(channel_value(channel_try_recv(base,1))==2147483647)
+    let empty = ch_assert(channel_try_recv(base,1)==-2)
+    1
+
+fn main(n)
+    let reserve = arena(40)
+    let first = poke(0,71)
+    let end = poke(39,72)
+    let one = ch_assert(ch_one(1)==1)
+    let other = ch_assert(ch_cancel_checks(12)==1)
+    let guards = ch_assert((raw(0)==71)*(raw(39)==72))
+    let output = send(0,65)
+    1

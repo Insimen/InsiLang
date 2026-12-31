@@ -1,0 +1,37 @@
+// Race single-producer close and single-consumer cancellation over many
+// independent one-slot rings. Cancellation must win in every interleaving.
+fn ch_race_init(index)
+    channel_init(index*6,1)
+
+fn ch_race_action(index,id)
+    if id
+        channel_cancel(index*6,1)
+    else
+        let status = channel_close(index*6,1)
+        if (status != 1)*(status != -3)
+            fail "Unexpected close outcome."
+        else
+            1
+
+fn ch_race_verify(index)
+    let base = index*6
+    if (channel_try_recv(base,1)!=-3)+(channel_try_send(base,1,-19)!=-3)+(channel_close(base,1)!=-3)
+        fail "Cancellation did not win close race."
+    else
+        1
+
+fn main(n)
+    let reserve = arena(6144)
+    let initialized = for index in 0..1024 with words = 0
+        words + ch_race_init(index)
+    let id = launch(2)
+    let raced = for index in 0..1024 with count = 0
+        count + ch_race_action(index,id)
+    let barrier = join(id)
+    let verified = for index in 0..1024 with count = 0
+        count + ch_race_verify(index)
+    if (initialized != 6144)+(raced != 1024)+(verified != 1024)
+        fail "Incomplete channel close/cancel race."
+    else
+        let output = send(0,65)
+        1

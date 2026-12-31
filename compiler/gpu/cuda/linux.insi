@@ -72,9 +72,27 @@ fn cu_x64_ptr(negative,address)
     let value = immediate(0,address)
     native_code([0xC3])
 
+fn cu_x64_site(image: [byte])
+    let version = read_u32_le(image,232)
+    let position = read_u32_le(image,236)
+    if version == 0x314C3658
+        position
+    else
+        // Legacy layout was a fixed offset with zeroed header padding.
+        if version==0 && position==0
+            3449
+        else
+            fail "Unknown Linux x64 server declaration format."
+
 fn cu_x64(image: [byte])
-    let site = 3449
-    if (read_u32_le(image,16) != 0x3E0002) + (read_i64_le(image,24) != 0x400259) + (read_i64_le(image,96) != len(image)) + (read_u32_le(image,site) != 0x0fec394c) + (read_u32_le(image,site + 9) != 0xe5894855)
+    let site = cu_x64_site(image)
+    if (read_u32_le(image,16) != 0x3E0002) + (read_i64_le(image,24) != 0x400259) + (read_i64_le(image,96) != len(image)) + (site < 601) + (site > len(image)-66)
+        fail "Expected a matching Linux x64 server command."
+    else
+        cu_x64_stub(image,site)
+
+fn cu_x64_stub(image: [byte],site)
+    if (read_u32_le(image,site) != 0x0fec394c) + (read_u32_le(image,site + 9) != 0xe5894855)
         fail "Expected the Linux x64 server and CUDA stub first."
     else
         let signature = cu_verify(image,site + 30)

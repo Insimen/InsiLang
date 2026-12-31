@@ -1,0 +1,29 @@
+// Largest public capacity, full ring, complete ordered drain and guard lanes.
+fn max_send(i)
+    if channel_try_send(1,65536,i-32768)==1
+        1
+    else
+        fail "Maximum channel fill mismatch."
+
+fn max_recv(i)
+    if channel_value(channel_try_recv(1,65536))==i-32768
+        1
+    else
+        fail "Maximum channel drain mismatch."
+
+fn main(n)
+    let memory=arena(65543)
+    let first=poke(0,73)
+    let last=poke(65542,74)
+    let setup=channel_init(1,65536)
+    let sent=for i in 0..65536 with count=0
+        count+max_send(i)
+    let full=channel_try_send(1,65536,123)
+    let closed=channel_close(1,65536)
+    let received=for i in 0..65536 with count=0
+        count+max_recv(i)
+    if setup==65541 && sent==65536 && full==0 && closed==1 && received==65536 && channel_try_recv(1,65536)==(-2) && raw(0)==73 && raw(65542)==74
+        let output=send(0,65)
+        1
+    else
+        fail "Maximum channel state mismatch."

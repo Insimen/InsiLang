@@ -1,0 +1,126 @@
+// Nonblocking single-producer/single-consumer channel over the Linux
+// x86-64 server's shared arena. All header lanes are atomic. Each payload
+// slot is owned by exactly one side at a time, published by release-store of the index.
+// Initialize a disjoint, initially zero header before launch; do not reset
+// or modify the header or payload outside this API. No allocation or wait
+// is performed by send, receive, close or cancel.
+fn channel_words(cap)
+    if (cap < 1) + (cap > 65536)
+        fail "Invalid channel capacity."
+    else
+        cap + 5
+
+// Four header lanes: head, tail, state (0 open, 1 closed, 2 cancelled),
+// immutable capacity. There are cap+1 payload lanes, one always unused.
+fn channel_extent(base,cap)
+    let words = channel_words(cap)
+    if (base < 0) + (base > 4398046511104 - words)
+        fail "Invalid channel address."
+    else
+        base + words - 1
+
+fn channel_init(base,cap)
+    let last = channel_extent(base,cap)
+    let extent = aload(last)
+    if (aload(base) != 0) + (aload(base+1) != 0) + (aload(base+2) != 0) + (aload(base+3) != 0)
+        fail "Channel header must be initially zero."
+    else
+        let initialized = axchg(base+3,cap)
+        channel_words(cap)
+
+fn channel_check(base,cap)
+    let last = channel_extent(base,cap)
+    if aload(base+3) != cap
+        fail "Channel capacity mismatch."
+    else
+        channel_state(base)
+
+fn channel_state(base)
+    let state = aload(base+2)
+    if (state < 0) + (state > 2)
+        fail "Invalid channel state."
+    else
+        state
+
+fn channel_pos(base,cap)
+    let pos = aload(base)
+    if (pos < 0) + (pos > cap)
+        fail "Invalid channel index."
+    else
+        pos
+
+fn channel_next(pos,cap)
+    if pos == cap
+        0
+    else
+        pos + 1
+
+// Single producer only. Return 1 if published, 0 if full, -2 if closed,
+// -3 if cancelled. A send which sampled open before cancel may publish.
+fn channel_try_send(base,cap,value)
+    let state = channel_check(base,cap)
+    if (value < -2147483648) + (value > 2147483647)
+        fail "Channel payload is not signed i32."
+    else
+        let head = channel_pos(base,cap)
+        let tail = channel_pos(base+1,cap)
+        if state == 2
+            -3
+        else
+            if state == 1
+                -2
+            else
+                channel_send_open(base,cap,head,tail,value)
+
+fn channel_send_open(base,cap,head,tail,value)
+    let next = channel_next(tail,cap)
+    if next == head
+        0
+    else
+        let payload = poke(base+4+tail,value)
+        let published = astore(base+1,next)
+        1
+
+// Single consumer only. Return the nonnegative encoded i32 on success,
+// -1 empty/open, -2 closed/drained, -3 cancelled. Close is sampled before
+// observing tail, so an observed close cannot hide a final publication.
+fn channel_try_recv(base,cap)
+    let state = channel_check(base,cap)
+    let head = channel_pos(base,cap)
+    let tail = channel_pos(base+1,cap)
+    if state == 2
+        -3
+    else
+        if head == tail
+            0 - state - 1
+        else
+            let value = raw(base+4+head)
+            let released = astore(base,channel_next(head,cap))
+            value + 2147483648
+
+fn channel_value(result)
+    if (result < 0) + (result > 4294967295)
+        fail "Channel receive did not return a payload."
+    else
+        result - 2147483648
+
+// Producer only, after its final send. Cancellation takes precedence and
+// cannot be overwritten by close. Existing payloads may still be drained.
+fn channel_close(base,cap)
+    let state = channel_check(base,cap)
+    let head = channel_pos(base,cap)
+    let tail = channel_pos(base+1,cap)
+    let previous = acas(base+2,0,1)
+    if previous == 2
+        -3
+    else
+        1
+
+// Either side can cancel, independently of the other side's progress.
+// Unlike close, cancellation abandons queued messages.
+fn channel_cancel(base,cap)
+    let state = channel_check(base,cap)
+    let head = channel_pos(base,cap)
+    let tail = channel_pos(base+1,cap)
+    let changed = axchg(base+2,2)
+    1

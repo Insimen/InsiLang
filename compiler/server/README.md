@@ -131,12 +131,26 @@ changes are visible even if buffered stdout is withheld.
 | `randf(i, n, seed, scale)` | Fill n lanes with scaled deterministic initialization values. Pass the returned state to the next chunk. Seeds 0 and 2³² are equivalent. The generator repeats after 2³² samples. |
 | `bpack(dst, src, n)` | Round n FP32 values to BF16, nearest with ties to even. Output occupies n/2 disjoint lanes. |
 | `bdot(w, x, n)` | Multiply n packed BF16 values by FP32 inputs, expanding in registers and accumulating in FP64. Both BF16 operations require a positive multiple of four elements. |
+| `aload(i)` | Acquire-load one aligned signed 32-bit word in the checked shared arena (Linux x86-64 server). |
+| `astore(i, value)` | Release-store a checked signed 32-bit word, returning the stored value. |
+| `axchg(i, value)` | Atomically exchange a checked signed 32-bit word, returning its previous signed value. |
+| `acas(i, expected, desired)` | Atomically compare and exchange a checked signed 32-bit word, returning the previous value whether or not it matched. |
 | `launch(p)`, `join(id)` | Start a team and return worker IDs 0 through p−1. Each process must join with its own ID. Children exit at join. The original process waits for all children and propagates failure. |
 | `gpumat(out, w, x, rows, width, batch)` | [OpenCL FP32 tensor operation](../gpu/opencl-training.md#operation-encoding) after linking. An unlinked call fails. |
 
 Only the shared parts of the arena communicate worker results. Scalar
 scratch, stack and standard output buffers are private after fork.
 Assign disjoint writes and join before consuming another worker's result.
+For communication during a team, the Linux x86-64 server additionally
+supports checked 32-bit atomic words. Exchanges and compare-exchanges use
+locked operations; aligned loads acquire and aligned stores release published writes on x86-64.
+Every index must be inside the initialized arena, and exchange operands
+must fit signed 32 bits, even when the expected value does not match.
+Do not mix ordinary writes or floating-point access with atomic control
+words. This does not make arbitrary shared access thread safe. See
+[bounded worker channels](../../stdlib/compute/channel.md) for a restricted
+single-producer/single-consumer protocol. Portable, Windows and ARM64
+server profiles do not supply these four primitives.
 Nested teams are rejected. Never fork after initializing the GPU driver.
 Do not resize a file while it is mapped. External faults such as truncation,
 disk exhaustion or the OS killing a process can interrupt a program.
