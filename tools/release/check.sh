@@ -290,7 +290,7 @@ if [[ -n $runner ]]; then
 else
     insi_replay_differential "$root" "$work/bundle/$host"
 fi
-if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1; then
+if [[ $(uname -m) == x86_64 ]]; then
     if [[ -n $runner ]]; then
         bash "$root/tools/dependencies/test.sh" "$runner"
     else
