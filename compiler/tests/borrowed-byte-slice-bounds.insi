@@ -1,0 +1,9 @@
+// A checked borrowed result keeps the existing bound checks. A failure
+// must withhold the previously buffered byte.
+fn crop(data: [byte],left,count) -> [byte] scoped data
+    slice(data,left,count)
+
+fn main(n)
+    let buffered=send(0,65)
+    let part=crop("abc",read(0)-1,read(1)-1)
+    copy8(1,part)

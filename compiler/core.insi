@@ -853,14 +853,19 @@ fn slot_number(pos,left,value,mark)
         else
             -1
 
-fn call_origin(pos)
+fn call_origin(pos,builtin)
     if get(87)
-        let slot = find_function(pos,get(symbol_bucket(pos,0)))
-        if slot
-            let contract = get(slot+2560)
-            contract/64-16*(contract/1024)
+        // A checked byte subview preserves only its first argument's
+        // origin; it cannot allocate or return an unrelated reference.
+        if builtin==6
+            1
         else
-            0
+            let slot = find_function(pos,get(symbol_bucket(pos,0)))
+            if slot
+                let contract = get(slot+2560)
+                contract/64-16*(contract/1024)
+            else
+                0
     else
         0
 
@@ -910,8 +915,8 @@ fn borrow_observation(pos,op)
             0
 
 fn generic_call(pos,depth,code)
-    let origin = call_origin(pos)
     let builtin = view_op(code)
+    let origin = call_origin(pos,builtin)
     let observation = put(124,borrow_observation(pos,builtin))
     let signature = arguments(depth,1,0,origin,0)
     let clear = put(124,0)

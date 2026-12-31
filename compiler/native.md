@@ -294,6 +294,21 @@ fn keep(point: Point) -> Point scoped point
     choose(Point(0), point)
 ```
 
+A checked byte subview also preserves the declared caller origin when its
+first argument is proven:
+
+```insi
+fn subview(data: [byte], left, count) -> [byte] scoped data
+    slice(data, left, count)
+```
+
+The slice retains its existing checked bounds and never allocates or
+extends the parent view. Only the first argument carries a reference
+proof; the scalar offset and count cannot establish one. Nested slices
+and caller-rooted aliases preserve that proof. A slice of an unrelated
+parameter, fresh literal, unproven input view or grouped expression does
+not establish provenance.
+
 The compiler checks the called function's exact argument and result types,
 and verifies its scoped origin on every terminal path. Nested calls,
 including checked recursion, propagate only the selected argument's origin.
