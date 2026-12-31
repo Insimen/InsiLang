@@ -4,11 +4,10 @@
 fn score_invalid(n)
     2147483648
 
-// A Unicode White_Space definition for the pure candidate. Verify
-// exact platform CharacterSet.whitespacesAndNewlines parity on macOS
-// before replacing the existing Swift host; its OS-defined set may differ.
+// Foundation CharacterSet.whitespacesAndNewlines as measured on
+// macOS 27.3.1. Includes U+200B, unlike Unicode White_Space.
 fn score_whitespace(c)
-    ((c >= 9) * (c <= 13)) + (c == 32) + (c == 133) + (c == 160) + (c == 5760) + ((c >= 8192) * (c <= 8202)) + (c == 8232) + (c == 8233) + (c == 8239) + (c == 8287) + (c == 12288)
+    ((c >= 9) * (c <= 13)) + (c == 32) + (c == 133) + (c == 160) + (c == 5760) + ((c >= 8192) * (c <= 8203)) + (c == 8232) + (c == 8233) + (c == 8239) + (c == 8287) + (c == 12288)
 
 fn score_trim_start(source: [byte], pos)
     if pos >= len(source)

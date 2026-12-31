@@ -142,10 +142,10 @@ The [candidate parser](input.insi) validates a signed 32-bit score input
 without using Swift. It returns a distinct invalid sentinel, checks the
 64-byte raw UTF-8 bound before trimming, strictly decodes UTF-8, accepts
 a leading ASCII plus or minus or Unicode minus sign, checks every
-decimal digit and rejects overflow. Its whitespace set is explicit
-Unicode White_Space. The existing preview uses Foundation's
-`CharacterSet.whitespacesAndNewlines`; exact compatibility still needs
-the reference parser comparison on macOS.
+decimal digit and rejects overflow. Its explicit whitespace set matches a complete scalar enumeration of
+Foundation's `CharacterSet.whitespacesAndNewlines` on macOS 27.3.1.
+It includes U+200B, which is not in the Unicode White_Space set. Other
+macOS versions should repeat the reference check.
 
 The [single-field entry](input-entry.insi) translates the result into
 one canonical decimal line or `invalid` and can be compiled to the
@@ -157,8 +157,8 @@ and accessibility controls. Do not expose arbitrary OS selectors or
 guest capabilities.
 
 The [pure corpus adapter](input-corpus.insi) and [inert reference
-fixtures](input.cases) cover 4,083 distinct byte inputs, 2,366 accepted
-and 1,717 rejected. Each non-comment fixture line has exactly two
+fixtures](input.cases) cover 4,099 distinct byte inputs, 2,373 accepted
+and 1,726 rejected. Each non-comment fixture line has exactly two
 space-separated base64 fields, bounded corpus input and expected full
 stdout. Build the corpus source as below, using an already verified
 native InsiLang compiler on Linux:
@@ -181,9 +181,14 @@ done < examples/macos-score-preview/input.cases
 The native Linux and WASI corpus results matched an independent
 decimal/Unicode oracle byte for byte, including six malformed corpus
 refusals on each target. The single-field entry passed 15 boundary and
-invalid-input cases on both targets. A structurally checked macOS
-ARM64 object was also emitted (11,584 bytes, `_insi_run` and `_start`
-exports); its native execution has not yet been tested. No other
+invalid-input cases on both targets. The macOS
+ARM64 parser object was emitted (11,584 bytes, `_insi_run` and `_start`
+exports). Both the native callable ABI probe and the separate native
+corpus executable were linked and run on Apple Silicon macOS 27.3.1,
+SDK 27.3 and deployment target macOS 13.0. All 4,099 cases matched the
+original Swift Foundation parser byte for byte; all six malformed corpus
+refusals passed. The original decoder comparison preserved BOM and
+rejected malformed UTF-8 before constructing the Swift reference input. No other
 language source or generated executable is added by this candidate.
 
 The preview still uses its verified Swift UI and parser until the
@@ -222,8 +227,9 @@ xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=13.0 \
 
 The generator has reproduced its object byte-for-byte on Linux, and
 the object header, all 12 branch relocations and every executed
-instruction were structurally checked with LLVM disassembly. It has
-not yet been linked or executed on an actual Mac. This proves object
-generation, not a functioning AppKit window; future native controls,
+instruction were structurally checked with LLVM disassembly. The corrected parser and ABI probe were then linked and executed with
+Foundation and AppKit on Apple Silicon macOS 27.3.1, returning status
+zero. This verifies object generation and the narrow callable bridge,
+not a functioning AppKit window; future native controls,
 typed floating-point ABI calls, callbacks, state, accessibility and
 native Liquid Glass are separately gated.
