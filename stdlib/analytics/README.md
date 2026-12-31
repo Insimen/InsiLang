@@ -54,7 +54,12 @@ and sum 0.
 The library visits the selected range once and commits results only
 after admission and range validation. It packs count and sum into
 one scalar fold; there is no per-item scratch write, secondary vector,
-histogram or dynamic allocation.
+histogram or dynamic allocation. The admitted integer threshold and mode
+are normalized once to `minimum = cut + 1 - inclusive` before the fold.
+Every examined value then uses the single equivalent comparison
+`value >= minimum`. The largest normalized minimum is 256 for bytes
+and 2,147,483,648 for signed32 values; both fit signed64. No examined
+integer domain check is skipped, not even when no value can match.
 
 The maximum byte sum is `255 * 65,536 = 16,711,680`. Using 17 bits for
 count and the remaining bits for sum keeps the packed fold below
@@ -74,7 +79,7 @@ percentile, or floating-point estimate.
 
 Run `bash compiler/tests/test-threshold.sh /path/to/insic-linux-x64`
 or `bash compiler/tests/test-threshold.sh /path/to/wasi-run /path/to/insic.wasm`.
-Python 3 is required only for the independent synthetic-data oracle.
+The fixed, independently calculated fixtures are replayed without Python.
 The tests cover strict and inclusive ties, zero/negative sums, exact
 signed32 extrema, out-of-domain values, half-open ranges, maximum byte
 and integer inputs, all 256 byte threshold values in both modes,
