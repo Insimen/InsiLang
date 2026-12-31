@@ -1,0 +1,134 @@
+// Decode literal word scalars into compact caller-owned scratch.
+// ASCII alphanumeric and U+00A0+ are token units; ASCII punctuation
+// and space separate words. Non-ASCII case and scalar identity preserved.
+fn keyword_error(code,item)
+    let a=write_int(copy8(0,"KEYWORD-RANK-E"),code)
+    let b=write_int(copy8(a," item "),item)
+    error(write_lf(b))
+
+fn keyword_word(scalar)
+    (scalar>=48 && scalar<=57) || (scalar>=65 && scalar<=90) || (scalar>=97 && scalar<=122) || scalar>=160
+
+fn keyword_normalize(scalar)
+    if keyword_word(scalar)
+        scalar+32*int(scalar>=65 && scalar<=90)
+    else
+        0
+
+// Packed state high part is raw byte cursor; low part is scalar count.
+// The JSON parser validates the complete document first, then json_unit
+// decodes literal, escaped and surrogate pair spellings alike.
+fn keyword_decode_step(raw: [byte],i,state,base,code,item)
+    let cursor=state/512
+    let count=state%512
+    if i!=cursor
+        state
+    else
+        let unit=json_unit(raw,i,at(raw,i))
+        let width=unit/2097152
+        let scalar=unit-width*2097152
+        if unit<0 || scalar<32 || (scalar>=127 && scalar<=159)
+            keyword_error(code,item)
+        else
+            let stored=put(base+count,keyword_normalize(scalar))
+            (i+width)*512+count+1
+
+fn keyword_decode(node,base,limit,code,item)
+    if json_kind(node)!=5
+        keyword_error(code,item)
+    else
+        let raw=json_raw(node)
+        let size=len(raw)
+        if size<=2 || size>limit+2
+            keyword_error(code,item)
+        else
+            let state=for i in 1..size-1 with cursor=512
+                keyword_decode_step(raw,i,cursor,base,code,item)
+            if state/512!=size-1 || state%512>limit
+                keyword_error(code,item)
+            else
+                state%512
+
+fn keyword_equal(base,start,length,index)
+    let slot=9606+2*index
+    if length!=get(slot+1)
+        0
+    else
+        let query=get(slot)
+        for i in 0..length with equal=1
+            equal*int(get(base+start+i)==get(9478+query+i))
+
+// Register distinct folded query words, deduplicating repeated words.
+fn keyword_register(start,stop)
+    if start<0
+        0
+    else
+        let length=stop-start
+        let count=get(9622)
+        let repeated=for i in 0..count with found=0
+            found || keyword_equal(9478,start,length,i)
+        if repeated
+            0
+        else
+            if count>=8
+                keyword_error(5,0)
+            else
+                let a=put(9606+2*count,start)
+                let b=put(9607+2*count,length)
+                put(9622,count+1)
+
+fn keyword_query_step(i,start)
+    if get(9478+i)!=0
+        if start<0
+            i
+        else
+            start
+    else
+        let applied=keyword_register(start,i)
+        -1
+
+fn keyword_query(node)
+    let size=keyword_decode(node,9478,128,5,0)
+    let reset=put(9622,0)
+    let last=for i in 0..size with start=-1
+        keyword_query_step(i,start)
+    let registered=keyword_register(last,size)
+    if get(9622)==0
+        keyword_error(5,0)
+    else
+        get(9622)
+
+// Each title word may mark any equal distinct query term, but cannot
+// increase its score a second time. Score is number of terms present.
+fn keyword_mark(start,stop,index)
+    if get(9880+index)
+        0
+    else
+        put(9880+index,keyword_equal(9624,start,stop-start,index))
+
+fn keyword_finish(start,stop)
+    if start<0
+        0
+    else
+        for i in 0..get(9622) with unused=0
+            keyword_mark(start,stop,i)
+
+fn keyword_title_step(i,start)
+    if get(9624+i)!=0
+        if start<0
+            i
+        else
+            start
+    else
+        let applied=keyword_finish(start,i)
+        -1
+
+fn keyword_score(node,item)
+    let size=keyword_decode(node,9624,256,8,item)
+    let reset=for i in 0..8 with done=0
+        put(9880+i,0)
+    let last=for i in 0..size with start=-1
+        keyword_title_step(i,start)
+    let completed=keyword_finish(last,size)
+    for i in 0..get(9622) with total=0
+        total+get(9880+i)

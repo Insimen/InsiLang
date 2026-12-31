@@ -1,0 +1,66 @@
+// Preserve admitted title scalars, not their optional JSON escape spelling.
+fn keyword_field(out,name: [byte])
+    write_byte(write_json_string(out,name),58)
+
+fn keyword_next_field(out,name: [byte])
+    keyword_field(write_byte(out,44),name)
+
+fn keyword_write_scalar(out,scalar)
+    if scalar<128
+        web_json_byte(out,scalar)
+    else
+        write_utf8_scalar(out,scalar)
+
+fn keyword_write_step(raw: [byte],i,state)
+    let pos=state/2097152
+    if i!=pos
+        state
+    else
+        let unit=json_unit(raw,i,at(raw,i))
+        let width=unit/2097152
+        let scalar=unit-width*2097152
+        (i+width)*2097152+keyword_write_scalar(state%2097152,scalar)
+
+fn keyword_write_title(out,node)
+    let raw=json_raw(node)
+    let start=write_byte(out,34)
+    let state=for i in 1..len(raw)-1 with cursor=2097152+start
+        keyword_write_step(raw,i,cursor)
+    write_byte(state%2097152,34)
+
+fn keyword_begin(rank,out)
+    if rank==0
+        write_byte(out,123)
+    else
+        write_byte(write_byte(out,44),123)
+
+fn keyword_render_item(rank,out)
+    let key=oset_at(9220,rank)
+    let id=key%2147483648
+    let score=8-key/2147483648
+    let node=map_get(8192,id,0)
+    let begin=keyword_begin(rank,out)
+    let a=write_int(keyword_field(begin,"id"),id)
+    let b=keyword_write_title(keyword_next_field(a,"title"),json_key(node,"title"))
+    let c=write_int(keyword_next_field(b,"score"),score)
+    write_byte(c,125)
+
+fn keyword_min(a,b)
+    if a<b
+        a
+    else
+        b
+
+fn keyword_report(total)
+    let count=keyword_min(total,get(9623))
+    let version=write_json_string(keyword_field(write_byte(0,123),"version"),"keyword-rank-v1")
+    let a=write_int(keyword_next_field(version,"terms"),get(9622))
+    let b=write_int(keyword_next_field(a,"total"),total)
+    let c=write_int(keyword_next_field(b,"count"),count)
+    let list=write_byte(keyword_next_field(c,"items"),91)
+    let end=for i in 0..count with cursor=list
+        keyword_render_item(i,cursor)
+    write_lf(write_bytes(end,"]}"))
+
+fn main(n)
+    keyword_report(keyword_analyze(n))

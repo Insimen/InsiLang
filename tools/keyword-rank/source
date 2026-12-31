@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Pure InsiLang library and application source composition.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+cat "$root/stdlib/native/"{io,utf8,utf8_text,web}.insi \
+    "$root/stdlib/json/"{parse,query}.insi \
+    "$root/stdlib/collections/"{map,ordered_set}.insi \
+    "$root/tools/keyword-rank/"{match,rank,report}.insi
