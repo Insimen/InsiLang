@@ -48,8 +48,9 @@ snapshot_report_tree() {
         name=$(printf '%s' "$relative" | base64 | tr -d '\n')
         if [[ -L $path ]]; then
             kind=L
-            IFS= read -r -d '' target < <(readlink "$path" && printf '\0')
-            [[ $target == *$'\n' ]]; target=${target%$'\n'}
+            # Request raw target bytes on both BSD and GNU hosts; a trailing
+            # LF can be part of the symlink target, not a line delimiter.
+            IFS= read -r -d '' target < <(readlink -n "$path" && printf '\0')
             payload=$(printf '%s' "$target" | base64 | tr -d '\n')
         elif [[ -d $path ]]; then kind=D; payload=-
         elif [[ -f $path ]]; then kind=F; payload=$(base64 < "$path" | tr -d '\n')
