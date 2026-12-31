@@ -48,10 +48,18 @@ replay() {
                     return 1
                 fi
             fi
+            if [[ $suite == lock-diff ]] && { [[ $status -ne 2 ]] || ! cmp -s "$work/stderr" <(printf '%s\n' 'Invalid package lock receipt.'); }; then
+                printf '%s\n' "$suite: invalid fixture $line has unexpected refusal status or diagnostic" >&2
+                return 1
+            fi
             refused=$((refused + 1))
         else
             if [[ $status -ne 0 || ( $suite == select-unique && -s $work/stderr ) ]] || ! cmp -s "$work/actual" "$work/expected"; then
                 printf '%s\n' "$suite: fixture $line does not match reference bytes (status $status)" >&2
+                return 1
+            fi
+            if [[ $suite == lock-diff && -s $work/stderr ]]; then
+                printf '%s\n' "$suite: successful fixture $line emitted unexpected stderr" >&2
                 return 1
             fi
             if [[ $kind == raw ]]; then raw=$((raw + count)); else rows=$((rows + count)); fi
@@ -66,6 +74,10 @@ replay() {
 cat "$root/stdlib/native/io.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/semver-test.insi" | "${compiler[@]}" > "$work/check"
 chmod 700 "$work/check"
 replay semver "$work/check" 'Semantic versions' 1833 8 5
+
+cat "$root/stdlib/native/io.insi" "$root/stdlib/package/lock-diff.insi" "$root/stdlib/package/lock-diff-test.insi" | "${compiler[@]}" > "$work/lock-diff-check"
+chmod 700 "$work/lock-diff-check"
+replay lock-diff "$work/lock-diff-check" 'Package lock receipt differences' 182 0 78
 
 cat "$root/stdlib/native/io.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/constraint-test.insi" | "${compiler[@]}" > "$work/constraint-check"
 chmod 700 "$work/constraint-check"
