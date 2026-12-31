@@ -106,6 +106,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-lsp-frame.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-position.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-utc.sh" "$work/bundle/$target"
+        if command -v python3 >/dev/null 2>&1; then bash "$root/tools/editor/test.sh" "$work/bundle/$target"; fi
         bash "$root/compiler/tools/test-format" "$work/bundle/$target"
         bash "$root/tools/format/test.sh"
         printf 'RAN %s self-rebuild and native language check\n' "$target"
@@ -139,6 +140,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-lsp-frame.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-position.sh" "$runner" "$work/bundle/$target"
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-utc.sh" "$runner" "$work/bundle/$target"
+        if command -v python3 >/dev/null 2>&1; then bash "$root/tools/editor/test.sh" "$runner" "$work/bundle/$target"; fi
         bash "$root/compiler/tools/test-format" "$runner" "$work/bundle/$target"
         if command -v node >/dev/null 2>&1; then
             node "$root/compiler/tests/test-wasm-memory.cjs" "$work/bundle/$target" "$work/seed"

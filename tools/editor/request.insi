@@ -1,0 +1,202 @@
+// One request per worker invocation. The transport supplies current phase,
+// version+1, URI token and the exact framed JSON request. No filesystem use.
+fn ed_initialize_result(id: [byte])
+    let a = ed_response(write_lf(write_bytes(0, "ready")), id)
+    let b = write_byte(ed_next_key(a, "result"), 123)
+    let c = write_byte(ed_key(b, "capabilities"), 123)
+    let d = write_json_string(ed_key(c, "positionEncoding"), "utf-16")
+    let e = write_byte(ed_next_key(d, "textDocumentSync"), 123)
+    let f = write_bytes(ed_key(e, "openClose"), "true")
+    let g = write_bytes(ed_next_key(f, "change"), "1}")
+    write_bytes(g, "}}}")
+
+fn ed_error(id: [byte], code, message: [byte])
+    let a = ed_response(write_lf(write_bytes(0, "reply")), id)
+    let b = write_byte(ed_next_key(a, "error"), 123)
+    let c = write_int(ed_key(b, "code"), code)
+    let d = write_json_string(ed_next_key(c, "message"), message)
+    write_bytes(d, "}}")
+
+fn ed_id(node)
+    let kind = json_kind(node)
+    if kind == 5
+        len(json_raw(node)) <= 1024
+    else
+        if json_is_integer(node)
+            let value = json_integer(node, -2147483649)
+            (value >= -2147483648) * (value <= 2147483647)
+        else
+            0
+
+// Distinguish absent optional capability keys from ambiguous duplicates.
+fn ed_count_key(parent, key: [byte], state)
+    let child = state / 65536
+    let count = state - child * 65536
+    json_next(parent, child) * 65536 + count + json_equals(child, key)
+
+fn ed_optional_key(parent, key: [byte])
+    let state = for i in 0..json_count(parent) with cursor = json_first(parent) * 65536
+        ed_count_key(parent, key, cursor)
+    if state > 1
+        -1
+    else
+        json_key(parent, key)
+
+fn ed_encoding_list(enc)
+    if enc == 0
+        1
+    else
+        if enc < 0
+            0
+        else
+            ed_encoding_array(enc)
+
+fn ed_encoding_array(enc)
+    if json_kind(enc) != 6
+        0
+    else
+        let count = json_count(enc)
+        if count > 64
+            0
+        else
+            let hits = for i in 0..count with found = 0
+                found + json_equals(json_at(enc, i), "utf-16")
+            hits > 0
+
+fn ed_encoding_ok(params)
+    let caps = ed_optional_key(params, "capabilities")
+    if caps <= 0
+        0
+    else
+        if json_kind(caps) != 7
+            0
+        else
+            let general = ed_optional_key(caps, "general")
+            if general == 0
+                1
+            else
+                if general < 0
+                    0
+                else
+                    if json_kind(general) != 7
+                        0
+                    else
+                        ed_encoding_list(ed_optional_key(general, "positionEncodings"))
+
+fn ed_check(uri, version, text)
+    if (json_kind(text) != 5) + (len(json_raw(text)) > 32770)
+        fail "Expected bounded full document text."
+    else
+        let a = write_lf(write_bytes(0, "check"))
+        let b = write_lf(write_int(a, version))
+        let c = write_lf(write_bytes(b, json_raw(uri)))
+        write_json_text(c, text)
+
+fn ed_open(params, old: [byte], version)
+    let doc = json_key(params, "textDocument")
+    let uri = json_key(doc, "uri")
+    let next = json_integer(json_key(doc, "version"), -1)
+    if (ed_uri_ok(uri) == 0) + (next < 0) + (next > 2147483647)
+        fail "Invalid document identity or version."
+    else
+        if len(old) != 0
+            ed_noop(0)
+        else
+            if json_equals(json_key(doc, "languageId"), "insilang")
+                ed_check(uri, next, json_key(doc, "text"))
+            else
+                ed_noop(0)
+
+fn ed_change(params, old: [byte], version)
+    let doc = json_key(params, "textDocument")
+    let uri = json_key(doc, "uri")
+    let next = json_integer(json_key(doc, "version"), -1)
+    if (ed_uri_ok(uri) == 0) + (next < 0) + (next > 2147483647)
+        fail "Invalid document identity or version."
+    else
+        if (ed_uri_same(json_raw(uri), old) == 0) + (next <= version)
+            ed_noop(0)
+        else
+            let changes = json_key(params, "contentChanges")
+            let change = json_at(changes, 0)
+            if (json_count(changes) != 1) + (json_kind(change) != 7) + (json_count(change) != 1)
+                fail "Only one full-text change is supported."
+            else
+                ed_check(uri, next, json_key(change, "text"))
+
+fn ed_close(params, old: [byte])
+    let uri = json_key(json_key(params, "textDocument"), "uri")
+    if ed_uri_ok(uri) == 0
+        fail "Invalid document identity."
+    else
+        if ed_uri_same(json_raw(uri), old)
+            ed_empty(write_lf(write_bytes(0, "close")), old)
+        else
+            ed_noop(0)
+
+fn ed_notification(method, params, phase, old: [byte], version)
+    if json_equals(method, "exit")
+        if phase == 2
+            write_lf(write_bytes(0, "exit"))
+        else
+            fail "Exit before shutdown."
+    else
+        if phase != 1
+            ed_noop(0)
+        else
+            if json_equals(method, "textDocument/didOpen")
+                ed_open(params, old, version)
+            else
+                if json_equals(method, "textDocument/didChange")
+                    ed_change(params, old, version)
+                else
+                    if json_equals(method, "textDocument/didClose")
+                        ed_close(params, old)
+                    else
+                        ed_noop(0)
+
+fn ed_request(root, phase, old: [byte], version)
+    let method = json_key(root, "method")
+    let id = json_key(root, "id")
+    let params = json_key(root, "params")
+    if (json_kind(root) != 7) + (json_kind(method) != 5) + (json_equals(json_key(root, "jsonrpc"), "2.0") == 0)
+        fail "Invalid JSON-RPC request."
+    else
+        // The accepted envelope has only the standard fields. Ambiguous
+        // duplicate keys cannot be silently treated as absent notifications.
+        if json_count(root) != 2 + (id != 0) + (params != 0)
+            fail "Ambiguous JSON-RPC envelope."
+        else
+            if id == 0
+                ed_notification(method, params, phase, old, version)
+            else
+                if ed_id(id) == 0
+                    fail "Invalid request id."
+                else
+                    if json_equals(method, "initialize")
+                        if (phase != 0) + (json_kind(params) != 7) + (ed_encoding_ok(params) == 0)
+                            ed_error(json_raw(id), -32602, "Only initial UTF-16 sessions are supported.")
+                        else
+                            ed_initialize_result(json_raw(id))
+                    else
+                        if json_equals(method, "shutdown") * (phase == 1)
+                            let a = ed_response(write_lf(write_bytes(0, "shutdown")), json_raw(id))
+                            write_bytes(ed_next_key(a, "result"), "null}")
+                        else
+                            ed_error(json_raw(id), -32601, "Method not supported.")
+
+fn main(n)
+    let data = bytes(0, n)
+    let a = ed_line(data, 0)
+    let b = ed_line(data, a + 1)
+    let c = ed_line(data, b + 1)
+    let phase = ed_number(0, a, 2)
+    let version = ed_number(a + 1, b, 2147483648) - 1
+    let old = bytes(b + 1, c - b - 1)
+    let start = c + 1
+    let meta = lsp_frame(start, n - start, 49152)
+    if (meta <= 0) + (lsp_frame_size(meta) != n - start)
+        fail "Invalid editor frame."
+    else
+        let root = json_parse(start + lsp_body_offset(meta), lsp_body_length(meta), 0, 4096)
+        ed_request(root, phase, old, version)
