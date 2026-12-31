@@ -6,8 +6,12 @@ import random
 import subprocess
 import sys
 
-native, runner, wasm = sys.argv[1:]
-targets = ([native], [runner, wasm])
+if len(sys.argv) not in (2, 4):
+    raise SystemExit('usage: test-oracle.py NATIVE [WASI_RUNNER WASM]')
+targets = [[sys.argv[1]]]
+if len(sys.argv) == 4:
+    targets.append(sys.argv[2:])
+backends = 'native/WASI' if len(targets) == 2 else 'native'
 HEADER = ["id", "name", "count"]
 
 
@@ -54,7 +58,8 @@ def good(label, data):
         assert proc.stdout.endswith(b"\n"), (label, "newline")
         assert json.loads(proc.stdout) == expected, (label, "reference mismatch")
         results.append(proc.stdout)
-    assert results[0] == results[1], (label, "native/WASI bytes differ")
+    if len(results) == 2:
+        assert results[0] == results[1], (label, "native/WASI bytes differ")
     return results[0]
 
 
@@ -161,4 +166,4 @@ invalid = [
 ]
 for label, data, code, record in invalid:
     bad(label, data, code, record)
-print(f"PASS: {len(valid)+2} valid reports and {len(invalid)} precise refusals on native/WASI, no partial stdout.")
+print(f"PASS: {len(valid)+2} valid reports and {len(invalid)} precise refusals on {backends}, no partial stdout.")

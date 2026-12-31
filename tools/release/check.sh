@@ -109,6 +109,10 @@ for target in "${targets[@]}"; do
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-threshold.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-stream-stats.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-ratio.sh" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-topk.sh" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then bash "$root/tools/dependency-impact/test.sh" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then bash "$root/examples/web/cart/test.sh" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-timer.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/stdlib/package/test.sh" "$work/bundle/$target"; fi
         bash "$root/compiler/tests/test-utc.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative.sh" "$work/bundle/$target"
@@ -163,6 +167,10 @@ for target in "${targets[@]}"; do
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-threshold.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-stream-stats.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-ratio.sh" "$runner" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-topk.sh" "$runner" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then bash "$root/tools/dependency-impact/test.sh" "$runner" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then bash "$root/examples/web/cart/test.sh" "$runner" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-timer.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/stdlib/package/test.sh" "$runner" "$work/bundle/$target"; fi
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-utc.sh" "$runner" "$work/bundle/$target"
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative.sh" "$runner" "$work/bundle/$target"
@@ -212,6 +220,7 @@ fi
 if command -v python3 >/dev/null 2>&1 && [[ -n $runner ]]; then
     bash "$root/tools/inventory-reconcile/test.sh" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
     bash "$root/tools/catalog-query/test.sh" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
+    bash "$root/tools/csv-report/test.sh" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
 fi
 bash "$root/compiler/tests/test-bootstrap-source" "$work/seed"
 bash "$root/compiler/device/test-packagers" "$work/seed"
