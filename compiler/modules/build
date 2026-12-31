@@ -214,30 +214,40 @@ if [[ -n $package ]]; then
     count=${#sources[@]}
     (( ${#order[@]} == count )) || die 'invalid dependency plan length'
     declare -A seen=()
-    ordered_sources=(); ordered_starts=(); ordered_lengths=()
-    : > "$work/ordered"
-    offset=0
+    changed=0
+    expected_index=0
     for idx in "${order[@]}"; do
         [[ $idx =~ ^(0|[1-9][0-9]?)$ ]] || die 'invalid dependency plan index'
         (( idx < count )) || die 'dependency plan index out of range'
         [[ -z ${seen[$idx]:-} ]] || die 'duplicate dependency plan index'
         seen[$idx]=1
-        if (( offset > 0 )); then
-            last=$(tail -c 1 "$work/ordered" | od -An -tu1)
-            if (( last != 10 )); then printf '\n' >> "$work/ordered"; ((offset+=1)); fi
-        fi
-        ordered_sources+=("${sources[idx]}")
-        ordered_starts+=("$offset")
-        ordered_lengths+=("${lengths[idx]}")
-        dd if="$work/bundle" iflag=skip_bytes,count_bytes skip="${starts[idx]}" count="${lengths[idx]}" status=none >> "$work/ordered"
-        offset=$((offset+lengths[idx]))
+        if (( idx != expected_index )); then changed=1; fi
+        expected_index=$((expected_index+1))
     done
-    (( offset <= 65536 )) || die 'ordered source exceeds 65536 bytes'
-    mv -- "$work/ordered" "$work/bundle"
-    sources=("${ordered_sources[@]}")
-    starts=("${ordered_starts[@]}")
-    lengths=("${ordered_lengths[@]}")
-    total=$offset
+    # Common case: dependency order is already correct; keep the snapshot
+    # and its source offsets, without copying or normalizing a single byte.
+    if (( changed )); then
+        ordered_sources=(); ordered_starts=(); ordered_lengths=()
+        : > "$work/ordered"
+        offset=0
+        for idx in "${order[@]}"; do
+            if (( offset > 0 )); then
+                last=$(tail -c 1 "$work/ordered" | od -An -tu1)
+                if (( last != 10 )); then printf '\n' >> "$work/ordered"; ((offset+=1)); fi
+            fi
+            ordered_sources+=("${sources[idx]}")
+            ordered_starts+=("$offset")
+            ordered_lengths+=("${lengths[idx]}")
+            dd if="$work/bundle" iflag=skip_bytes,count_bytes skip="${starts[idx]}" count="${lengths[idx]}" status=none >> "$work/ordered"
+            offset=$((offset+lengths[idx]))
+        done
+        (( offset <= 65536 )) || die 'ordered source exceeds 65536 bytes'
+        mv -- "$work/ordered" "$work/bundle"
+        sources=("${ordered_sources[@]}")
+        starts=("${ordered_starts[@]}")
+        lengths=("${ordered_lengths[@]}")
+        total=$offset
+    fi
 fi
 # Specialize bounded scalar and explicitly admitted local nominal types before namespace lowering.
 # The companion mapping is generated only on diagnostic paths.
