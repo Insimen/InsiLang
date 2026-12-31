@@ -1,0 +1,262 @@
+// Bounded, lexical document outline. Input: validated JSON-RPC id LF,
+// exact retained UTF-8 source. No code execution, imports or filesystem.
+// Scratch 32..42 belongs exclusively to this worker after the id parse.
+// 32 kind; 33 name byte offset; 34 byte length; 35 declaration line;
+// 36 name column; 37 range end line; 38 range end column; 39 output
+// cursor; 40 emitted count; 41 overflow; 42 current physical line.
+fn es_char(data: [byte], pos)
+    if (pos < 0) + (pos >= len(data))
+        -1
+    else
+        at(data, pos)
+
+fn es_head(c)
+    (c == 95) + (c >= 65) * (c <= 90) + (c >= 97) * (c <= 122)
+
+fn es_word(c)
+    es_head(c) + (c >= 48) * (c <= 57)
+
+fn es_match(data: [byte], p, end, text: [byte])
+    if len(text) <= end - p
+        same8(slice(data, p, len(text)), text, 0)
+    else
+        0
+
+fn es_gap(data: [byte], p, end)
+    span8(data, p, end, 32, 32)
+
+fn es_name_step(data: [byte], i, p)
+    if i == p
+        p + es_word(at(data, i))
+    else
+        p
+
+fn es_name_end(data: [byte], first, end)
+    let stop = first + 49
+    let limit = stop + (end - stop) * (end < stop)
+    for i in first..limit with p = first
+        es_name_step(data, i, p)
+
+fn es_reserved(name: [byte])
+    same8(name,"fn",0) + same8(name,"if",0) + same8(name,"else",0) + same8(name,"for",0) + same8(name,"in",0) + same8(name,"with",0) + same8(name,"let",0) + same8(name,"fail",0) + same8(name,"true",0) + same8(name,"false",0) + same8(name,"enum",0) + same8(name,"struct",0)
+
+// Return kind*16 + exact ASCII declaration prefix width. Type aliases
+// are not declarations in the present grammar.
+fn es_prefix(data: [byte], p, end)
+    if es_match(data,p,end,"fn ")
+        12*16+3
+    else
+        if es_match(data,p,end,"enum ")
+            10*16+5
+        else
+            if es_match(data,p,end,"struct ")
+                23*16+7
+            else
+                if es_match(data,p,end,"export fn ")
+                    12*16+10
+                else
+                    if es_match(data,p,end,"export enum ")
+                        10*16+12
+                    else
+                        if es_match(data,p,end,"export struct ")
+                            23*16+14
+                        else
+                            0
+
+// The generic prepass admits exactly [T] or [T,E] immediately after
+// the declaration name. Do not invent arbitrary type alias syntax.
+fn es_generic_end(data: [byte], p, end)
+    if es_match(data,p,end,"[T]")
+        p+3
+    else
+        if es_match(data,p,end,"[T,E]")
+            p+5
+        else
+            p
+
+fn es_parameter_byte(c)
+    es_word(c) + (c == 32) + (c == 44) + (c == 58) + (c == 46) + (c == 91) + (c == 93)
+
+fn es_function_header(data: [byte], p, end)
+    let open = es_gap(data,p,end)
+    if es_char(data,open) != 40
+        0
+    else
+        let close = find8(data,open+1,end,41)
+        if close == end
+            0
+        else
+            let first = es_gap(data,open+1,close)
+            if first == close || es_head(es_char(data,first)) == 0
+                0
+            else
+                for i in first..close with ok = 1
+                    ok * es_parameter_byte(at(data,i))
+
+fn es_header_tail(data: [byte], first, stop, end, kind)
+    let generic = es_generic_end(data,stop,end)
+    if (generic != stop) * same8(slice(data,first,stop-first),"main",0)
+        0
+    else
+        if kind == 12
+            es_function_header(data,generic,end)
+        else
+            let q = es_gap(data,generic,end)
+            (q == end) + es_match(data,q,end,"//")
+
+// Pack kind, relative byte offset, and ASCII name length into one word.
+fn es_header(data: [byte], p, end)
+    let prefix = es_prefix(data,p,end)
+    if prefix == 0
+        0
+    else
+        let kind = prefix / 16
+        let first = es_gap(data,p+prefix%16,end)
+        if first == end || es_head(es_char(data,first)) == 0
+            0
+        else
+            let stop = es_name_end(data,first,end)
+            let count = stop-first
+            if count > 48 || es_reserved(slice(data,first,count))
+                0
+            else
+                if es_header_tail(data,first,stop,end,kind)
+                    kind*4194304+first*64+count
+                else
+                    0
+
+// The entire source is UTF-8 validated once before scanning. Count each
+// non-continuation byte as one UTF-16 unit, supplementary leads as two.
+fn es_col_step(c,col)
+    col + 1 - (c >= 128) * (c <= 191) + (c >= 240)
+
+fn es_column(data: [byte], first, end)
+    for i in first..end with col = 0
+        es_col_step(at(data,i),col)
+
+fn es_position(index, line, col)
+    let a = write_int(ed_key(write_byte(index,123),"line"),line)
+    let b = write_int(ed_next_key(a,"character"),col)
+    write_byte(b,125)
+
+fn es_range(index, line, col, last, end)
+    let a = es_position(ed_key(write_byte(index,123),"start"),line,col)
+    let b = es_position(ed_next_key(a,"end"),last,end)
+    write_byte(b,125)
+
+fn es_write(data: [byte], index)
+    let a = write_json_string(ed_key(write_byte(index,123),"name"),slice(data,get(33),get(34)))
+    let b = write_int(ed_next_key(a,"kind"),get(32))
+    let c = es_range(ed_next_key(b,"range"),get(35),0,get(37),get(38))
+    let d = es_range(ed_next_key(c,"selectionRange"),get(35),get(36),get(35),get(36)+get(34))
+    write_byte(d,125)
+
+fn es_comma(index,count)
+    if count > 0
+        write_byte(index,44)
+    else
+        index
+
+fn es_emit(data: [byte])
+    if get(32) == 0
+        0
+    else
+        if get(40) == 180
+            put(41,1)
+        else
+            let index = es_comma(get(39),get(40))
+            let next = put(39,es_write(data,index))
+            let count = put(40,get(40)+1)
+            put(32,0)
+
+fn es_new(data: [byte], p, end, header)
+    if header == 0
+        0
+    else
+        let kind = header/4194304
+        let rest = header-kind*4194304
+        let name = rest/64
+        let a = put(32,kind)
+        let b = put(33,name)
+        let c = put(34,rest%64)
+        let d = put(35,get(42))
+        let e = put(36,name-p)
+        es_body_end(data,p,end)
+
+fn es_body_end(data: [byte], p, end)
+    if get(32) == 0
+        0
+    else
+        let a = put(37,get(42))
+        put(38,es_column(data,p,end))
+
+fn es_row(data: [byte], p, end)
+    let q = es_gap(data,p,end)
+    if q == end || es_match(data,q,end,"//")
+        0
+    else
+        if q != p
+            es_body_end(data,p,end)
+        else
+            // Every non-comment top-level row ends the previous outline
+            // block, including module/use or an unrecognized declaration.
+            let old = es_emit(data)
+            if get(41)
+                0
+            else
+                es_new(data,p,end,es_header(data,p,end))
+
+fn es_step(data: [byte], i, first)
+    if (i < first) + get(41)
+        first
+    else
+        let c = at(data,i)
+        if (c == 10) + (c == 13)
+            let row = es_row(data,first,i)
+            let line = put(42,get(42)+1)
+            i+1+(c == 13)*(es_char(data,i+1)==10)
+        else
+            first
+
+fn es_error(id: [byte], message: [byte])
+    let a = write_byte(ed_next_key(ed_response(0,id),"error"),123)
+    let b = write_int(ed_key(a,"code"),-32602)
+    let c = write_json_string(ed_next_key(b,"message"),message)
+    write_bytes(c,"}}")
+
+fn es_tail(data: [byte], first)
+    if (first < len(data)) * (get(41)==0)
+        es_row(data,first,len(data))
+    else
+        0
+
+fn es_symbols(id: [byte], data: [byte])
+    let a = write_byte(ed_next_key(ed_response(0,id),"result"),91)
+    let reset = put(32,0)
+    let cursor = put(39,a)
+    let count = put(40,0)
+    let overflow = put(41,0)
+    let line = put(42,0)
+    let first = for i in 0..len(data) with p = 0
+        es_step(data,i,p)
+    let tail = es_tail(data,first)
+    let final = es_emit(data)
+    if get(41)
+        es_error(id,"Document symbol count exceeds local limit.")
+    else
+        write_bytes(get(39),"]}")
+
+fn main(n)
+    let record = bytes(0,n)
+    let id_end = ed_line(record,0)
+    let id_node = json_parse(0,id_end,0,16)
+    let start = id_end+1
+    if (ed_id(id_node)==0) + (n-start>32768)
+        fail "Invalid symbol host record."
+    else
+        let id = json_raw(id_node)
+        let data = bytes(start,n-start)
+        if utf8_valid(data)
+            es_symbols(id,data)
+        else
+            es_error(id,"Document is not valid UTF-8.")

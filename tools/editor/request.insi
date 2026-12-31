@@ -8,7 +8,8 @@ fn ed_initialize_result(id: [byte])
     let e = write_byte(ed_next_key(d, "textDocumentSync"), 123)
     let f = write_bytes(ed_key(e, "openClose"), "true")
     let g = write_bytes(ed_next_key(f, "change"), "1}")
-    write_bytes(g, "}}}")
+    let h = write_bytes(ed_next_key(g, "documentSymbolProvider"), "true")
+    write_bytes(h, "}}}")
 
 fn ed_error(id: [byte], code, message: [byte])
     let a = ed_response(write_lf(write_bytes(0, "reply")), id)
@@ -16,17 +17,6 @@ fn ed_error(id: [byte], code, message: [byte])
     let c = write_int(ed_key(b, "code"), code)
     let d = write_json_string(ed_next_key(c, "message"), message)
     write_bytes(d, "}}")
-
-fn ed_id(node)
-    let kind = json_kind(node)
-    if kind == 5
-        len(json_raw(node)) <= 1024
-    else
-        if json_is_integer(node)
-            let value = json_integer(node, -2147483649)
-            (value >= -2147483648) * (value <= 2147483647)
-        else
-            0
 
 // Distinguish absent optional capability keys from ambiguous duplicates.
 fn ed_count_key(parent, key: [byte], state)
@@ -155,6 +145,19 @@ fn ed_notification(method, params, phase, old: [byte], version)
                     else
                         ed_noop(0)
 
+// A symbol query can only use the single already retained editor buffer.
+fn ed_symbols(params, old: [byte], id: [byte])
+    let doc = json_key(params, "textDocument")
+    let uri = json_key(doc, "uri")
+    if (json_kind(params) != 7) + (json_kind(doc) != 7) + (json_count(doc) != 1) + (ed_uri_ok(uri) == 0)
+        ed_error(id, -32602, "Expected the open document URI.")
+    else
+        if ed_uri_same(json_raw(uri), old)
+            let a = write_lf(write_bytes(0, "symbols"))
+            write_lf(write_bytes(a, id))
+        else
+            ed_error(id, -32602, "Document is not open.")
+
 fn ed_request(root, phase, old: [byte], version)
     let method = json_key(root, "method")
     let id = json_key(root, "id")
@@ -183,7 +186,10 @@ fn ed_request(root, phase, old: [byte], version)
                             let a = ed_response(write_lf(write_bytes(0, "shutdown")), json_raw(id))
                             write_bytes(ed_next_key(a, "result"), "null}")
                         else
-                            ed_error(json_raw(id), -32601, "Method not supported.")
+                            if json_equals(method, "textDocument/documentSymbol") * (phase == 1)
+                                ed_symbols(params, old, json_raw(id))
+                            else
+                                ed_error(json_raw(id), -32601, "Method not supported.")
 
 fn main(n)
     let data = bytes(0, n)

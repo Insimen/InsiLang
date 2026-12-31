@@ -12,13 +12,21 @@ case $# in
     *) exit 2;;
 esac
 common=("$root/stdlib/native/io.insi" "$root/stdlib/native/utf8.insi" "$root/stdlib/native/utf8_text.insi" "$root/stdlib/native/web.insi" "$root/stdlib/web/views.insi" "$root/stdlib/json/parse.insi" "$root/stdlib/json/query.insi")
-for worker in request diagnostic; do
-    if [[ $worker == request ]]; then module=lsp-frame; else module=lsp-position; fi
-    cat "${common[@]}" "$root/stdlib/editor/$module.insi" "$root/tools/editor/protocol.insi" "$root/tools/editor/$worker.insi" | "${compiler[@]}" > "$work/$worker"
+for worker in request diagnostic symbols; do
+    case $worker in
+        request) modules=("$root/stdlib/editor/lsp-frame.insi");;
+        diagnostic) modules=("$root/stdlib/editor/lsp-position.insi");;
+        symbols) modules=();;
+    esac
+    if [[ $worker == symbols ]]; then
+        cat "${common[@]}" "$root/tools/editor/protocol.insi" "$root/tools/editor/$worker.insi"
+    else
+        cat "${common[@]}" "${modules[@]}" "$root/tools/editor/protocol.insi" "$root/tools/editor/$worker.insi"
+    fi | "${compiler[@]}" > "$work/$worker"
     chmod 700 "$work/$worker"
 done
 if [[ -n $runner ]]; then
-    python3 -I "$root/tools/editor/test-lifecycle.py" "$2" "$work/request" "$work/diagnostic" "$runner"
+    python3 -I "$root/tools/editor/test-lifecycle.py" "$2" "$work/request" "$work/diagnostic" "$work/symbols" "$runner"
 else
-    python3 -I "$root/tools/editor/test-lifecycle.py" "$1" "$work/request" "$work/diagnostic"
+    python3 -I "$root/tools/editor/test-lifecycle.py" "$1" "$work/request" "$work/diagnostic" "$work/symbols"
 fi
