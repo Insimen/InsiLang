@@ -8,7 +8,7 @@ usage() {
     printf '%s\n' 'Usage: build [--target linux-x64|wasi] -o NEW_OUTPUT [--] SOURCE...' \
         '       build --package MANIFEST [--locked LOCK] -o NEW_OUTPUT' \
         '       build --package MANIFEST --write-lock -o NEW_LOCK' \
-        'Provide dependencies first and the app last. Nothing is downloaded or overwritten.'
+        'Positional sources: dependencies first, app last. Packages are ordered by explicit dependencies. Nothing is downloaded or overwritten.'
 }
 die() { printf 'module build: %s\n' "$*" >&2; exit 2; }
 target=linux-x64
@@ -74,6 +74,7 @@ cp -- "$here/modules.insi" "$work/modules.insi"
 cp -- "$here/generic.insi" "$work/generic.insi"
 paths=()
 if [[ -n $package ]]; then
+    cp -- "$here/graph.insi" "$work/graph.insi"
     package_dir=$(cd -- "$(dirname -- "$package")" && pwd -P)
     package_dir=${package_dir%/}
     head -c 16385 -- "$package" > "$work/package"
@@ -122,6 +123,7 @@ if (( record )); then
         printf 'parser %s\nresolver %s\nio %s\n' "$(digest "$work/package.insi")" \
             "$(digest "$work/modules.insi")" "$(digest "$work/io.insi")"
         printf 'generic %s\n' "$(digest "$work/generic.insi")"
+        printf 'graph %s\n' "$(digest "$work/graph.insi")"
         if [[ $target == wasi ]]; then
             printf 'core %s\nwasm %s\n' "$(digest "$work/snapshot/compiler/core.insi")" "$(digest "$work/snapshot/compiler/targets/wasm.insi")"
             for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten,project-wasm}.insi compiler/targets/wasm-proof.insi; do
@@ -193,6 +195,60 @@ location() {
         return 0
     done
 }
+# Stable topological ordering is a package-only build step. Use the exact
+# already hashed snapshots, never reread the original source files.
+if [[ -n $package ]]; then
+    cat "$work/io.insi" "$work/graph.insi" | "$ic" > "$work/graph"
+    chmod 700 "$work/graph"
+    if "$work/graph" < "$work/bundle" > "$work/order" 2> "$work/diagnostic"; then :; else
+        rc=$?; cat "$work/diagnostic" >&2
+        pattern='^MOD ([0-9]+) ([0-9]+)$'
+        if [[ $(< "$work/diagnostic") =~ $pattern ]]; then
+            code=${BASH_REMATCH[1]}; offset=${BASH_REMATCH[2]}
+            location "$offset" module "$code"
+            if [[ $code == 41 ]]; then printf '%s\n' 'module build: dependency cycle' >&2; fi
+        fi
+        exit "$rc"
+    fi
+    mapfile -t order < "$work/order"
+    count=${#sources[@]}
+    (( ${#order[@]} == count )) || die 'invalid dependency plan length'
+    declare -A seen=()
+    changed=0
+    expected_index=0
+    for idx in "${order[@]}"; do
+        [[ $idx =~ ^(0|[1-9][0-9]?)$ ]] || die 'invalid dependency plan index'
+        (( idx < count )) || die 'dependency plan index out of range'
+        [[ -z ${seen[$idx]:-} ]] || die 'duplicate dependency plan index'
+        seen[$idx]=1
+        if (( idx != expected_index )); then changed=1; fi
+        expected_index=$((expected_index+1))
+    done
+    # Common case: dependency order is already correct; keep the snapshot
+    # and its source offsets, without copying or normalizing a single byte.
+    if (( changed )); then
+        ordered_sources=(); ordered_starts=(); ordered_lengths=()
+        : > "$work/ordered"
+        offset=0
+        for idx in "${order[@]}"; do
+            if (( offset > 0 )); then
+                last=$(tail -c 1 "$work/ordered" | od -An -tu1)
+                if (( last != 10 )); then printf '\n' >> "$work/ordered"; ((offset+=1)); fi
+            fi
+            ordered_sources+=("${sources[idx]}")
+            ordered_starts+=("$offset")
+            ordered_lengths+=("${lengths[idx]}")
+            dd if="$work/bundle" iflag=skip_bytes,count_bytes skip="${starts[idx]}" count="${lengths[idx]}" status=none >> "$work/ordered"
+            offset=$((offset+lengths[idx]))
+        done
+        (( offset <= 65536 )) || die 'ordered source exceeds 65536 bytes'
+        mv -- "$work/ordered" "$work/bundle"
+        sources=("${ordered_sources[@]}")
+        starts=("${ordered_starts[@]}")
+        lengths=("${ordered_lengths[@]}")
+        total=$offset
+    fi
+fi
 # Specialize bounded scalar and explicitly admitted local nominal types before namespace lowering.
 # The companion mapping is generated only on diagnostic paths.
 build_generic() {

@@ -1,7 +1,9 @@
 # Namespaced modules (build-time)
 
-Split a portable program into named modules and put dependencies before the modules
-that use them. End with `module app` and keep `main` private. Imports resolve at build
+Split a portable program into named modules. For positional builds, put dependencies
+before the modules that use them and end with `module app`. For a package manifest,
+the build driver computes a stable dependency order from explicit `use` directives.
+Keep `main` private. Imports resolve at build
 time without a registry, filesystem discovery, or runtime lookup.
 
 ```insi
@@ -22,6 +24,15 @@ fn main(n)
 **direct** dependency with `use` and call `module.function(...)`; imports are
 not transitive. Bare user calls resolve only in the current module. A module
 may have a local function with the same name as another module's function.
+Package dependency planning uses only the manifest's snapshotted source bytes.
+It rejects missing or duplicate dependencies, self imports, imports of the
+entry module and cycles before publication. Independent modules keep their
+manifest-relative order wherever dependencies permit; already valid source
+orders are unchanged. Locks still bind the original manifest order and
+source bytes, and diagnostics refer to the original files after ordering.
+This is a bounded build graph, not independent native object compilation
+or a package registry.
+
 Calls to the current module use the bare name. Portable built-ins keep their
 normal meaning and cannot be redefined. The resolver does not modify strings
 or trailing comments. Whole-line comments and blank lines are omitted.
