@@ -102,6 +102,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-verified-borrow.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-websocket.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-websocket-handshake.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-websocket-upgrade.sh" "$work/bundle/$target"
         bash "$root/compiler/tools/test-format" "$work/bundle/$target"
         bash "$root/tools/format/test.sh"
         printf 'RAN %s self-rebuild and native language check\n' "$target"
@@ -131,6 +132,7 @@ for target in "${targets[@]}"; do
         fi
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-websocket.sh" "$runner" "$work/bundle/$target"
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-websocket-handshake.sh" "$runner" "$work/bundle/$target"
+        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-websocket-upgrade.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tools/test-format" "$runner" "$work/bundle/$target"
         if command -v node >/dev/null 2>&1; then
             node "$root/compiler/tests/test-wasm-memory.cjs" "$work/bundle/$target" "$work/seed"
