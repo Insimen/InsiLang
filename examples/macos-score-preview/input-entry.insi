@@ -1,0 +1,8 @@
+// Compile this entry with input.insi and the native UTF-8 and I/O libraries.
+// A host invokes the compiled _insi_run, copying at most 64 input bytes.
+fn main(n)
+    let number = score_parse_input(bytes(0,n))
+    if number == score_invalid(0)
+        write_lf(write_bytes(0,"invalid"))
+    else
+        write_lf(write_int(0,number))

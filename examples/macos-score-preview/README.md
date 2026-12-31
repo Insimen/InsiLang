@@ -135,3 +135,57 @@ bytes more than the same-day baseline) and still occupy 256 KiB on
 this Mac. This is not a RAM or launch-time measurement. VoiceOver,
 visual contrast/transparency fallback, iPhone, and release packaging
 were not tested.
+
+## Pure InsiLang input parser foundation
+
+The [candidate parser](input.insi) validates a signed 32-bit score input
+without using Swift. It returns a distinct invalid sentinel, checks the
+64-byte raw UTF-8 bound before trimming, strictly decodes UTF-8, accepts
+a leading ASCII plus or minus or Unicode minus sign, checks every
+decimal digit and rejects overflow. Its whitespace set is explicit
+Unicode White_Space. The existing preview uses Foundation's
+`CharacterSet.whitespacesAndNewlines`; exact compatibility still needs
+the reference parser comparison on macOS.
+
+The [single-field entry](input-entry.insi) translates the result into
+one canonical decimal line or `invalid` and can be compiled to the
+existing macOS ARM64 callable `_insi_run` object. Use the documented
+[callable workspace convention](../../compiler/targets/apple.md#calling-a-compiled-program)
+with a private zero-filled, aligned 2 MiB workspace and at most 64
+input bytes. The Apple host will own the UTF-8 byte copy, window, state
+and accessibility controls. Do not expose arbitrary OS selectors or
+guest capabilities.
+
+The [pure corpus adapter](input-corpus.insi) and [inert reference
+fixtures](input.cases) cover 4,083 distinct byte inputs, 2,366 accepted
+and 1,717 rejected. Each non-comment fixture line has exactly two
+space-separated base64 fields, bounded corpus input and expected full
+stdout. Build the corpus source as below, using an already verified
+native InsiLang compiler on Linux:
+
+```sh
+cat stdlib/native/io.insi stdlib/native/utf8.insi stdlib/native/utf8_text.insi \
+    examples/macos-score-preview/input.insi \
+    examples/macos-score-preview/input-corpus.insi > "$work/corpus.insi"
+"$work/insic-linux-x64" < "$work/corpus.insi" > "$work/corpus"
+chmod 700 "$work/corpus"
+while read -r data expected; do
+    case "$data" in '#') continue;; esac
+    printf '%s' "$data" | base64 -d > "$work/corpus.input"
+    printf '%s' "$expected" | base64 -d > "$work/corpus.expected"
+    "$work/corpus" < "$work/corpus.input" > "$work/corpus.actual"
+    cmp "$work/corpus.expected" "$work/corpus.actual"
+done < examples/macos-score-preview/input.cases
+```
+
+The native Linux and WASI corpus results matched an independent
+decimal/Unicode oracle byte for byte, including six malformed corpus
+refusals on each target. The single-field entry passed 15 boundary and
+invalid-input cases on both targets. A structurally checked macOS
+ARM64 object was also emitted (11,584 bytes, `_insi_run` and `_start`
+exports); its native execution has not yet been tested. No other
+language source or generated executable is added by this candidate.
+
+The preview still uses its verified Swift UI and parser until the
+replacement implements and tests native controls, input state,
+submission, accessibility, layout and platform visual behavior.
