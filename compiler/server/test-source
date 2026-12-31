@@ -263,7 +263,7 @@ cli_args_gate() {
         "$ic" < "$area/unit" > "$area/emitter-$target"
         chmod 700 "$area/emitter-$target"
         "$area/emitter-$target" < "$root/compiler/tests/cli-args-legacy.insi" > "$area/artifacts/$target"
-        if [[ $target != insic-linux-x64 ]]; then
+        if [[ $target != insic-linux-x64 && $target != insic.wasm ]]; then
             for expression in 'argc(0)' 'arglen(0)' 'argchr(0,0)'; do
                 status=0
                 printf 'fn main(n)\n    %s\n' "$expression" | "$area/emitter-$target" > "$area/refused" 2> "$area/diagnostic" || status=$?
@@ -351,8 +351,7 @@ cli_args_gate() {
     [[ ! -s "$area/diagnostic" ]]
     printf '3ZV\001' | cmp - "$actual"
     for mode in {A..T}; do cli_denied "$memory" "$mode"; done
-    # The package resolver must preserve the exact builtin calls and still
-    # refuse the unsupported WASI backend rather than emitting a stub.
+    # Verify the same locked package on both supported CLI targets.
     mkdir -p "$area/package"
     cp "$root/compiler/tests/cli-args-package.insi" "$area/package/app.insi"
     printf 'format 1\ntarget linux-x64\nentry app.insi\n' > "$area/package/insi.package"
@@ -360,12 +359,16 @@ cli_args_gate() {
     "$root/compiler/modules/build" --package "$area/package/insi.package" --write-lock -o "$area/package/insi.lock"
     "$root/compiler/modules/build" --package "$area/package/insi.package" --locked "$area/package/insi.lock" -o "$area/package/program"
     "$area/package/program" Z </dev/null | cmp - <(printf '21Z')
-    status=0
-    "$root/compiler/modules/build" --package "$area/package/wasi.package" -o "$area/package/unsupported.wasm" > "$area/refused" 2> "$area/diagnostic" || status=$?
-    [[ $status == 2 && ! -e "$area/package/unsupported.wasm" && ! -s "$area/refused" ]]
-    grep -Fq 'compiler error E8' "$area/diagnostic"
-    printf '%s\n' 'PASS: 28 real argv cases, 15 runtime refusals, 5 arity/type refusals, 21 guest-memory checks, 7 unchanged legacy target artifacts and 18 unsupported-target refusals.'
-    printf '%s\n' 'PASS: locked native argv package and fail-closed WASI package refusal.'
+    "$root/compiler/modules/build" --package "$area/package/wasi.package" --write-lock -o "$area/package/wasi.lock"
+    "$root/compiler/modules/build" --package "$area/package/wasi.package" --locked "$area/package/wasi.lock" -o "$area/package/program.wasm"
+    node --no-warnings -e '
+const {WASI}=require("node:wasi"),fs=require("node:fs");
+const w=new WASI({version:"preview1",args:["program","Z"],env:{},returnOnExit:true});
+const m=new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+process.exitCode=w.start(new WebAssembly.Instance(m,w.getImportObject()));' \
+        "$area/package/program.wasm" </dev/null | cmp - <(printf '21Z')
+    printf '%s\n' 'PASS: 28 real argv cases, 15 runtime refusals, 5 arity/type refusals, 21 guest-memory checks, 7 unchanged legacy target artifacts and 15 unsupported-target refusals.'
+    printf '%s\n' 'PASS: locked native and WASI argv packages, exact real host output.'
 }
 if [[ $(uname -sm) == 'Linux x86_64' ]]; then
     cli_args_gate
