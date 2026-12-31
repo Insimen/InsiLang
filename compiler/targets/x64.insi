@@ -18,18 +18,28 @@ fn function_end(slot)
 
 // Fuse an adjacent load and push. Slots 12 and 13 hold the exact end
 // position and the operand (0..127 or a biased frame displacement).
+// Portable Linux additionally remembers the exact last push so the
+// validated checked read intrinsic can consume it without a stack trip.
+fn track_push(code,end)
+    if get(118)==1
+        let site=put(82,end)
+        let operand=put(83,code)
+        end
+    else
+        end
+
 fn push_value(kind)
     if get(2) == get(12)
         let clear = put(12,0)
         let code = get(13)
         let back = put(2,get(2) - 4 - (code < 128))
         if code < 128
-            two(106,code)
+            track_push(code,two(106,code))
         else
             let op = two(255,117)
-            byte(code - 256)
+            track_push(code,byte(code - 256))
     else
-        byte(80)
+        track_push(-1,byte(80))
 
 fn bind_value(index)
     push_value(0)
@@ -182,7 +192,38 @@ fn builtin_call(id)
         let used=put(127,1)
         cli_scalar(id)
     else
-        target(user_call(0, parameter_count(id) * 281474976710656), target_offset(id))
+        if id==400 && get(118)==1
+            checked_read(0)
+        else
+            target(user_call(0, parameter_count(id) * 281474976710656), target_offset(id))
+
+// normal_call has already verified the original one-scalar signature.
+// Its final argument push must be immediately adjacent. Recover a fused
+// load or the expression's existing RAX; otherwise use the ordinary pop.
+fn read_arg(n)
+    if get(82)==get(2)
+        let code=get(83)
+        let clear=put(82,0)
+        if code<0
+            put(2,get(2)-1)
+        else
+            if code<128
+                let back=put(2,get(2)-2)
+                small(code)
+            else
+                let back=put(2,get(2)-3)
+                load_local(code-256)
+    else
+        byte(88)
+
+// Same unsigned R12 input-length guard and byte load as portable read.
+// No user-function fuel was charged by the old runtime helper.
+fn checked_read(n)
+    let arg=read_arg(n)
+    let check=three(76,57,224)
+    let valid=jump_on(131)
+    let load=three(15,182,128)
+    emit(6291456,4)
 
 // Initial argv pointer was saved by the optional Linux entry shim, outside
 // input, output, and public scratch. These helpers never expose any pointer.

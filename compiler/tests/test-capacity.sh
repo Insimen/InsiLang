@@ -55,3 +55,27 @@ run "$work/typed" < /dev/null | cmp - <(printf A)
 sed 's/typed(S27(E31.y))/typed(S26(E31.y))/' "$work/typed.insi" > "$work/mixed.insi"
 reject 8 "$work/mixed.insi"
 printf '%s\n' 'PASS: 512 declarations, colliding forward and backward calls, typed final slots, overflow and mismatch rejection.'
+
+
+# Inline or runtime-helper reads share the same exact bounds, side effects,
+# arity/type checking, output withholding and retained 64 KiB input cap.
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+"${compile[@]}" < "$here/read-inline.insi" > "$work/read"
+printf '\000\021\042\063' | run "$work/read" | cmp - <(printf 'A\021\042\063\001')
+for mode in 1 2 3 5; do
+    rc=0
+    printf "\\$(printf '%03o' "$mode")" | run "$work/read" > "$work/read-rejected" 2> "$work/read-error" || rc=$?
+    test "$rc" -eq 2 && test ! -s "$work/read-rejected"
+done
+rc=0
+run "$work/read" </dev/null > "$work/read-rejected" 2> "$work/read-error" || rc=$?
+test "$rc" -eq 2 && test ! -s "$work/read-rejected"
+{ printf '\004'; head -c 65534 /dev/zero; printf Z; } | run "$work/read" | cmp - <(printf AZ)
+rc=0
+{ printf '\004'; head -c 65535 /dev/zero; printf Z; } | run "$work/read" > "$work/read-rejected" 2> "$work/read-error" || rc=$?
+test "$rc" -eq 2 && test ! -s "$work/read-rejected"
+for expr in 'read(true)' 'read(0,1)'; do
+    printf 'fn main(n)\n    %s\n' "$expr" > "$work/read-invalid.insi"
+    reject 8 "$work/read-invalid.insi"
+done
+printf '%s\n' 'PASS: checked read arguments, single evaluation, invalid bounds/type/arity, withheld output and full input capacity.'

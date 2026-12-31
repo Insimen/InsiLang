@@ -613,6 +613,12 @@ uses Linux read, write and exit system calls.
 | 576 | Set the stack floor, call counter and vector cursor, then jump to `main` |
 | 601 onward | Emitted functions in declaration order, including inline literals |
 
+Portable Linux x64 lowers a validated direct `read(i)` to its same
+unsigned input-length guard and byte load inline. The argument is still
+evaluated once and checked by the original signature rules; invalid
+indices take the ordinary failure path, with no buffered output. The
+Windows and extended native runtime helpers retain their existing ABI.
+
 R12 holds input size. R13 marks a stack floor 1 MiB below the initial
 entry thunk's stack pointer. R14D starts at 67,108,864, decrements on
 each generated function entry and rejects zero. R15 advances through

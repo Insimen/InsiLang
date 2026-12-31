@@ -1,0 +1,38 @@
+// Read arguments must retain the checked bounds and evaluate once,
+// irrespective of whether the backend uses the runtime helper.
+fn index(value)
+    let touched=put(41,get(41)+1)
+    value
+
+fn main(n)
+    let buffered=send(0,65)
+    let mode=read(0)
+    if mode==0
+        let first=read(1)
+        let offset=2
+        let second=read(offset)
+        let third=read(index(3))
+        let a=send(1,first)
+        let b=send(2,second)
+        let c=send(3,third)
+        let d=send(4,get(41))
+        5
+    else
+        if mode==1
+            let bad=read(-1)
+            1
+        else
+            if mode==2
+                let bad=read(n)
+                1
+            else
+                if mode==3
+                    let bad=read(9223372036854775807)
+                    1
+                else
+                    if mode==4
+                        let last=send(1,read(n-1))
+                        2
+                    else
+                        let bad=read(index(n))
+                        1
