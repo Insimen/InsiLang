@@ -1,0 +1,59 @@
+// Input fixture hex (concatenated):
+// 818201020304496b 0101e2 890121 800282ac 8101e2 800141
+// 880503e8e282ac 880203ed 880303e8c0 880100 8800 0201ff 8001ff
+fn ws_assert(ok)
+    if ok==1
+        0
+    else
+        fail "WebSocket frame test failed."
+
+fn ws_test_frame(data: [byte])
+    let frame=ws_frame(data,0,65536,1)
+    let fields=ws_assert((ws_length(frame)==2)*(ws_header(frame)==6)*(ws_opcode(frame)==1)*(ws_fin(frame)==1)*(ws_masked(frame)==1))
+    let first=ws_assert(ws_payload_byte(data,0,frame,0)==72)
+    let second=ws_assert(ws_payload_byte(data,0,frame,1)==105)
+    let wrongmask=ws_assert(ws_frame(data,0,65536,0)==-2)
+    let partial=ws_assert(ws_frame(data,len(data)-1,65536,0)==-1)
+    let cap=ws_assert(ws_frame(data,0,1,1)==-3)
+    let invalid=ws_assert(ws_frame(data,-1,65536,1)==-2)
+    let invalid2=ws_assert(ws_frame(data,0,65537,1)==-2)
+    let ok=ws_assert(ws_message(data,0,frame,0,2)==0)
+    1
+
+fn ws_test_fragment(data: [byte])
+    let first=ws_frame(data,8,65536,0)
+    let ping=ws_frame(data,11,65536,0)
+    let last=ws_frame(data,14,65536,0)
+    let state=ws_message(data,8,first,0,3)
+    let part=ws_assert((ws_message_mode(state)==1)*(ws_message_total(state)==1)*(ws_message_tag(state)==2))
+    let middle=ws_assert(ws_message(data,11,ping,state,3)==state)
+    let done=ws_assert(ws_message(data,14,last,state,3)==0)
+    let orphan=ws_assert(ws_message(data,14,last,0,3)==-2)
+    let overlap=ws_assert(ws_message(data,0,ws_frame(data,0,65536,1),state,3)==-2)
+    let limit=ws_assert(ws_message(data,14,last,state,2)==-3)
+    let badfin=ws_assert(ws_message(data,18,ws_frame(data,18,65536,0),0,3)==-2)
+    let badnext=ws_assert(ws_message(data,21,ws_frame(data,21,65536,0),state,3)==-2)
+    1
+
+fn ws_test_close(data: [byte])
+    let good=ws_assert(ws_message(data,24,ws_frame(data,24,65536,0),0,0)==0)
+    let code=ws_assert(ws_message(data,31,ws_frame(data,31,65536,0),0,0)==-2)
+    let reason=ws_assert(ws_message(data,35,ws_frame(data,35,65536,0),0,0)==-2)
+    let one=ws_assert(ws_frame(data,40,65536,0)==-2)
+    let empty=ws_assert(ws_message(data,43,ws_frame(data,43,65536,0),0,0)==0)
+    let start=ws_frame(data,45,65536,0)
+    let state=ws_message(data,45,start,0,2)
+    let binary=ws_assert((ws_message_mode(state)==2)*(ws_message_total(state)==1)*(ws_message_tag(state)==0))
+    let last=ws_assert(ws_message(data,48,ws_frame(data,48,65536,0),state,2)==0)
+    1
+
+fn main(n)
+    let data=bytes(0,n)
+    if n!=51
+        fail "Invalid WebSocket test fixture."
+    else
+        let a=ws_test_frame(data)
+        let b=ws_test_fragment(data)
+        let c=ws_test_close(data)
+        let output=send(0,65)
+        1

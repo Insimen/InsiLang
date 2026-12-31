@@ -13,6 +13,7 @@ below give the source order and point to examples and memory limits.
 | [Collections](collections/README.md) | Integer maps and sets, ring queues and priority queues |
 | [Named records](../compiler/records/README.md) | Generate checked record fields at build time |
 | [HTTP](web/README.md) and [REST](web/rest.md) | Framing, routes, typed keys, conditional writes, bearer credentials |
+| [WebSocket framing](web/websocket.md) | Bounded frame and fragmented UTF-8 validation; no transport or handshake |
 | [Rounded icons](icons/README.md) | Render bounded local SVG references from a native web app; pick only the individual assets you use |
 | [Database](db/README.md) | Indexed snapshots, transactions, file catalogs and compaction |
 | [Parallel computation](compute/README.md) | Range jobs, exact integer aggregates and bounded file processing |

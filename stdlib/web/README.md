@@ -147,3 +147,9 @@ and output pages with `madvise(MADV_DONTNEED)`. Requests larger than
 input area. This is a memory reuse policy. It offers no secure erasure
 guarantee. See the [runtime limits](../../compiler/native.md) and
 [measured example](../../examples/web/README.md#measurements).
+
+## WebSocket framing
+
+For established WebSocket streams, the [bounded frame codec](websocket.md)
+validates masking, frame lengths, fragmentation and UTF-8 without assembling
+message buffers. It does not implement the HTTP upgrade or transport.
