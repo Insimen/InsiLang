@@ -10,7 +10,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 "$ic" < "$root/compiler/tools/shorten.insi" > "$work/shorten"
 chmod 700 "$work/shorten"
-# Every entry must have a distinct spelling and expected four-character alias.
+# Every entry must have a distinct spelling and expected three-character alias.
 grep -Eo '[0-9]+ \* same8\(t,"[A-Za-z_][A-Za-z0-9_]*",0\)' "$root/compiler/tools/shorten.insi" |
     sed -E 's/^([0-9]+) \* same8\(t,"([^"]+)",0\)$/\1 \2/' > "$work/table"
 awk '
@@ -18,7 +18,9 @@ awk '
     END {if (NR < 1) exit 1}
 ' "$work/table"
 awk '{print $2}' "$work/table" > "$work/words"
-awk '{if ($1<100) printf "QZ%02d\n",$1; else printf "QZ%c%d\n",65+int(($1-100)/10),$1%10}' "$work/table" > "$work/aliases"
+awk 'function digit(n) {return substr("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",n+1,1)}
+    {printf "Q%s%s\n",digit(int($1/36)),digit($1%36)}' "$work/table" > "$work/aliases"
+test "$(sort -u "$work/aliases" | wc -l)" -eq "$(wc -l < "$work/words")"
 "$work/shorten" < "$work/words" | cmp - "$work/aliases"
 cat > "$work/source" <<'INSI'
 fn x64_bytes(value)
@@ -32,11 +34,11 @@ fn main(n)
     out + 1
 INSI
 cat > "$work/expected" <<'INSI'
-fn QZ01(QZ12)
-    QZ12 + 1
+fn Q01(Q0C)
+    Q0C + 1
 fn main(n)
-    let QZ12 = QZ01(4)
-    let values = QZ12 + 60 // QZ12 x64_bytes value
+    let Q0C = Q01(4)
+    let values = Q0C + 60 // QZ12 x64_bytes value
     let text = "value QZ12 x64_bytes"
     let out = copy8(0,text)
     let written = send(out,values)
@@ -48,9 +50,9 @@ INSI
 chmod 700 "$work/raw"
 "$work/raw" </dev/null | cmp - <(printf 'value QZ12 x64_bytesA')
 sed 's/$/\r/' "$work/source" | "$work/shorten" | cmp - <(sed 's/$/\r/' "$work/expected")
-printf '0xDEADBEEF 12345 x64_bytesX value2 value' | "$work/shorten" | cmp - <(printf '0xDEADBEEF 12345 x64_bytesX value2 QZ12')
-# The extended dictionary must retain the old alias namespace and match
-# complete identifiers only. Unicode bytes in quoted/comment text are opaque.
+printf '0xDEADBEEF 12345 x64_bytesX value2 value' | "$work/shorten" | cmp - <(printf '0xDEADBEEF 12345 x64_bytesX value2 Q0C')
+# The extended dictionary must reserve both historical and new alias names
+# and match complete identifiers only. Unicode bytes in quoted/comment text are opaque.
 cat > "$work/extension" <<'INSI'
 fn wasm_guard(n)
     n+1
@@ -64,12 +66,12 @@ fn main(n)
     out+1
 INSI
 cat > "$work/extension-expected" <<'INSI'
-fn QZP1(n)
+fn Q6Z(n)
     n+1
-fn QZP2(n)
-    QZP1(n)
+fn Q70(n)
+    Q6Z(n)
 fn main(n)
-    let wasm_guard2=QZP2(64)
+    let wasm_guard2=Q70(64)
     let text="wasm_guard QZZ9"
     let out=copy8(0,text) // wasm_ops 日本語 QZP1
     let written=send(out,wasm_guard2)
@@ -83,7 +85,7 @@ chmod 700 "$work/extension-raw"
 printf '"wasm_guard α QZZ9" // wasm_ops 日本語 QZP1\n' | "$work/shorten" |
     cmp - <(printf '"wasm_guard α QZZ9" // wasm_ops 日本語 QZP1\n')
 printf 'wasm_guard wasm_guard2 prefix_wasm_guard wasm_guarded 0xDEADBEEF' | "$work/shorten" |
-    cmp - <(printf 'QZP1 wasm_guard2 prefix_wasm_guard wasm_guarded 0xDEADBEEF')
+    cmp - <(printf 'Q6Z wasm_guard2 prefix_wasm_guard wasm_guarded 0xDEADBEEF')
 reject() {
     local rc=0
     printf '%b' "$1" | "$work/shorten" > "$work/rejected" 2> "$work/error" || rc=$?
@@ -94,6 +96,22 @@ reject() {
 reject 'let value = 1\nlet QZ12 = 2\n' 'reserved bootstrap alias'
 reject 'let QZOther = 1\n' 'reserved bootstrap alias'
 reject 'let QZZ9 = 1\n' 'reserved bootstrap alias'
+reject 'let value=1\nlet Q01=2\n' 'reserved bootstrap alias'
+reject 'let Q6Z=2\n' 'reserved bootstrap alias'
+reject 'let Q9Z=2\n' 'reserved bootstrap alias'
+printf 'Qaa Q01suffix Q0 Q_1 Q01x "Q01 Q6Z" // Q01 Q6Z\n' | "$work/shorten" |
+    cmp - <(printf 'Qaa Q01suffix Q0 Q_1 Q01x "Q01 Q6Z" // Q01 Q6Z\n')
+printf '%s\n' '"value \ literal Q01" // value \ Q6Z' | "$work/shorten" |
+    cmp - <(printf '%s\n' '"value \ literal Q01" // value \ Q6Z')
+# Full admitted input, no output expansion. Quoted/comment bytes unchanged.
+{ printf '//'; head -c 65534 /dev/zero | tr '\000' x; } > "$work/full"
+"$work/shorten" < "$work/full" | cmp - "$work/full"
+{ cat "$work/full"; printf x; } > "$work/over"
+set +e
+"$work/shorten" < "$work/over" > "$work/rejected" 2> "$work/error"
+rc=$?
+set -e
+test "$rc" -eq 2 && test ! -s "$work/rejected"
 reject 'let value = "unterminated\n' 'unterminated bootstrap literal'
 reject "$(printf 'a%.0s' {1..65})" 'oversized bootstrap word'
 printf '%s\n' 'PASS: injective aliases, reserved namespace, literal/comment bytes, numeric words, CRLF, bounds and withholding.'
