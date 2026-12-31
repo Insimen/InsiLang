@@ -28,7 +28,7 @@ compares complete objects before the system linker adds its own metadata.
 | [Android ARM64 shared library](arm64.md) | 67,804 | Two native rebuilds through the Linux ARM64 loader |
 | [macOS ARM64 object](apple.md) | 69,080 | macOS 15 on Apple Silicon, language, library and binary I/O checks |
 | [iOS ARM64 device object](apple.md) | 66,696 | Full object reproduced by the ARM64 function on a Mac. Unsigned app built with the iPhoneOS SDK |
-| [WebAssembly wasm32-wasip1](wasm.md) | 38,530 | Two rebuilds in WasmEdge 0.14.1, WABT validation, library and web checks |
+| [WebAssembly wasm32-wasip1](wasm.md) | 39,202 | Two rebuilds in WasmEdge 0.14.1, WABT validation, library and web checks |
 
 The [device tests](../device/README.md) cover Android's system loader
 and a development-signed iOS app. Both still need physical devices. A

@@ -10,7 +10,7 @@ Extension records 1920..2047; kinds and links end at 4222.
 Enum count 4299, 32 records of 32 words at 4300..5323.
 Payload flags 5324..5355, member kinds plus one 5356..6315.
 Struct count 6316, 28 records of 19 words at 6317..6848.
-The projected WASI frontend uses slots 115..117 for the scalar magnitude and exact literal flag/value, 119 for the one-operation proof, and 6849..6871 for immutable local bounds. These are untouched in native targets.
+The projected WASI frontend uses slots 115..117 for the scalar magnitude and exact literal flag/value, 119 for the one-operation proof, 120..123 for input-base immediate relocation sites, and 6849..6871 for immutable local bounds. These are untouched in native targets.
 Call fixups use 6900..47999; WASI literal spans remain 48000..65535.
 Chunk whitespace/comments for bounded recursion.
 Keywords packed exactly; identifiers compare full spelling.
