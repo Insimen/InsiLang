@@ -1,0 +1,26 @@
+module app
+use models
+use summary
+use format
+
+fn report(t: models.Totals)
+    let start=format.byte(copy8(0,"order-summary-v1"),10)
+    let h1=format.byte(copy8(start,"rows"),9)
+    let h2=format.byte(copy8(h1,"requested_units"),9)
+    let h3=format.byte(copy8(h2,"filled_units"),9)
+    let h4=format.byte(copy8(h3,"backorder_units"),9)
+    let h5=format.byte(copy8(h4,"ordered_minor"),9)
+    let header=format.byte(copy8(h5,"fillable_minor"),10)
+    let a=format.number(header,t.rows)
+    let b=format.field(a,t.requested)
+    let c=format.field(b,t.filled)
+    let d=format.field(c,t.backorder)
+    let e=format.field(d,t.ordered_minor)
+    format.byte(format.field(e,t.fillable_minor),10)
+
+fn main(n)
+    match summary.analyze(n)
+        case ok(t)
+            report(t)
+        case err(failure)
+            format.diagnostic(failure.code,failure.line)

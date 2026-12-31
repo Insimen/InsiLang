@@ -1,0 +1,22 @@
+module format
+
+export fn byte(pos,value)
+    let saved=send(pos,value)
+    pos+1
+
+export fn number(pos,value)
+    let q=value/10
+    let c=value%10+48
+    if q==0
+        byte(pos,c)
+    else
+        byte(number(pos,q),c)
+
+export fn field(pos,value)
+    number(byte(pos,9),value)
+
+export fn diagnostic(code,line)
+    let label=copy8(0,"INVENTORY-E")
+    let kind=number(label,code)
+    let prefix=copy8(kind," line ")
+    error(byte(number(prefix,line),10))

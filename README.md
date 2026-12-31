@@ -56,7 +56,7 @@ to check or format complete portable programs without editing the input.
 
 | I want to build… | Start here |
 | --- | --- |
-| A command-line tool or data report | [Sales report from JSON](examples/general/README.md), [collections](stdlib/collections/README.md), [JSON](stdlib/json/README.md), [configuration](stdlib/config/README.md) |
+| A command-line tool or data report | [Sales report from JSON](examples/general/README.md), [Offline order summary](tools/order-summary/README.md), [collections](stdlib/collections/README.md), [JSON](stdlib/json/README.md), [configuration](stdlib/config/README.md) |
 | A website or API | [HTTP API](examples/web/README.md), [server-rendered handbook](examples/web/pages/README.md), [HTTPS document service](examples/service/README.md) |
 | A site with rounded icons | [Optional SVG catalog](stdlib/icons/README.md): 4,304 names in eight styles. Include only the SVGs you use. |
 | A numerical or AI workload | [Small CPU models](examples/ai/README.md), [scientific functions](stdlib/math/scientific.md), [decimal arithmetic](stdlib/math/precision.md), [Transformer training and checkpoints](stdlib/llm/README.md) |
