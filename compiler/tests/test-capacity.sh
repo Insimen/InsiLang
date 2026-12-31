@@ -155,3 +155,13 @@ if [[ -z $runner && $(uname -s) == Linux && $(uname -m) == x86_64 ]]; then
     test "$rc" -eq 2 && test ! -s "$work/stack-rejected"
     printf '%s\n' 'PASS: exact Linux x64 logical call and stack floor boundaries.'
 fi
+
+# Adjacent computed/immutable pairs and ordinary fallbacks use identical
+# scalar arguments and side-effect ordering.
+cat "$root/stdlib/native/io.insi" "$here/x64-scalar-inline-pair.insi" | "${compile[@]}" > "$work/inline-pair"
+pair_expected=('4,0' '4,3' '4,35' '4,0' '5,0' '4,0')
+for mode in "${!pair_expected[@]}"; do
+    printf "\\$(printf '%03o' "$mode")\003\005" |
+        run "$work/inline-pair" | cmp - <(printf '%s' "${pair_expected[$mode]}")
+done
+printf '%s\n' 'PASS: adjacent computed and immutable scalar arguments, nested and effectful fallback.'

@@ -741,3 +741,15 @@ registers are used. Argument cleanup is exactly the original RET width.
 Forward, recursive, external, first-function and unsupported calls retain
 their ordinary ABI and emitted path. A full optimizer cache never rejects
 a source program or changes resource limits.
+
+For the narrow two-scalar case, an exactly adjacent computed-value push
+and fused immutable immediate or local push may be replaced by two
+caller-save registers. The existing push tracker proves the second load
+was rewound, so the first computed value still occupies RAX. The virtual
+stack check includes both omitted argument entries and the omitted
+return address; it still charges the same one logical call. There is no
+argument cleanup because no physical argument entries were written.
+Nonadjacent or differently produced arguments keep the ordinary stack
+path. The pair is admissible only while both its exact end marker and
+the ordinary last-push marker match the output cursor. Any rewind that
+invalidates the ordinary marker therefore invalidates the pair as well.

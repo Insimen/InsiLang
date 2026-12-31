@@ -26,6 +26,9 @@ fn function_end(slot)
 // validated checked read intrinsic can consume it without a stack trip.
 fn track_push(code,end)
     if get(118)==1
+        // Exact adjacent PUSH RAX followed by fused PUSH immediate/local.
+        // The second load was rewound, so RAX still carries the first value.
+        let pair=put(84,end*(code>=0)*(get(83)==-1)*(get(82)==end-1-(code>=0)-(code>=128)))
         let site=put(82,end)
         let operand=put(83,code)
         end
@@ -930,12 +933,19 @@ fn sel_load(code)
     if code<=512
         constant(code-257)
     else
-        if get(48005)
-            // R10 snapshots the exact argument stack before body pushes.
+        if get(48005)<0
             let clear=put(12,0)
-            four(73,139,66,(get(48005)-code+512)*8)
+            three(72,137,248-8*(code==514))
         else
-            read_slot(code-512,get(6))
+            sel_stack_load(code)
+
+fn sel_stack_load(code)
+    if get(48005)
+        // R10 snapshots the exact argument stack before body pushes.
+        let clear=put(12,0)
+        four(73,139,66,(get(48005)-code+512)*8)
+    else
+        read_slot(code-512,get(6))
 
 fn sel_pick(expr,which)
     if which==1
@@ -1029,20 +1039,50 @@ fn sel_find(slot,count)
         0
 
 fn sel_inline(record,count)
-    // Arguments are already evaluated and pushed, exactly as for CALL.
-    // The original CALL would push eight bytes before its floor check.
+    if count==2 && get(84)==get(2) && get(82)==get(2) && get(83)>=0
+        sel_pair_inline(record,get(83))
+    else
+        sel_stack_inline(record,count)
+
+fn sel_guard(space)
     let virtual_entry=four(72,141,68,36)
-    let same=byte(248)
+    let same=byte(256-space)
     let compare=three(76,57,232)
     let bounded=jump_on(130)
-    let charged=call_limit(0)
+    call_limit(0)
+
+fn sel_stack_inline(record,count)
+    // Arguments are evaluated and pushed, exactly as for CALL.
+    let charged=sel_guard(8)
     let snapshot=three(73,137,226)
     let active=put(48005,count)
     let clean=put(12,0)
     let pushed=put(82,0)
-    let result=sel_lower(get(record+1),get(record+2),get(record+3),get(record+4),get(record+5),get(record+6))
+    let result=sel_inline_body(record)
     let cleanup=four(72,131,196,count*8)
+    sel_inline_done(0)
+
+fn sel_pair_inline(record,code)
+    // Both pushes are exact adjacent bytes. The first value remains in
+    // RAX; the second is an immutable immediate/local frame read.
+    let back=put(2,get(2)-3-(code>=128))
+    let first=three(72,137,199)
+    let second=adjacent_left(code)
+    let stored=three(72,137,198)
+    // Two omitted argument pushes plus the omitted CALL return address.
+    let charged=sel_guard(24)
+    let active=put(48005,-2)
+    let clean=put(12,0)
+    let pushed=put(82,0)
+    let result=sel_inline_body(record)
+    sel_inline_done(0)
+
+fn sel_inline_body(record)
+    sel_lower(get(record+1),get(record+2),get(record+3),get(record+4),get(record+5),get(record+6))
+
+fn sel_inline_done(n)
     let off=put(48005,0)
     let clear=put(12,0)
     let done=put(82,0)
+    let pair=put(84,0)
     0

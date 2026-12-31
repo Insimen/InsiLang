@@ -8,7 +8,7 @@ fn leaf(a,b)
 
 fn chunk(n)
     for i in 0..n with s=0
-        leaf(s,0)
+        leaf(s+0,0)
 
 fn main(n)
     let buffered=send(0,65)
