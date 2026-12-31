@@ -1,13 +1,13 @@
-# Local editor diagnostics, symbols and folding
+# Local editor diagnostics, symbols, folding and hover
 
 `insi-editor` is a deliberately small, local stdio adapter for a trusted
 portable InsiLang compiler. It accepts Language Server Protocol (LSP)
 messages from one editor connection and publishes direct compiler
 syntax/name/type diagnostics for **one open document**, using full-text
 changes. It also returns a read-only lexical declaration outline and
-line-only folding ranges for that same buffer. It does not require or
-start a network service. This is not a complete language server or a
-published editor extension.
+line-only folding ranges and lexical declaration hovers for that same
+buffer. It does not require or start a network service. This is not a
+complete language server or a published editor extension.
 
 ## Run locally
 
@@ -31,8 +31,8 @@ editor is opened, written, or read by the adapter.
 
 The adapter advertises default UTF-16 positions, full-text synchronization
 (`openClose: true`, `change: 1`), `documentSymbolProvider: true` and
-`foldingRangeProvider: true`. It accepts a client that offers UTF-16 or
-omits the optional encoding list; an explicit list without UTF-16 is
+`foldingRangeProvider: true` and `hoverProvider: true`. It accepts a
+client that offers UTF-16 or omits the optional encoding list; an explicit list without UTF-16 is
 rejected. The supported lifecycle is:
 
 * `initialize` with capabilities, then `initialized`;
@@ -42,6 +42,8 @@ rejected. The supported lifecycle is:
   ignored without publishing or replacing the current document;
 * `textDocument/documentSymbol` and `textDocument/foldingRange` use the
   currently accepted version of the open buffer; other URIs are rejected;
+* `textDocument/hover` accepts a UTF-16 position in that same retained
+  buffer and returns only lexical declaration-name information;
 * `textDocument/didClose` clears diagnostics and releases the current
   buffer; a subsequent open starts a new version history;
 * `shutdown` responds with `null`, followed by `exit`.
@@ -50,7 +52,7 @@ Unrelated notifications are ignored; supported-state unknown requests
 receive a method-not-supported error. Invalid or ambiguous request
 framing, unsupported incremental edits, oversized inputs and an
 unmappable compiler outcome terminate the local adapter without
-publishing a fabricated diagnostic. No completion, hover, definition
+publishing a fabricated diagnostic. No completion, reference hover, definition
 lookup, cross-document or workspace symbols, formatting integration,
 multi-document store, workspace/module resolver,
 semantic analysis beyond the compiler, incremental edits, cancellation,
@@ -129,6 +131,32 @@ fixed local bound. Wrong or closed URIs return a parameter error, and
 stale document notifications cannot change the returned ranges. Folding
 does not invoke the compiler, discover files, or maintain another index.
 
+## Lexical declaration hover
+
+`textDocument/hover` operates only on the same single retained document.
+Place the cursor within the exact ASCII name of a declaration admitted by
+the outline scanner (`fn`, `enum`, `struct`, admitted export/generic forms).
+The result contains the literal header row as `plaintext` and a range for
+just that declaration name. A header exceeding 512 bytes displays the
+name only; no source is cut through a Unicode character. Comments in a
+header remain literal plain text. The feature returns `null` for other
+valid positions, including references, parameters, keywords, and body
+text. An out-of-bounds cursor or UTF-16 position splitting a surrogate
+pair returns a parameter error; CRLF and Unicode preceding lines use the
+same validated position mapper as diagnostics. For example:
+
+```json
+{"jsonrpc":"2.0","id":49,"result":{"contents":{"kind":"plaintext","value":"fn main(n)"},"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}}}}
+```
+
+This is a lexical preview, not type inference, reference resolution,
+semantic validation, a documentation resolver, or cross-file hover. A
+partially edited header may still be admitted by the shared lexical
+scanner even when the compiler rejects it. No extra filesystem access,
+compiler invocation, cache, or persistent worker is needed for a hover
+query. Position and source lengths are bounded to 32,768, and it scans
+only the retained text to identify the selected row.
+
 ## Diagnostic meaning and resource limits
 
 The direct compiler emits `Insi E<code> at byte <offset>: <message>` on
@@ -146,8 +174,8 @@ cursor that splits Unicode/CRLF is rejected, not rounded or guessed.
 The native launcher performs only bounded stdio transport, compilation
 and temporary-file orchestration. Request parsing, URI comparison,
 initialization capabilities, synchronization/state admission decisions,
-version checks, shared lexical symbol/folding scanning, JSON response
-generation, compiler diagnostic parsing and UTF-16 position conversion
+version checks, shared lexical symbol/folding and hover scanning, JSON
+response generation, compiler diagnostic parsing and UTF-16 position conversion
 run in pure
 InsiLang modules. The editor phase,
 current URI token and version are retained by the launcher between worker
@@ -175,11 +203,11 @@ bash tools/editor/test.sh "$WASI_RUNNER" "$INSIC_WASM"
 Python 3 is used **only for synthetic QA**. The Linux native test drives a
 real stdio session and checks exact framing, initialization, versioned
 error publication, correction, stale/equal version suppression, close,
-shutdown, malformed input refusals, retained-buffer symbol and folding
+shutdown, malformed input refusals, retained-buffer symbol, folding and hover
 requests, UTF-16 symbol ranges, and exact multi-line fold ranges. The real compiler checks a
 synthetic direct program with `é` and an astral character in a preceding
 comment, then the corrected program; the compiler's actual byte cursor is
 independently converted to the expected UTF-16 position. The WASI suite
 runs all three identical pure InsiLang workers and the real WASI compiler,
-with exact output, declaration count, range, Unicode bounds and refusal checks.
+with exact output, declaration count, range, Unicode bounds, exact hover content and refusal checks.
 The launcher itself is Linux/native only.

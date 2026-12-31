@@ -10,7 +10,8 @@ fn ed_initialize_result(id: [byte])
     let g = write_bytes(ed_next_key(f, "change"), "1}")
     let h = write_bytes(ed_next_key(g, "documentSymbolProvider"), "true")
     let i = write_bytes(ed_next_key(h, "foldingRangeProvider"), "true")
-    write_bytes(i, "}}}")
+    let j = write_bytes(ed_next_key(i, "hoverProvider"), "true")
+    write_bytes(j, "}}}")
 
 fn ed_error(id: [byte], code, message: [byte])
     let a = ed_response(write_lf(write_bytes(0, "reply")), id)
@@ -160,6 +161,24 @@ fn ed_outline(params, old: [byte], id: [byte], mode: [byte])
         else
             ed_error(id, -32602, "Document is not open.")
 
+// Hover is limited to a declaration name in the current retained text.
+fn ed_hover(params, old: [byte], id: [byte])
+    let doc = json_key(params, "textDocument")
+    let uri = json_key(doc, "uri")
+    let pos = json_key(params, "position")
+    let line = json_integer(json_key(pos, "line"), -1)
+    let col = json_integer(json_key(pos, "character"), -1)
+    if (json_kind(params) != 7) + (json_count(params) != 2) + (json_kind(doc) != 7) + (json_count(doc) != 1) + (ed_uri_ok(uri) == 0) + (json_kind(pos) != 7) + (json_count(pos) != 2) + (line < 0) + (line > 32768) + (col < 0) + (col > 32768)
+        ed_error(id, -32602, "Expected a bounded UTF-16 position and open document URI.")
+    else
+        if ed_uri_same(json_raw(uri), old)
+            let a = write_lf(write_bytes(0, "hover"))
+            let b = write_lf(write_bytes(a, id))
+            let c = write_lf(write_int(b, line))
+            write_lf(write_int(c, col))
+        else
+            ed_error(id, -32602, "Document is not open.")
+
 fn ed_request(root, phase, old: [byte], version)
     let method = json_key(root, "method")
     let id = json_key(root, "id")
@@ -194,7 +213,10 @@ fn ed_request(root, phase, old: [byte], version)
                                 if json_equals(method, "textDocument/foldingRange") * (phase == 1)
                                     ed_outline(params, old, json_raw(id), "folding")
                                 else
-                                    ed_error(json_raw(id), -32601, "Method not supported.")
+                                    if json_equals(method, "textDocument/hover") * (phase == 1)
+                                        ed_hover(params, old, json_raw(id))
+                                    else
+                                        ed_error(json_raw(id), -32601, "Method not supported.")
 
 fn main(n)
     let data = bytes(0, n)

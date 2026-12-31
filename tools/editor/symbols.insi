@@ -282,20 +282,90 @@ fn es_outline(id: [byte], data: [byte], mode)
     else
         write_bytes(get(39),"]}")
 
+// A single local lexical hover uses the same declaration admission as the
+// outline. Never infer a reference, type, overload, scope, or signature.
+fn es_hover_first(data: [byte], i, first)
+    let c = at(data,i)
+    if (c == 10) + (c == 13)
+        i + 1
+    else
+        first
+
+fn es_hover_null(id: [byte])
+    write_bytes(ed_next_key(ed_response(0,id),"result"),"null}")
+
+fn es_hover_result(id: [byte], data: [byte], first, end, header, line, col, offset)
+    if header == 0
+        es_hover_null(id)
+    else
+        let kind = header/4194304
+        let rest = header-kind*4194304
+        let name = rest/64
+        let count = rest%64
+        if (offset < name) + (offset >= name+count)
+            es_hover_null(id)
+        else
+            // Display the literal declaration row, bounded to 512 bytes.
+            // Fall back to the name when a long row exceeds that limit.
+            let a = write_byte(ed_next_key(ed_response(0,id),"result"),123)
+            let b = write_byte(ed_key(a,"contents"),123)
+            let c = write_json_string(ed_key(b,"kind"),"plaintext")
+            let d = ed_next_key(c,"value")
+            let e = es_hover_value(data,first,end,name,count,d)
+            let f = es_range(ed_next_key(write_byte(e,125),"range"),line,name-first,line,name-first+count)
+            write_bytes(f,"}}")
+
+fn es_hover_value(data: [byte], first, end, name, count, index)
+    if end-first > 512
+        write_json_string(index,slice(data,name,count))
+    else
+        write_json_string(index,slice(data,first,end-first))
+
+fn es_hover(id: [byte], data: [byte], line, col)
+    let offset = lsp_utf16_offset(data,line,col)
+    if offset < 0
+        es_error(id,"Position is outside a UTF-16 character boundary.")
+    else
+        let first = for i in 0..offset with row = 0
+            es_hover_first(data,i,row)
+        let a = find8(data,offset,len(data),10)
+        let end = find8(data,offset,a,13)
+        if first == end
+            es_hover_null(id)
+        else
+            es_hover_result(id,data,first,end,es_header(data,first,end),line,col,offset)
+
+fn es_host_hover(record: [byte], id: [byte], start)
+    let a = ed_line(record,start)
+    let b = ed_line(record,a+1)
+    let line = ed_number(start,a,32768)
+    let col = ed_number(a+1,b,32768)
+    let data = slice(record,b+1,len(record)-b-1)
+    if len(data)>32768
+        fail "Invalid hover host record."
+    else
+        es_hover(id,data,line,col)
+
 fn main(n)
     let record = bytes(0,n)
     let mode_end = ed_line(record,0)
-    let mode = same8(bytes(0,mode_end),"symbols",0) + 2*same8(bytes(0,mode_end),"folding",0)
+    let mode = same8(bytes(0,mode_end),"symbols",0) + 2*same8(bytes(0,mode_end),"folding",0) + 3*same8(bytes(0,mode_end),"hover",0)
     let id_first = mode_end+1
     let id_end = ed_line(record,id_first)
     let id_node = json_parse(id_first,id_end-id_first,0,16)
     let start = id_end+1
-    if (mode==0) + (ed_id(id_node)==0) + (n-start>32768)
+    if (mode==0) + (ed_id(id_node)==0) + (n-start>32780)
         fail "Invalid outline host record."
     else
         let id = json_raw(id_node)
-        let data = bytes(start,n-start)
-        if utf8_valid(data)
-            es_outline(id,data,mode)
+        if mode == 3
+            es_host_hover(record,id,start)
         else
-            es_error(id,"Document is not valid UTF-8.")
+            let data = bytes(start,n-start)
+            if len(data)>32768
+                fail "Invalid outline host record."
+            else
+                if utf8_valid(data)
+                    es_outline(id,data,mode)
+                else
+                    es_error(id,"Document is not valid UTF-8.")
