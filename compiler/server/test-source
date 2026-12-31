@@ -69,7 +69,7 @@ test_file_capabilities() {
     cap=$(mktemp -d "$work/capability.XXXXXX")
     local driver
     for driver in capability-file capability-file-bounds capability-file-max; do
-        cat "$root/stdlib/native/capability_file.insi" "$root/compiler/server/tests/$driver.insi" |
+        cat "$root/stdlib/server/capability_file.insi" "$root/compiler/server/tests/$driver.insi" |
             "$work/linux-x64-cross" > "$cap/$driver"
         test -s "$cap/$driver"
         chmod 700 "$cap/$driver"
@@ -351,7 +351,21 @@ cli_args_gate() {
     [[ ! -s "$area/diagnostic" ]]
     printf '3ZV\001' | cmp - "$actual"
     for mode in {A..T}; do cli_denied "$memory" "$mode"; done
+    # The package resolver must preserve the exact builtin calls and still
+    # refuse the unsupported WASI backend rather than emitting a stub.
+    mkdir -p "$area/package"
+    cp "$root/compiler/tests/cli-args-package.insi" "$area/package/app.insi"
+    printf 'format 1\ntarget linux-x64\nentry app.insi\n' > "$area/package/insi.package"
+    printf 'format 1\ntarget wasi\nentry app.insi\n' > "$area/package/wasi.package"
+    "$root/compiler/modules/build" --package "$area/package/insi.package" --write-lock -o "$area/package/insi.lock"
+    "$root/compiler/modules/build" --package "$area/package/insi.package" --locked "$area/package/insi.lock" -o "$area/package/program"
+    "$area/package/program" Z </dev/null | cmp - <(printf '21Z')
+    status=0
+    "$root/compiler/modules/build" --package "$area/package/wasi.package" -o "$area/package/unsupported.wasm" > "$area/refused" 2> "$area/diagnostic" || status=$?
+    [[ $status == 2 && ! -e "$area/package/unsupported.wasm" && ! -s "$area/refused" ]]
+    grep -Fq 'compiler error E8' "$area/diagnostic"
     printf '%s\n' 'PASS: 28 real argv cases, 15 runtime refusals, 5 arity/type refusals, 21 guest-memory checks, 7 unchanged legacy target artifacts and 18 unsupported-target refusals.'
+    printf '%s\n' 'PASS: locked native argv package and fail-closed WASI package refusal.'
 }
 if [[ $(uname -sm) == 'Linux x86_64' ]]; then
     cli_args_gate
