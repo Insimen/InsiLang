@@ -144,10 +144,19 @@ readiness.
 bash tools/inventory-reconcile/test.sh "$INSIC" "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
-Python 3 is used only for an independent synthetic reference implementation
-and QA. The tests compare complete deterministic native and WASI builds,
+For native-only verification, run the same command with only `"$INSIC"`.
+
+The tests replay independently verified frozen synthetic reference data
+from `conformance.tsv` and compare complete deterministic native and WASI builds,
 exact JSON output for the sample, 26 reference reports and 29 precise
 refusals on both targets. The reference includes empty and signed-variance
 reports, equivalent item interleaving, exact byte boundary, invalid event
 sequences, maximal totals, and the full 256-SKU / 1,024-record synthetic
 workload (50,657 input bytes). No production or customer records are used.
+
+The conformance table contains only inert records: ordinal, expected exit
+status, and base64-encoded input, stdout and stderr (a dash denotes zero
+bytes). Each record was checked against the previous independent reference
+model on native and WASI before freezing its exact bytes. The existing Bash adapter compares the exact byte and status results for
+every case without a Python runtime. The previous independent case
+generator is not executed by this replay.

@@ -126,12 +126,21 @@ general CSV schema inference or financial correctness is claimed.
 bash tools/csv-report/test.sh "$INSIC" "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
+For native-only verification, run the same command with only `"$INSIC"`.
+
 The script builds each target twice and compares the complete output bytes
 of the compiled binaries. It then compares the exact sample and runs 33
-synthetic valid reports and 40 precise refusals per target using Python 3
-only as an independent test oracle. Coverage includes quoted Unicode,
+synthetic valid reports and 40 precise refusals per target from the
+independently verified frozen reference data in `conformance.tsv`. Coverage includes quoted Unicode,
 escaped quotes across a fold boundary, tabs and embedded CRLF, numeric
 bounds, empty and signed reports, deterministic ordering, maximum signed
 totals, 256 rows, the exact 61,440-byte input boundary, malformed UTF-8 and
 duplicate IDs. Both native and WASI must return identical successful report
 bytes and exact diagnostics without partial stdout.
+
+The conformance table contains only inert records: ordinal, expected exit
+status, and base64-encoded input, stdout and stderr (a dash denotes zero
+bytes). Each record was checked against the previous independent reference
+model on native and WASI before freezing its exact bytes. The existing Bash adapter compares the exact byte and status results for
+every case without a Python runtime. The previous independent case
+generator is not executed by this replay.
