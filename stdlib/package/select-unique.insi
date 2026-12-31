@@ -1,0 +1,58 @@
+// Exact version-key selection for deterministic lock planning. Compose
+// after semver, constraint and select. State packs the best row offset
+// plus one in the upper part, and an ambiguous maximum in the low bit.
+// Zero means no matching candidate. All rows are validated, even after
+// an ambiguous maximum; a later strictly greater version clears it.
+fn svu_choose(list: [byte], pos, end, state, constraint: [byte])
+    let candidate = slice(list,pos,end-pos)
+    if semver_satisfies(candidate,constraint) == 0
+        state
+    else
+        let best = state/2-1
+        if best < 0
+            2*(pos+1)
+        else
+            let bestend = svs_end(list,best,best+128)
+            let previous = slice(list,best,bestend-best)
+            let order = semver_compare(candidate,previous)
+            if order > 0
+                2*(pos+1)
+            else
+                if order == 0 && same8(candidate,previous,0) == 0
+                    2*(best+1)+1
+                else
+                    state
+
+fn svu_walk(list: [byte], constraint: [byte], pos, count, state)
+    if pos == len(list)
+        state
+    else
+        if count == 32
+            fail "Expected at most 32 semantic version candidates."
+        else
+            let end = svs_end(list,pos,pos+128)
+            let selected = svu_choose(list,pos,end,state,constraint)
+            svu_walk(list,constraint,end+1,count+1,selected)
+
+// Repeated identical keys are harmless, but distinct byte strings at
+// the greatest admitted precedence are ambiguous. They may differ only
+// in build metadata; neither list order nor metadata is a tie-breaker.
+fn semver_select_unique_offset(list: [byte], constraint: [byte])
+    if (len(list)>4128) + (semver_constraint_valid(constraint)==0)
+        fail "Expected a bounded version list and valid constraint."
+    else
+        let state = svu_walk(list,constraint,0,0,0)
+        if state%2
+            fail "Greatest matching version has ambiguous exact keys."
+        else
+            state/2-1
+
+// Borrow the exact input version key, or an empty view if none matches.
+// This is not artifact identity: a lock still needs an independent digest.
+fn semver_selected_unique(list: [byte], constraint: [byte]) -> [byte]
+    let selected = semver_select_unique_offset(list,constraint)
+    if selected < 0
+        slice(list,0,0)
+    else
+        let end = svs_end(list,selected,selected+128)
+        slice(list,selected,end-selected)
