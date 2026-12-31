@@ -1,0 +1,115 @@
+// Sorted, fixed-capacity signed integer set. Two header words hold tagged
+// capacity and live size, followed by exactly one word per available key.
+// No key sentinel, heap allocation or hashing. Caller owns the scratch range.
+fn oset_words(capacity)
+    if (capacity < 1) + (capacity > 65534)
+        fail "Invalid ordered set capacity."
+    else
+        2 + capacity
+
+fn oset_capacity(base)
+    if (base < 0) + (base > 65533)
+        fail "Invalid ordered set region."
+    else
+        let tag = get(base)
+        if (tag <= 262144) + (tag > 262144 + 65534 - base)
+            fail "Invalid ordered set region."
+        else
+            tag - 262144
+
+fn oset_checked_size(base, capacity)
+    let size = get(base + 1)
+    if (size < 0) + (size > capacity)
+        fail "Invalid ordered set size."
+    else
+        size
+
+fn oset_size(base)
+    oset_checked_size(base,oset_capacity(base))
+
+fn oset_init(base, capacity)
+    let words = oset_words(capacity)
+    if (base < 0) + (base > 65536 - words)
+        fail "Invalid ordered set region."
+    else
+        let tag = put(base,262144 + capacity)
+        let empty = put(base + 1,0)
+        base
+
+fn oset_clear(base)
+    let size = oset_size(base)
+    put(base + 1,0)
+
+// Search [low, high) for the first key >= target. No subtraction of
+// keys: every signed integer, including both extrema, is valid.
+fn oset_search(first, low, high, key)
+    if low == high
+        low
+    else
+        let mid = low + (high-low) / 2
+        if get(first + mid) < key
+            oset_search(first,mid + 1,high,key)
+        else
+            oset_search(first,low,mid,key)
+
+// Rank: number of live keys strictly smaller than key; may equal size.
+fn oset_lower_bound(base, key)
+    oset_search(base + 2,0,oset_size(base),key)
+
+fn oset_equal(first, size, index, key)
+    if index < size
+        get(first + index) == key
+    else
+        0
+
+fn oset_has(base, key)
+    let size = oset_size(base)
+    let first = base + 2
+    oset_equal(first,size,oset_search(first,0,size,key),key)
+
+fn oset_at(base, index)
+    let size = oset_size(base)
+    if (index < 0) + (index >= size)
+        fail "Ordered set index out of bounds."
+    else
+        get(base + 2 + index)
+
+// Move a live suffix toward the unused final slot, from right to left.
+fn oset_move_right(first, count)
+    for i in 0..count with moved = 0
+        put(first + count - i,get(first + count - 1 - i))
+
+// Move a live suffix over a removed key, from left to right.
+fn oset_move_left(first, count)
+    for i in 0..count with moved = 0
+        put(first + i,get(first + i + 1))
+
+// 1 inserted, 0 already present, -1 full and key absent. A duplicate
+// stays successful as a no-op even when the set is full.
+fn oset_insert(base, key)
+    let capacity = oset_capacity(base)
+    let size = oset_checked_size(base,capacity)
+    let first = base + 2
+    let index = oset_search(first,0,size,key)
+    if oset_equal(first,size,index,key)
+        0
+    else
+        if size == capacity
+            -1
+        else
+            let moved = oset_move_right(first + index,size - index)
+            let stored = put(first + index,key)
+            let grew = put(base + 1,size + 1)
+            1
+
+// 1 removed, 0 absent. Unused trailing slots are not part of the set.
+fn oset_remove(base, key)
+    let size = oset_size(base)
+    let first = base + 2
+    let index = oset_search(first,0,size,key)
+    if oset_equal(first,size,index,key)
+        let moved = oset_move_left(first + index,size - index - 1)
+        let shrank = put(base + 1,size - 1)
+        1
+    else
+        0

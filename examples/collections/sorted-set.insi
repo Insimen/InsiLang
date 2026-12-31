@@ -1,0 +1,9 @@
+// Deduplicate signed integer keys and emit them in ascending order.
+fn main(n)
+    let s = oset_init(0,4)
+    let a = oset_insert(s,42)
+    let b = oset_insert(s,-7)
+    let c = oset_insert(s,3)
+    let d = oset_insert(s,42)
+    for index in 0..oset_size(s) with output = 0
+        write_lf(write_int(output,oset_at(s,index)))

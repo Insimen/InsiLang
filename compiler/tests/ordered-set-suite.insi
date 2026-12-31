@@ -1,0 +1,99 @@
+fn oset_test_equal(actual, expected)
+    if actual != expected
+        fail "Ordered set result mismatch."
+    else
+        0
+
+fn oset_test_signed(base)
+    let s = oset_init(base,4)
+    let lo = -9223372036854775808
+    let hi = 9223372036854775807
+    let init = oset_test_equal(oset_words(4),6) + oset_test_equal(oset_capacity(s),4) + oset_test_equal(oset_size(s),0) + oset_test_equal(oset_lower_bound(s,0),0)
+    let a = oset_test_equal(oset_insert(s,hi),1) + oset_test_equal(oset_insert(s,lo),1) + oset_test_equal(oset_insert(s,0),1) + oset_test_equal(oset_insert(s,-9),1)
+    let b = oset_test_equal(oset_at(s,0),lo) + oset_test_equal(oset_at(s,1),-9) + oset_test_equal(oset_at(s,2),0) + oset_test_equal(oset_at(s,3),hi)
+    let c = oset_test_equal(oset_lower_bound(s,lo),0) + oset_test_equal(oset_lower_bound(s,-10),1) + oset_test_equal(oset_lower_bound(s,-9),1) + oset_test_equal(oset_lower_bound(s,1),3) + oset_test_equal(oset_lower_bound(s,hi),3)
+    let d = oset_test_equal(oset_insert(s,hi),0) + oset_test_equal(oset_insert(s,0),0) + oset_test_equal(oset_insert(s,7),-1) + oset_test_equal(oset_remove(s,7),0) + oset_test_equal(oset_size(s),4)
+    let e = oset_test_equal(oset_remove(s,0),1) + oset_test_equal(oset_remove(s,0),0) + oset_test_equal(oset_has(s,0),0) + oset_test_equal(oset_at(s,2),hi)
+    let f = oset_test_equal(oset_remove(s,lo),1) + oset_test_equal(oset_remove(s,hi),1) + oset_test_equal(oset_at(s,0),-9) + oset_test_equal(oset_insert(s,hi),1)
+    let g = oset_test_equal(oset_clear(s),0) + oset_test_equal(oset_size(s),0) + oset_test_equal(oset_has(s,-9),0) + oset_test_equal(oset_has(s,hi),0)
+    oset_test_equal(oset_insert(s,lo),1) + oset_test_equal(oset_at(s,0),lo)
+
+// Direct-address reference over [-31,31]. Confirm all membership, rank and
+// ordered index values after every deterministic mixed update.
+fn oset_test_ref_key(s, id, rank)
+    let present = get(1024 + id)
+    let checked = oset_test_equal(oset_has(s,id - 31),present) + oset_test_equal(oset_lower_bound(s,id - 31),rank)
+    if present
+        let value = oset_test_equal(oset_at(s,rank),id - 31)
+        rank + 1
+    else
+        rank
+
+fn oset_test_ref_change(s, id, insert, size)
+    let present = get(1024 + id)
+    if insert
+        if (present == 0) * (size == 37)
+            let refused = oset_test_equal(oset_insert(s,id - 31),-1)
+            size
+        else
+            let status = oset_test_equal(oset_insert(s,id - 31),1 - present)
+            let stored = put(1024 + id,1)
+            size + 1 - present
+    else
+        let status = oset_test_equal(oset_remove(s,id - 31),present)
+        let deleted = put(1024 + id,0)
+        size - present
+
+fn oset_test_ref_step(s, i, size)
+    let id = (i * 37 + i / 7) % 63
+    let next = oset_test_ref_change(s,id,i % 5 != 0,size)
+    let rank = for key in 0..63 with found = 0
+        oset_test_ref_key(s,key,found)
+    let checked = oset_test_equal(rank,next) + oset_test_equal(oset_size(s),next) + oset_test_equal(oset_lower_bound(s,9223372036854775807),next)
+    next
+
+fn oset_test_ref_group(s, start, size)
+    for i in 0..256 with next = size
+        oset_test_ref_step(s,start + i,next)
+
+fn oset_test_mixed(base)
+    let s = oset_init(base,37)
+    let empty = for i in 0..63 with done = 0
+        put(1024 + i,0)
+    for i in 0..16 with size = 0
+        oset_test_ref_group(s,256 * i,size)
+
+fn oset_test_adjacent(base)
+    let before = put(base - 1,77)
+    let a = oset_init(base,3)
+    let b = oset_init(base + oset_words(3),3)
+    let after = put(b + oset_words(3),88)
+    let a1 = oset_test_equal(oset_insert(a,3),1) + oset_test_equal(oset_insert(a,1),1) + oset_test_equal(oset_insert(a,2),1)
+    let b1 = oset_test_equal(oset_insert(b,8),1) + oset_test_equal(oset_insert(b,7),1) + oset_test_equal(oset_insert(b,9),1)
+    let a2 = oset_test_equal(oset_remove(a,1),1) + oset_test_equal(oset_at(a,0),2) + oset_test_equal(oset_clear(a),0)
+    let b2 = oset_test_equal(oset_at(b,0),7) + oset_test_equal(oset_at(b,2),9) + oset_test_equal(oset_size(b),3)
+    oset_test_equal(get(base - 1),77) + oset_test_equal(get(b + oset_words(3)),88)
+
+// Whole portable scratch region, ascending fill, then maximal shifts both
+// ways and full-set duplicate/refusal. Check every ordered value after reuse.
+fn oset_test_limit(dummy)
+    let s = oset_init(0,65534)
+    let capacity = oset_test_equal(oset_words(65534),65536) + oset_test_equal(oset_capacity(s),65534)
+    let fill = for i in 0..65534 with done = 0
+        oset_test_equal(oset_insert(s,i),1)
+    let full = oset_test_equal(oset_size(s),65534) + oset_test_equal(oset_insert(s,65533),0) + oset_test_equal(oset_insert(s,-1),-1) + oset_test_equal(oset_at(s,65533),65533)
+    let first = oset_test_equal(oset_remove(s,0),1) + oset_test_equal(oset_at(s,0),1) + oset_test_equal(oset_insert(s,-1),1) + oset_test_equal(oset_at(s,0),-1)
+    let ordered = for i in 1..65534 with done = 0
+        oset_test_equal(oset_at(s,i),i)
+    let middle = oset_test_equal(oset_remove(s,32768),1) + oset_test_equal(oset_lower_bound(s,32768),32768) + oset_test_equal(oset_insert(s,32768),1)
+    let last = oset_test_equal(oset_remove(s,65533),1) + oset_test_equal(oset_lower_bound(s,65534),65533) + oset_test_equal(oset_insert(s,65534),1) + oset_test_equal(oset_at(s,65533),65534)
+    let single = oset_init(65533,1)
+    let one = oset_test_equal(oset_insert(single,42),1) + oset_test_equal(get(65535),42) + oset_test_equal(oset_insert(single,1),-1) + oset_test_equal(oset_insert(single,42),0) + oset_test_equal(oset_remove(single,42),1)
+    oset_test_equal(oset_size(single),0)
+
+fn main(n)
+    let signed = oset_test_signed(65530)
+    let mixed = oset_test_mixed(0)
+    let adjacent = oset_test_adjacent(50)
+    let limits = oset_test_limit(n)
+    write_lf(write_bytes(0,"Ordered set checks passed"))
