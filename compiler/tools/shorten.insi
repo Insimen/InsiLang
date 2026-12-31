@@ -57,6 +57,28 @@ fn alias_final(t: [byte])
     let part4 = 233 * same8(t,"text_value",0) + 234 * same8(t,"next_digit",0) + 235 * same8(t,"contract",0) + 236 * same8(t,"typed_view",0) + 237 * same8(t,"selected",0) + 238 * same8(t,"annotation",0) + 239 * same8(t,"scope_kind",0) + 240 * same8(t,"arena_mark",0)
     let part5 = 241 * same8(t,"branch",0) + 242 * same8(t,"unused",0) + 243 * same8(t,"restore",0) + 244 * same8(t,"match_bind",0) + 245 * same8(t,"quotient",0) + 246 * same8(t,"match_rest",0) + 247 * same8(t,"move_value",0) + 248 * same8(t,"loop_lower",0)
     let part6 = 249 * same8(t,"loop_start",0) + 250 * same8(t,"loop_scope",0)
+    part0 + part1 + part2 + part3 + part4 + part5 + part6 + alias_wasm(t)
+
+// Additional fixed aliases are internal frontend and WASM helper names.
+// Keep the existing 1..250 spellings and reserve the same QZ namespace.
+fn alias_wasm(t: [byte])
+    let part0 = 251 * same8(t,"wasm_guard",0) + 252 * same8(t,"wasm_ops",0) + 253 * same8(t,"wasm_begin",0) + 254 * same8(t,"wasm_arg",0) + 255 * same8(t,"wasm_ensure_value",0) + 256 * same8(t,"wasm_section",0) + 257 * same8(t,"wasm_payload_lane",0) + 258 * same8(t,"range_clear",0)
+    let part1 = 259 * same8(t,"wasm_load",0) + 260 * same8(t,"wasm_patch",0) + 261 * same8(t,"ownership_restore",0) + 262 * same8(t,"wasm_step",0) + 263 * same8(t,"wasm_broadcast",0) + 264 * same8(t,"wasm_string",0) + 265 * same8(t,"wasm_close",0) + 266 * same8(t,"wasm_leb",0)
+    let part2 = 267 * same8(t,"wasm_input_base",0) + 268 * same8(t,"wasm_unpack",0) + 269 * same8(t,"range_bound",0) + 270 * same8(t,"ownership_snapshot",0) + 271 * same8(t,"wasm_max",0) + 272 * same8(t,"wasm_pool_data",0) + 273 * same8(t,"scalar_literal",0) + 274 * same8(t,"wasm_use",0)
+    let part3 = 275 * same8(t,"wasm_group",0) + 276 * same8(t,"wasm_false_if",0) + 277 * same8(t,"wasm_kernel_call",0) + 278 * same8(t,"wasm_input_patch",0) + 279 * same8(t,"range_slot_write",0) + 280 * same8(t,"range_slot_clear",0) + 281 * same8(t,"wasm_global",0) + 282 * same8(t,"wasm_builtin_ordinary",0)
+    let part4 = 283 * same8(t,"wasm_lane_check",0) + 284 * same8(t,"owned_terminal_local",0) + 285 * same8(t,"observation_position",0) + 286 * same8(t,"wasm_scan_tail",0) + 287 * same8(t,"wasm_scan_head",0) + 288 * same8(t,"wasm_div_guard",0) + 289 * same8(t,"wasm_count_function",0) + 290 * same8(t,"wasm_checked_binary",0)
+    let part5 = 291 * same8(t,"wasm_import",0) + 292 * same8(t,"wasm_read_capacity",0) + 293 * same8(t,"wasm_byte_sum_tail",0) + 294 * same8(t,"require_borrow_use",0) + 295 * same8(t,"range_binary_bound",0) + 296 * same8(t,"borrow_observation",0) + 297 * same8(t,"wasm_transfer",0) + 298 * same8(t,"wasm_dot_load",0)
+    let part6 = 299 * same8(t,"range_integer",0) + 300 * same8(t,"wasm_first_column",0) + 301 * same8(t,"wasm_export_names",0) + 302 * same8(t,"range_other_bound",0) + 303 * same8(t,"wasm_tail",0) + 304 * same8(t,"wasm_lane",0) + 305 * same8(t,"wasm_abort",0) + 306 * same8(t,"wasm_scratch",0)
+    part0 + part1 + part2 + part3 + part4 + part5 + part6 + alias_wasm_tail(t)
+
+fn alias_wasm_tail(t: [byte])
+    let part0 = 307 * same8(t,"wasm_kernels",0) + 308 * same8(t,"wasm_exports",0) + 309 * same8(t,"wasm_patch_input",0) + 310 * same8(t,"wasm_kernel_body",0) + 311 * same8(t,"wasm_ascii_group",0) + 312 * same8(t,"scalar_primitive",0) + 313 * same8(t,"range_arithmetic",0) + 314 * same8(t,"wasm_read_input",0)
+    let part1 = 315 * same8(t,"wasm_origin_end",0) + 316 * same8(t,"wasm_lane_store",0) + 317 * same8(t,"wasm_byte_group",0) + 318 * same8(t,"range_slot_read",0) + 319 * same8(t,"wasm_table_end",0) + 320 * same8(t,"wasm_scan_test",0) + 321 * same8(t,"wasm_same_tail",0) + 322 * same8(t,"wasm_loop_init",0)
+    let part2 = 323 * same8(t,"wasm_find_next",0) + 324 * same8(t,"wasm_copy_body",0) + 325 * same8(t,"wasm_byte_span",0) + 326 * same8(t,"ownership_read",0) + 327 * same8(t,"owned_terminal",0) + 328 * same8(t,"binding_origin",0) + 329 * same8(t,"pending",0) + 330 * same8(t,"wasm_types",0)
+    let part3 = 331 * same8(t,"owned_call",0) + 332 * same8(t,"wasm_progress",0) + 333 * same8(t,"wasm_preamble",0) + 334 * same8(t,"wasm_byte_sum",0) + 335 * same8(t,"range_literal",0) + 336 * same8(t,"wasm_product",0) + 337 * same8(t,"wasm_lengths",0) + 338 * same8(t,"wasm_dot_sum",0)
+    let part4 = 339 * same8(t,"wasm_compare",0) + 340 * same8(t,"wasm_type",0) + 341 * same8(t,"wasm_pool",0) + 342 * same8(t,"wasm_move",0) + 343 * same8(t,"wasm_update",0) + 344 * same8(t,"wasm_header",0) + 345 * same8(t,"wasm_ensure",0) + 346 * same8(t,"scoped_kind",0)
+    let part5 = 347 * same8(t,"wasm_sum",0) + 348 * same8(t,"wasm_i32",0) + 349 * same8(t,"elements",0) + 350 * same8(t,"wasm_table",0) + 351 * same8(t,"wasm_start",0) + 352 * same8(t,"wasm_error",0) + 353 * same8(t,"wasm_drain",0) + 354 * same8(t,"wasm_bytes",0)
+    let part6 = 355 * same8(t,"wasm_alloc",0) + 356 * same8(t,"slice_call",0) + 357 * same8(t,"match_body",0) + 358 * same8(t,"loop_upper",0) + 359 * same8(t,"find8_call",0)
     part0 + part1 + part2 + part3 + part4 + part5 + part6
 
 fn carry(next,out)

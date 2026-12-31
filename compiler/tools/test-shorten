@@ -49,14 +49,51 @@ chmod 700 "$work/raw"
 "$work/raw" </dev/null | cmp - <(printf 'value QZ12 x64_bytesA')
 sed 's/$/\r/' "$work/source" | "$work/shorten" | cmp - <(sed 's/$/\r/' "$work/expected")
 printf '0xDEADBEEF 12345 x64_bytesX value2 value' | "$work/shorten" | cmp - <(printf '0xDEADBEEF 12345 x64_bytesX value2 QZ12')
+# The extended dictionary must retain the old alias namespace and match
+# complete identifiers only. Unicode bytes in quoted/comment text are opaque.
+cat > "$work/extension" <<'INSI'
+fn wasm_guard(n)
+    n+1
+fn wasm_ops(n)
+    wasm_guard(n)
+fn main(n)
+    let wasm_guard2=wasm_ops(64)
+    let text="wasm_guard QZZ9"
+    let out=copy8(0,text) // wasm_ops 日本語 QZP1
+    let written=send(out,wasm_guard2)
+    out+1
+INSI
+cat > "$work/extension-expected" <<'INSI'
+fn QZP1(n)
+    n+1
+fn QZP2(n)
+    QZP1(n)
+fn main(n)
+    let wasm_guard2=QZP2(64)
+    let text="wasm_guard QZZ9"
+    let out=copy8(0,text) // wasm_ops 日本語 QZP1
+    let written=send(out,wasm_guard2)
+    out+1
+INSI
+"$work/shorten" < "$work/extension" | cmp - "$work/extension-expected"
+"$ic" < "$work/extension" > "$work/extension-raw"
+"$ic" < "$work/extension-expected" | cmp - "$work/extension-raw"
+chmod 700 "$work/extension-raw"
+"$work/extension-raw" </dev/null | cmp - <(printf 'wasm_guard QZZ9A')
+printf '"wasm_guard α QZZ9" // wasm_ops 日本語 QZP1\n' | "$work/shorten" |
+    cmp - <(printf '"wasm_guard α QZZ9" // wasm_ops 日本語 QZP1\n')
+printf 'wasm_guard wasm_guard2 prefix_wasm_guard wasm_guarded 0xDEADBEEF' | "$work/shorten" |
+    cmp - <(printf 'QZP1 wasm_guard2 prefix_wasm_guard wasm_guarded 0xDEADBEEF')
 reject() {
     local rc=0
     printf '%b' "$1" | "$work/shorten" > "$work/rejected" 2> "$work/error" || rc=$?
     test "$rc" -eq 2
     test ! -s "$work/rejected"
+    printf "%s\n" "$2" | cmp - "$work/error"
 }
-reject 'let value = 1\nlet QZ12 = 2\n'
-reject 'let QZOther = 1\n'
-reject 'let value = "unterminated\n'
-reject "$(printf 'a%.0s' {1..65})"
+reject 'let value = 1\nlet QZ12 = 2\n' 'reserved bootstrap alias'
+reject 'let QZOther = 1\n' 'reserved bootstrap alias'
+reject 'let QZZ9 = 1\n' 'reserved bootstrap alias'
+reject 'let value = "unterminated\n' 'unterminated bootstrap literal'
+reject "$(printf 'a%.0s' {1..65})" 'oversized bootstrap word'
 printf '%s\n' 'PASS: injective aliases, reserved namespace, literal/comment bytes, numeric words, CRLF, bounds and withholding.'
