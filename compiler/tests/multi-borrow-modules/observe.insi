@@ -1,0 +1,3 @@
+module observe
+export fn score(left:[int],n,right:[int]) -> int borrow from right,left
+    at(left,n)+at(right,n)

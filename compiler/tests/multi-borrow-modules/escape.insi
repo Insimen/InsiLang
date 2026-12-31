@@ -1,0 +1,4 @@
+module escape
+export fn bad(left:[int],right:[int]) -> int borrow from right,left
+    let alias=right
+    len(alias)+len(left)

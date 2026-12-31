@@ -879,8 +879,19 @@ fn unproven(kind)
 // The lexer already advanced a bare name to the next token, so checking
 // here avoids scanning its spelling twice. Other expression shapes cannot
 // have the same variable position and delimiter.
+// Legacy 0..8 keeps its ordinal. A multi-selection is 16+mask (1..255).
+// No extra runtime or compiler scratch state is needed.
+fn selected_borrow(contract,index)
+    if contract<=8
+        contract==index
+    else
+        if index>8
+            0
+        else
+            (contract-16)/match_bit(index-1)%2
+
 fn require_borrow_use(index,pos)
-    if get(126)==index
+    if selected_borrow(get(126),index)
         let marker=get(124)
         let direct=(marker/2==pos+1)*(peek(0)==41+3*(marker%2))
         require(direct,23)
@@ -899,8 +910,15 @@ fn ownership_read(state,pos)
     else
         state==1
 
+// Keep the old observation encoding for ordinary/single calls.
+// Multi observation encodes marker 4096, arity*256, and selected mask.
 fn observation_position(observation,index)
-    (index==observation%16)*(2*(get(1)+1)+(index<observation/16))
+    if observation<4096
+        (index==observation%16)*(2*(get(1)+1)+(index<observation/16))
+    else
+        let fields=observation-4096
+        let selected=(fields%256)/match_bit(index-1)%2
+        selected*(2*(get(1)+1)+(index<fields/256))
 
 fn borrow_observation(pos,op)
     if op
@@ -910,7 +928,10 @@ fn borrow_observation(pos,op)
         if slot
             let proven=get(slot+2560)/4096
             let arity=get(slot+1)/281474976710656
-            proven+(proven>0)*16*arity
+            if proven>16
+                4096+arity*256+proven-16
+            else
+                proven+(proven>0)*16*arity
         else
             0
 
@@ -989,20 +1010,39 @@ fn scope_kind(kind)
         else
             scoped_kind(kind)
 
-// Preserve legacy first-parameter diagnostics and allow exactly one
-// explicit parameter ordinal. The named form uses a contextual `from`,
-// so a parameter named scoped is not a lifetime qualifier here.
+// Preserve legacy first-parameter diagnostics and the single named ordinal.
+// A comma-separated explicit list uses distinct parameter mask bits. The
+// contextual `from` still permits a parameter named scoped.
 fn borrow_parameter(kind)
     if keyword(skip(get(1)+6))==1836020326
         let word=identifier(get(1))
         let from=identifier(get(1))
-        let ordinal=find_local(name(get(1)),get(6))
-        let supported=require((kind==0)*(ordinal>0)*(get(47+ordinal)==2),16)
-        put(126,ordinal)
+        let ordinal=borrow_name(kind)
+        if peek(0)==44
+            put(126,16+borrow_names(kind,match_bit(ordinal-1),1))
+        else
+            put(126,ordinal)
     else
         let supported=require((kind==0)*(get(48)==2),16)
         let word=identifier(get(1))
         put(126,1)
+
+fn borrow_name(kind)
+    let ordinal=find_local(name(get(1)),get(6))
+    let supported=require((kind==0)*(ordinal>0)*(get(47+ordinal)==2),16)
+    ordinal
+
+fn borrow_names(kind,mask,count)
+    let fit=require(count<8,16)
+    let comma=expect(44)
+    let ordinal=borrow_name(kind)
+    let bit=match_bit(ordinal-1)
+    let unique=require(mask/bit%2==0,16)
+    let next=mask+bit
+    if peek(0)==44
+        borrow_names(kind,next,count+1)
+    else
+        next
 
 fn scoped_kind(kind)
     if keyword(get(1)) == 110386840822643
