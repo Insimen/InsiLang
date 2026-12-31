@@ -4,8 +4,9 @@ The independent memory oracle verifies observable output against immutable
 integer tuples and binary byte strings. Unlike an arithmetic oracle or a
 single arena sentinel, it checks **every element** of caller-owned vectors
 after nested scoped functions have allocated and reclaimed many temporary
-vectors. The generated program is pure InsiLang; Python only generates
-inputs and computes the expected outputs, with fixed seed `0x1A511A`.
+vectors. The test program is InsiLang. An independent mathematical model generated
+and verified the fixed expected values using seed `0x1A511A`. The inputs
+and outputs are now data fixtures, with no oracle program in the repository.
 No reference compiler or third-party implementation is involved.
 
 The fixture covers:
@@ -34,18 +35,25 @@ fresh process or WASI instance and compares exit status, exact stdout and
 empty stderr. The independent expected values do not rely on runtime
 arena offsets, allocation strategy or generated machine code.
 
-Run directly with previously verified compiler binaries, without network
-or GitHub runners:
+Run the direct release check with an already available WASI Preview 1
+runner:
 
 ```sh
-python3 compiler/tests/test-memory-differential.py /path/to/insic-linux-x64
-python3 compiler/tests/test-memory-differential.py /path/to/insic-linux-x64 /path/to/insic.wasm
+INSI_WASI_RUNNER=/path/to/wasi-run bash tools/release/check.sh --require-wasi
 ```
 
-The second command uses the existing bounded Node WASI Preview1 batch
-executor shared with the expression oracle. Current suite: 149 cases per
-target, with 46 expected boundary refusals and 2 deterministic compilation
-passes per target. It supplements, rather than replaces, the compile-time
-ownership/provenance rejection suites and the WASI memory-page tests. It
-does not prove unrestricted alias safety, parallel memory safety or other
-compiler profiles.
+The [memory fixture table](differential-fixtures/memory.tsv) stores expected
+exit status, a base64 input prefix, input payload offset and byte count,
+a base64 stdout prefix, stdout payload offset and byte count, and a label.
+A dash denotes an empty prefix. Each nonempty payload segment is copied
+from the [binary payload data](differential-fixtures/memory-payloads.bin).
+The payload file contains deterministic test bytes only, not executable
+code; repeated byte strings are stored once to keep the fixture small.
+The complete concatenated input and expected output match the independent
+reference exactly.
+
+The suite checks 149 cases per target, with 46 boundary refusals and two
+deterministic compilation passes per target. It supplements the
+compile-time ownership/provenance rejection suites and the WASI memory-page
+tests. It does not prove unrestricted alias safety, parallel memory safety
+or other compiler profiles.

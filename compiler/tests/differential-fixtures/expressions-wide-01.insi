@@ -1,0 +1,107 @@
+fn note(v,t) -> int scoped
+    let stored=put(0,(get(0)*31+t)%1000000007)
+    v
+fn combine(a,b,c) -> int scoped
+    (a%257)*65536+(b%257)*256+c%257
+fn scope_inner(n) -> int scoped
+    let vector=for k in 0..256
+        n+k
+    let sample=at(vector,0)+at(vector,255)
+    let count=len(vector)
+    let moved=move vector
+    if n<0
+        let temp=[n,0]
+        sample+count+at(moved,1)+at(temp,0)
+    else
+        let temp=[n+1,0]
+        sample+count+at(moved,2)+at(temp,0)
+fn scope_origin(v: [int],n) -> [int] scoped v
+    if n
+        let fresh=[n,1]
+        let sample=at(fresh,0)
+        let moved=move fresh
+        let value=at(moved,0)
+        v
+    else
+        let fresh=[0,2]
+        let sample=len(fresh)
+        let moved=move fresh
+        let value=at(moved,0)
+        v
+fn qword(start)
+    let first=read(start)
+    for i in start+1..start+8 with v=first-256*(first>=128)
+        v*256+read(i)
+fn property0(n)
+    let x=qword(1)
+    let y=qword(9)
+    let z=read(17)
+    combine(note(x,1),note(y,2),note(z,3))
+fn property1(n)
+    let x=qword(1)
+    let y=qword(9)
+    let z=read(17)
+    if (x < y)
+        let t=17
+        (t * y)
+    else
+        let t=x
+        (t + y)
+fn property2(n)
+    let x=qword(1)
+    let y=qword(9)
+    let z=read(17)
+    y
+fn property3(n)
+    let x=qword(1)
+    let y=qword(9)
+    let z=read(17)
+    combine((note(x,6) / ((65536 * note(x,29)) || combine(-4294967296,y,127))),(((127 || 4294967296) || (note(-9223372036854775808,34) - z)) != ((-9223372036854775807 == -9223372036854775807) == (note(x,38) * 127))),note(-4294967296,5))
+fn property4(n)
+    let x=qword(1)
+    let y=qword(9)
+    let z=read(17)
+    ((note(x,4) * combine(z,(127 + -4294967296),(z == 0))) > ((y == (z != y)) > ((x == note(y,29)) < (note(-65537,30) || z))))
+fn property5(n)
+    let x=qword(1)
+    let y=qword(9)
+    let z=read(17)
+    ((((x - note(z,17)) > (x <= y)) == (9223372036854775806 - (z - 2147483647))) - (note(x,6) - ((y * x) && (note(2,30) <= y))))
+fn property6(n)
+    let x=qword(1)
+    let y=qword(9)
+    let z=read(17)
+    ((z % (note(z,10) % (y || note(y,23)))) >= (((65536 >= x) && z) != ((0 > 1) / (z <= z))))
+fn property7(n)
+    let x=qword(1)
+    let y=qword(9)
+    let z=read(17)
+    combine((((z || z) || (x > -1)) + combine((127 * y),(z - z),(127 || 127))),(((y - x) % (note(-9223372036854775807,34) - z)) >= ((note(z,36) >= 2147483647) <= (note(z,38) / y))),(((note(-65537,40) > note(z,41)) * (-9223372036854775808 <= y)) < ((4294967296 == note(-257,45)) && combine(x,1,y))))
+fn choose(i,n)
+    if i==0
+        property0(n)
+    else
+        if i==1
+            property1(n)
+        else
+            if i==2
+                property2(n)
+            else
+                if i==3
+                    property3(n)
+                else
+                    if i==4
+                        property4(n)
+                    else
+                        if i==5
+                            property5(n)
+                        else
+                            if i==6
+                                property6(n)
+                            else
+                                property7(n)
+fn main(n)
+    let sentinel=send(0,65)
+    let answer=choose(read(0),n)
+    let end=write_int(0,answer)
+    write_lf(write_int(write_byte(end,32),get(0)))

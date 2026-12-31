@@ -1,24 +1,28 @@
 # Differential expression conformance
 
-Run the independently generated integer oracle with a verified native
-compiler and, optionally, a verified WASI compiler and runner:
+The [fixture directory](differential-fixtures/) contains 95 fixed-seed
+InsiLang expression, branch, fold and scoped allocation cases, grouped in ten
+source programs. It includes full-width signed 64-bit inputs, checked
+arithmetic, effect order, short-circuiting, and withholding buffered output
+on a fault.
+
+An independent mathematical model originally generated and verified the
+expected results. They are now frozen as plain tab-separated data. Each row
+contains the expected exit status, base64 input bytes, base64 stdout bytes,
+and a case label. A dash represents empty input or stdout. Expected stderr
+is empty in every case.
+
+Run the direct release check from the repository with an already available
+WASI Preview 1 runner:
 
 ```sh
-python3 compiler/tests/test-differential-expressions.py ./insic-linux-x64
-python3 compiler/tests/test-differential-expressions.py \
-  ./insic-linux-x64 ./wasi-run ./insic.wasm
+INSI_WASI_RUNNER=/path/to/wasi-run bash tools/release/check.sh --require-wasi
 ```
 
-Add `--in-process-wasi` to the second command when Node provides its
-Preview 1 WASI host. It runs the same cases in fresh WebAssembly instances
-within one host process rather than starting a runner for each case. The
-generic runner route remains available.
-
-The fixed-seed corpus has 95 nested expression, branch, fold and scoped
-allocation cases, including full-width signed 64-bit operands decoded
-from runtime input. An independent Python oracle validates exact decimal
-results, effect order, skipped operands, faults, and withholding buffered
-output. Each batch is compiled twice and the binaries must match byte for
-byte. The applications under test consist only of InsiLang. The Python
-and JavaScript files are test infrastructure, not application runtime
-dependencies. No networking or external comparison workloads are used.
+The check compiles each fixture twice using the current compiler and requires
+byte-identical output. It starts a fresh process or WASI instance for every
+case, comparing the exit status, full stdout and empty stderr. Per target,
+it checks 642 results (143 checked faults) and 20 deterministic compilation
+passes. On native and WASI together this is 1,284 results, 286 faults and 40
+compilation passes. The programs under test are InsiLang; no Python or
+JavaScript oracle is necessary in the repository.

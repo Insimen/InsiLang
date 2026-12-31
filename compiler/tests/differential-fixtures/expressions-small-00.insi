@@ -1,0 +1,114 @@
+fn note(v,t) -> int scoped
+    let stored=put(0,(get(0)*31+t)%1000000007)
+    v
+fn combine(a,b,c) -> int scoped
+    (a%257)*65536+(b%257)*256+c%257
+fn scope_inner(n) -> int scoped
+    let vector=for k in 0..256
+        n+k
+    let sample=at(vector,0)+at(vector,255)
+    let count=len(vector)
+    let moved=move vector
+    if n<0
+        let temp=[n,0]
+        sample+count+at(moved,1)+at(temp,0)
+    else
+        let temp=[n+1,0]
+        sample+count+at(moved,2)+at(temp,0)
+fn scope_origin(v: [int],n) -> [int] scoped v
+    if n
+        let fresh=[n,1]
+        let sample=at(fresh,0)
+        let moved=move fresh
+        let value=at(moved,0)
+        v
+    else
+        let fresh=[0,2]
+        let sample=len(fresh)
+        let moved=move fresh
+        let value=at(moved,0)
+        v
+fn property0(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (-9223372036854775808 / -1)
+fn property1(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (-9223372036854775808 % -1)
+fn property2(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (-9223372036854775808 / x)
+fn property3(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (-9223372036854775808 % x)
+fn property4(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (9223372036854775807 + x)
+fn property5(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (-9223372036854775808 - y)
+fn property6(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (9223372036854775807 * y)
+fn property7(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (note(x,1) && note((9223372036854775807 + 1),2))
+fn property8(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (note(x,1) || note((1 / 0),2))
+fn property9(n)
+    let x=read(1)-128
+    let y=read(2)-128
+    let z=read(3)
+    (note(x,1) && note(y,2))
+fn choose(i,n)
+    if i==0
+        property0(n)
+    else
+        if i==1
+            property1(n)
+        else
+            if i==2
+                property2(n)
+            else
+                if i==3
+                    property3(n)
+                else
+                    if i==4
+                        property4(n)
+                    else
+                        if i==5
+                            property5(n)
+                        else
+                            if i==6
+                                property6(n)
+                            else
+                                if i==7
+                                    property7(n)
+                                else
+                                    if i==8
+                                        property8(n)
+                                    else
+                                        property9(n)
+fn main(n)
+    let sentinel=send(0,65)
+    let answer=choose(read(0),n)
+    let end=write_int(0,answer)
+    write_lf(write_int(write_byte(end,32),get(0)))
