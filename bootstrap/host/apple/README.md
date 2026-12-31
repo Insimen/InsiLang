@@ -73,3 +73,53 @@ required-reason API rules for the actual app before distribution.
 Apple references: [DispatchTime uptime](https://developer.apple.com/documentation/dispatch/dispatchtime/uptimenanoseconds),
 [bounded FileHandle reads](https://developer.apple.com/documentation/foundation/filehandle/read%28uptocount%3A%29),
 [required-reason APIs](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype).
+
+## InsiLang-native replacement candidate
+
+The standalone wire adapter has a pure InsiLang
+[object generator](monotonic.insi). It emits ARM64 machine instructions,
+a Mach-O header and the eleven relocations needed to link the public
+macOS `read`, `clock_gettime` and `write` functions. No Swift or C
+source is involved in this candidate. The system SDK/linker is still
+required. The adapter uses Darwin's `CLOCK_UPTIME_RAW` (8), a
+monotonic uptime clock that excludes suspended time. It validates
+the timespec and signed millisecond range before emitting a decimal
+result, rejects incomplete reads, and treats a short/error write as
+failure. It does not add a clock import to guest InsiLang programs.
+
+Build the generator with the verified Linux x86-64 seed and produce an
+object. The generator takes no input.
+
+```sh
+set -eu
+work=$(mktemp -d)
+xxd -r -p compiler/seeds/insic-linux-x64.hex > "$work/insic-linux-x64"
+(cd "$work" && grep '  insic-linux-x64$' "$OLDPWD/compiler/seeds/SHA256SUMS" | sha256sum -c -)
+chmod 700 "$work/insic-linux-x64"
+cat stdlib/native/io.insi stdlib/native/binary.insi compiler/targets/apple.insi \
+    bootstrap/host/apple/monotonic.insi > "$work/clock-generator.insi"
+"$work/insic-linux-x64" < "$work/clock-generator.insi" > "$work/clock-generator"
+chmod 700 "$work/clock-generator"
+"$work/clock-generator" </dev/null > "$work/clock.o"
+```
+
+Transfer only the generated object to a temporary directory on an
+authorized Apple Silicon Mac. With the installed macOS SDK, link and
+run the executable using the normal C-runtime startup entry (the linker
+driver receives only an object file, not a C source file):
+
+```sh
+xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=13.0 clock.o -o clock
+printf 'mono-ms\n' | ./clock
+```
+
+The candidate has been verified on Linux by inspecting its Mach-O
+structure, disassembling the emitted ARM64 instructions and executing
+an independent instruction model with mocked host operations. It has
+not yet been validated on actual Apple hardware. Required native
+checks include successful linking, 32 valid nondecreasing readings,
+the original nine malformed/extra-argument cases, no stdout on
+rejection, and withholding EOF until the caller's deadline. The Swift
+adapter remains the verified implementation until those checks pass.
+The candidate replaces the standalone executable contract; it does not
+provide a Swift-callable typed library or a signed iOS application.
