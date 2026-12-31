@@ -167,7 +167,14 @@ fn origin(n)
     let skip = emit(380 - jump_site,4)
     let marker = x64_bytes([73,78,83,73,71,80,85])
     let workers = worker_init(n)
-    atomic_init(n)
+    server_entry_offset(atomic_init(n))
+
+fn server_entry_offset(first)
+    // ELF header padding 232..239: X6L1 and the first declaration offset.
+    // CUDA linking must not guess a location after the runtime grows.
+    let marker_version = write_le(232,0x314C3658,4)
+    let declaration = write_le(236,first,4)
+    first
 
 fn finish(size,entry)
     let head = elf(size)

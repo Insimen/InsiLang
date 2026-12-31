@@ -113,6 +113,23 @@ jobs:
             cat resident.ptx corrupt-core | ./link-linux > invalid || status=$?
             test "$status" = 2
             test ! -s invalid
+          else
+            # The x64 compiler stamps a bounded versioned declaration
+            # offset. Invalid metadata and incorrect stub positions refuse.
+            for offset in 232 236; do
+              cp unlinked corrupt-core
+              printf '\377\377\377\377' | dd of=corrupt-core bs=1 seek="$offset" conv=notrunc status=none
+              status=0
+              cat resident.ptx corrupt-core | ./link-linux > invalid || status=$?
+              test "$status" = 2
+              test ! -s invalid
+            done
+            cp unlinked corrupt-core
+            printf '\000\001\000\000' | dd of=corrupt-core bs=1 seek=236 conv=notrunc status=none
+            status=0
+            cat resident.ptx corrupt-core | ./link-linux > invalid || status=$?
+            test "$status" = 2
+            test ! -s invalid
           fi
       - name: Compare the CPU reference schedule to independent SGD workers
         if: runner.arch == 'X64'
