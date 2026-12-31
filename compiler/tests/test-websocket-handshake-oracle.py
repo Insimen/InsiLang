@@ -7,8 +7,9 @@ No runtime dependencies beyond Python's standard library. No networking.
 import base64
 import hashlib
 import random
-import subprocess
 import sys
+sys.dont_write_bytecode = True
+from wasi_batch import invoke_cases, oracle_command
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 ALPHABET = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -50,20 +51,22 @@ def cases():
 
 
 def main():
-    if len(sys.argv) < 2:
-        raise SystemExit("Supply a local compiled driver and optional runner arguments.")
-    command = sys.argv[1:]
+    command, in_process = oracle_command(sys.argv[1:])
     unique = list(dict.fromkeys(cases()))
     accepted = rejected = 0
-    for key in unique:
+    actual = invoke_cases(command, unique, in_process=in_process)
+    for key, result in zip(unique, actual):
         expected = oracle(key)
-        result = subprocess.run(command, input=key, capture_output=True, timeout=15)
         if expected is None:
-            assert result.returncode == 2 and result.stdout == b"", (key, result)
+            if (result.returncode, result.stdout, result.stderr) != (2, b"", b"Invalid WebSocket key.\n"):
+                raise AssertionError((key, result))
             rejected += 1
         else:
-            assert result.returncode == 0 and result.stdout == expected, (key, result, expected)
+            if (result.returncode, result.stdout, result.stderr) != (0, expected, b""):
+                raise AssertionError((key, result, expected))
             accepted += 1
+    if accepted + rejected != len(unique):
+        raise AssertionError("Incomplete WebSocket key oracle.")
     print(f"PASS: {accepted} exact SHA-1/Base64 responses and {rejected} malformed canonical-key refusals.")
 
 

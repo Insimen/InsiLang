@@ -34,7 +34,11 @@ if command -v python3 >/dev/null 2>&1; then
     cat "${sources[@]}" "$here/websocket-oracle-driver.insi" | "${compiler[@]}" > "$work/oracle"
     chmod 700 "$work/oracle"
     if [[ -n $runner ]]; then
-        python3 "$here/test-websocket-oracle.py" "$runner" "$work/oracle"
+        batch=()
+        if [[ ${INSI_TEST_WASI_BATCH:-0} == 1 ]] && command -v node >/dev/null 2>&1; then
+            batch=(--in-process-wasi)
+        fi
+        python3 "$here/test-websocket-oracle.py" "${batch[@]}" "$runner" "$work/oracle"
     else
         python3 "$here/test-websocket-oracle.py" "$work/oracle"
     fi

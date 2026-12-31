@@ -3,8 +3,9 @@
 Runs only a locally compiled batch driver (native or WASI); no networking.
 """
 import random
-import subprocess
 import sys
+sys.dont_write_bytecode = True
+from wasi_batch import invoke_cases, oracle_command
 
 def oracle(data, start, cap, role):
     if role not in (0, 1) or not 0 <= start <= len(data) or not 0 <= cap <= 65536:
@@ -54,6 +55,7 @@ def wire(op, fin, mask, payload, *, declared=None, indicator=None, rsv=0, key=b"
     return header+payload
 
 def main():
+    command, in_process=oracle_command(sys.argv[1:])
     rng=random.Random(6455)
     cases=[]
     def add(data, start=0,cap=65536,role=1):
@@ -91,17 +93,12 @@ def main():
         add(prefix+fr+rng.randbytes(rng.randrange(0,20)),start=len(prefix),role=mask)
     add(b"",cap=65537);add(b"",start=1);add(b"",role=2)
     pairs=[]; total=2
+    runs=[]
     def flush():
         if not pairs:return
         payload=len(pairs).to_bytes(2,"big")+b"".join(x[0] for x in pairs)
         expected="".join(x[1]+"\n" for x in pairs).encode()
-        r=subprocess.run(sys.argv[1:],input=payload,capture_output=True,timeout=30)
-        if r.returncode or r.stdout!=expected:
-            actual=r.stdout.decode(errors="replace").splitlines()
-            want=expected.decode().splitlines()
-            for i,(a,b) in enumerate(zip(actual,want)):
-                if a!=b:raise AssertionError((i,a,b,pairs[i][2]))
-            raise AssertionError((r.returncode,r.stderr,len(actual),len(want)))
+        runs.append((payload, expected, [x[2] for x in pairs]))
         pairs.clear()
     for data,start,cap,role in cases:
         packet=bytes([role])+cap.to_bytes(3,"big")+start.to_bytes(3,"big")+len(data).to_bytes(3,"big")+data
@@ -111,7 +108,17 @@ def main():
         pairs.append((packet,oracle(data,start,cap,role),(data[:32].hex(),start,cap,role,len(data))))
         total+=len(packet)
     flush()
+    actual=invoke_cases(command,[run[0] for run in runs],timeout=30,in_process=in_process)
+    checked=0
+    for (_,expected,labels),r in zip(runs,actual):
+        if r.returncode or r.stdout!=expected or r.stderr:
+            actual_lines=r.stdout.decode(errors="replace").splitlines()
+            want=expected.decode().splitlines()
+            for i,(a,b) in enumerate(zip(actual_lines,want)):
+                if a!=b:raise AssertionError((i,a,b,labels[i]))
+            raise AssertionError((r.returncode,r.stderr,len(actual_lines),len(want)))
+        checked+=len(labels)
+    if checked!=len(cases):raise AssertionError("Incomplete frame oracle.")
     print(f"PASS: {len(cases)} deterministic independent frame cases.")
 if __name__=="__main__":
-    if len(sys.argv)<2:raise SystemExit("usage: test-websocket-oracle.py EXECUTABLE [WASM]")
     main()

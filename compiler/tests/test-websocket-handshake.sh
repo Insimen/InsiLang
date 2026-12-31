@@ -32,7 +32,11 @@ done
 printf '%s\n' 'PASS: WebSocket RFC example, caller guards and no malformed output.'
 if command -v python3 >/dev/null 2>&1; then
     if [[ -n $runner ]]; then
-        python3 "$here/test-websocket-handshake-oracle.py" "$runner" "$work/websocket-handshake"
+        batch=()
+        if [[ ${INSI_TEST_WASI_BATCH:-0} == 1 ]] && command -v node >/dev/null 2>&1; then
+            batch=(--in-process-wasi)
+        fi
+        python3 "$here/test-websocket-handshake-oracle.py" "${batch[@]}" "$runner" "$work/websocket-handshake"
     else
         python3 "$here/test-websocket-handshake-oracle.py" "$work/websocket-handshake"
     fi
