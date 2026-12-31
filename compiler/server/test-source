@@ -68,7 +68,7 @@ test_file_capabilities() {
     local cap
     cap=$(mktemp -d "$work/capability.XXXXXX")
     local driver
-    for driver in capability-file capability-file-bounds capability-file-max; do
+    for driver in capability-file capability-file-bounds capability-file-max capability-file-admission; do
         cat "$root/stdlib/server/capability_file.insi" "$root/compiler/server/tests/$driver.insi" |
             "$work/linux-x64-cross" > "$cap/$driver"
         test -s "$cap/$driver"
@@ -177,6 +177,59 @@ test_file_capabilities() {
     pass=$((pass + 1))
     test "$pass" -eq 29
     printf 'PASS: %s bounded named inherited-file reads and refusals (Linux x86-64).\n' "$pass"
+
+    # Independently admitted read-only regular files, before any data read.
+    # No existing file is opened with truncation. O_PATH and non-append
+    # write-only descriptors are covered by the separate direct host proof.
+    local admitted=0 fixture
+    : > "$cap/input"
+    for fixture in empty eight maximum; do
+        "$cap/capability-file-admission" < "$cap/input" 3< "$cap/$fixture" > "$cap/out" 2> "$cap/error"
+        test ! -s "$cap/error"
+        case $fixture in
+            empty) printf '\000\000\000' | cmp - "$cap/out";;
+            eight) printf '\010\000\000' | cmp - "$cap/out";;
+            maximum) printf '\000\000\001' | cmp - "$cap/out";;
+        esac
+        admitted=$((admitted+1))
+    done
+    fc_refusal() {
+        local status=0
+        "$@" < "$cap/input" > "$cap/out" 2> "$cap/error" || status=$?
+        test "$status" -eq 2
+        test ! -s "$cap/out"
+        test ! -s "$cap/error"
+        admitted=$((admitted+1))
+    }
+    fc_refusal "$cap/capability-file-admission" 3<&-
+    fc_refusal "$cap/capability-file-admission" 3< "$cap/oversize"
+    fc_refusal "$cap/capability-file-admission" 3<> "$cap/eight"
+    fc_refusal "$cap/capability-file-admission" 3>> "$cap/eight"
+    fc_refusal "$cap/capability-file-admission" 3< "$cap"
+    mkfifo "$cap/fifo"
+    fc_refusal "$cap/capability-file-admission" 3<> "$cap/fifo"
+    for mode in A B C D E F G; do
+        printf '%s' "$mode" > "$cap/input"
+        fc_refusal "$cap/capability-file-admission" 3<&-
+    done
+    printf fixtures/alpha.txt > "$cap/input"
+    fc_refusal "$cap/capability-file" 3<> "$cap/eight" 4< "$cap/beta"
+    printf 12345678 | cmp - "$cap/eight"
+    test "$admitted" -eq 17
+    printf 'PASS: %s regular-file admission and refusal cases; source fixture unchanged.\n' "$admitted"
+
+    # Exact no-feature outputs independently recorded from main85. The
+    # new helper must not perturb the existing server binary layout.
+    local label digest encoded legacy=0
+    while IFS=$'\t' read -r label digest encoded; do
+        [[ $label == \#* ]] && continue
+        printf '%s' "$encoded" | base64 --decode > "$cap/legacy-source"
+        "$work/linux-x64-cross" < "$cap/legacy-source" > "$cap/legacy-binary"
+        printf '%s  %s\n' "$digest" "$cap/legacy-binary" | sha256sum --check --strict > /dev/null
+        legacy=$((legacy+1))
+    done < "$root/compiler/server/tests/capability-file-legacy.tsv"
+    test "$legacy" -eq 8
+    printf 'PASS: %s byte-identical unrelated and legacy server executables.\n' "$legacy"
 }
 
 if [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]]; then

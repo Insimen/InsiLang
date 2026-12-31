@@ -1,0 +1,38 @@
+// Synthetic launcher provisions FD 3. fcsize has no path argument and
+// returns a checked length only for a read-only regular file <=64 KiB.
+fn admission_fd(mode)
+    if mode==65
+        -9223372036854775808
+    else
+        if mode==66
+            -1
+        else
+            if mode==67
+                0
+            else
+                if mode==68
+                    1
+                else
+                    if mode==69
+                        2
+                    else
+                        if mode==70
+                            2147483648
+                        else
+                            if mode==71
+                                9223372036854775807
+                            else
+                                3
+
+fn admission_selection(n)
+    if n==0
+        3
+    else
+        admission_fd(read(0))
+
+fn main(n)
+    let size = fcsize(admission_selection(n))
+    let a = send(0, size % 256)
+    let b = send(1, (size / 256) % 256)
+    let c = send(2, size / 65536)
+    3

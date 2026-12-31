@@ -128,6 +128,39 @@ not solve cross-package dependency constraints, discover releases, fetch or
 install anything. Use an independent artifact digest or exact identity
 policy when constructing a package lock; precedence alone is not identity.
 
+## Compare offline package lock receipts
+
+Include `lock-diff.insi` to compare two canonical format-1 receipts emitted by
+the existing package builder. This is an optional planning utility; it does
+not modify or replace the whole-package cache or the locked build checks.
+
+`package_lock_diff(old, newer)` accepts two borrowed byte views. It validates
+both completely (including late rows) before returning:
+
+- `0`: both valid receipts have exactly identical bytes.
+- `1..65535`: changed source digest bits in manifest order, bit zero for the
+  first source, with all metadata and ordered source paths unchanged.
+- `-1`: request a full rebuild because target, trusted build inputs, manifest
+  digest, source paths, source count or source ordering differ.
+- Invalid input fails with `Invalid package lock receipt.`; malformed
+  receipts never produce a rebuild decision or an unchanged result.
+
+Each receipt is limited to 8,192 bytes, at most sixteen unique portable
+relative source paths (6–192 bytes, ending in `.insi`), and canonical
+LF-terminated ordered metadata for one of the five supported package
+targets. Every digest is exactly 64 lowercase ASCII hexadecimal bytes.
+The implementation allocates no scratch or heap storage; duplicate checks
+rescan the bounded list. Unknown or new receipt formats fail until explicitly
+supported.
+
+This compares recorded values, not underlying file contents or signatures.
+It does not authenticate a receipt or authorize reuse. A caller considering
+incremental work must independently validate current snapshots and derive
+old/new module dependency graphs. If graph identity differs, request a full
+rebuild. Otherwise, a nonzero source mask may seed the existing
+[dependency impact planner](impact.md); never use this result alone to skip
+the package builder’s existing locked verification.
+
 ## Verify
 
 Use the pinned local compiler as described in the [compiler
@@ -139,7 +172,7 @@ ranges, strict bounds, invalid syntax and validation after early mismatches.
 The finite-list suite checks maximum selection, deterministic ties, retained
 metadata, exact byte offsets, bounded inputs and fail-closed invalid rows.
 
-Every test program is InsiLang source. The three [fixture files](fixtures/)
+Every test program is InsiLang source. The [fixture files](fixtures/)
 contain only inputs and expected output bytes calculated independently from the
 implementation. Each line has four pipe-separated fields: case kind, count,
 base64 input, and base64 expected output (empty for refusal). Base64 preserves

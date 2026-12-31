@@ -1,0 +1,14 @@
+// Frame: two-byte little-endian first receipt length, followed by both views.
+fn main(n)
+    if n < 2
+        fail "Invalid package lock receipt."
+    else
+        let frame = bytes(0,n)
+        let split = at(frame,0)+256*at(frame,1)
+        if split > n-2
+            fail "Invalid package lock receipt."
+        else
+            let left = slice(frame,2,split)
+            let right = slice(frame,split+2,n-2-split)
+            let result = package_lock_diff(left,right)
+            write_lf(write_int(0,result))
