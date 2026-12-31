@@ -1,0 +1,40 @@
+// High-contention reference counter; bounded retry per increment.
+fn increment_attempts(left)
+    if left==0
+        fail "Atomic retry budget exhausted."
+    else
+        let before=aload(1)
+        let after=acas(1,before,before+1)
+        if after==before
+            1
+        else
+            increment_attempts(left-1)
+
+fn increment_many(count)
+    for i in 0..count with total=0
+        total+increment_attempts(8192)
+
+fn increment_worker(id,count)
+    let total=increment_many(count)
+    if total!=count
+        fail "Atomic increment failed."
+    else
+        join(id)
+
+fn main(n)
+    let mem=arena(4)
+    let zero=aload(0)
+    let first=axchg(0,-2147483648)
+    let min=aload(0)
+    let failed=acas(0,2147483647,0)
+    let second=acas(0,-2147483648,2147483647)
+    let max=aload(0)
+    let stored=astore(3,-2147483648)
+    let readback=aload(3)
+    let id=launch(8)
+    let finish=increment_worker(id,4096)
+    if zero==0 && first==0 && min==(-2147483648) && failed==(-2147483648) && second==(-2147483648) && max==2147483647 && stored==(-2147483648) && readback==(-2147483648) && aload(1)==32768
+        let sent=send(0,65)
+        1
+    else
+        fail "Atomic word mismatch."

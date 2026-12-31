@@ -1,0 +1,72 @@
+// Actual Linux fork pair. A tiny ring forces repeated wraparound and
+// producer backpressure. Each process has a bounded polling budget; the
+// external test also enforces a wall-clock timeout. All 64k payloads must
+// arrive in exact order, including negative and positive signed values.
+fn ch_payload(sequence)
+    0 - 2147483648 + sequence * 65537
+
+fn ch_produce(base,cap,sequence,total)
+    if sequence == total
+        sequence
+    else
+        let status = channel_try_send(base,cap,ch_payload(sequence))
+        if status < 0
+            fail "Producer channel unexpectedly stopped."
+        else
+            if sequence + status == total
+                let closed = channel_close(base,cap)
+                sequence + status
+            else
+                sequence + status
+
+fn ch_consume(base,cap,sequence,total)
+    if sequence == -2
+        sequence
+    else
+        let result = channel_try_recv(base,cap)
+        if result == -1
+            sequence
+        else
+            if result == -2
+                if sequence == total
+                    -2
+                else
+                    fail "Channel closed before exact delivery."
+            else
+                if (result < 0)+(sequence >= total)
+                    fail "Consumer channel unexpectedly stopped."
+                else
+                    if channel_value(result) == ch_payload(sequence)
+                        sequence + 1
+                    else
+                        fail "Channel order or payload mismatch."
+
+fn ch_worker(id)
+    let total = 65536
+    if id == 0
+        let sent = for attempt in 0..10000000 with sequence = 0
+            ch_produce(2,7,sequence,total)
+        if sent != total
+            fail "Producer polling budget expired."
+        else
+            channel_close(2,7)
+    else
+        let received = for attempt in 0..10000000 with sequence = 0
+            ch_consume(2,7,sequence,total)
+        if received != -2
+            fail "Consumer polling budget expired."
+        else
+            poke(1,total)
+
+fn main(n)
+    let reserve = arena(32)
+    let setup = channel_init(2,7)
+    let sentinel = poke(31,-3)
+    let id = launch(2)
+    let done = ch_worker(id)
+    let barrier = join(id)
+    if (raw(1) != 65536) + (raw(31) != -3) + (channel_try_recv(2,7)!=-2)
+        fail "Channel final state mismatch."
+    else
+        let output = send(0,65)
+        1
