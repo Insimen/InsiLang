@@ -1,0 +1,18 @@
+fn choose(n)
+    let a=[65,66]
+    if n<2
+        if n==0
+            let b=move a
+            at(b,0)
+        else
+            let b=move a
+            at(b,0)
+    else
+        let b=move a
+        at(b,0)
+fn main(n)
+    if choose(0)==65 && choose(1)==65 && choose(2)==65
+        let sent=send(0,65)
+        1
+    else
+        fail "nested move mismatch"

@@ -60,10 +60,15 @@ Local metadata states: 0 ordinary immutable value (unproven origin),
 transfer, 3 consumed binding. State 2 is assigned only by direct array or
 vector-loop initialization or a checked move. Every ordinary variable use
 clears state 2 conservatively, even a read; it never becomes origin proof.
-A contextual top-level `let dst = move src` checks state 2 and integer-vector
+A contextual `let dst = move src` checks state 2 and integer-vector
 kind, emits a normal pointer load, sets src to state 3 and dst to state 2.
-A state-3 local cannot be loaded; neither branches nor match cases can move
-values in this version. The transfer uses no runtime copy or deallocation.
+A state-3 local cannot be loaded. Terminal conditional and exhaustive match
+alternatives may move values independently. The compiler stores all visible
+local ownership states in a bounded scalar (two bits per visible local, up
+to 46 bits), after evaluating the condition or scrutinee. Each mutually
+exclusive sibling restores precisely these states. No runtime state or
+extra copy is emitted; alternatives have no continuation join. The
+transfer uses no runtime copy or deallocation.
 The hidden scope mark and caller-origin checks remain independent.
 
 

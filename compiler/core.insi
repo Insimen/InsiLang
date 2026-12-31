@@ -1026,13 +1026,29 @@ fn try_binding(width,pos,kind)
     let rest = body(width)
     branch_end(marker)
 
+// Terminal alternatives have no control-flow join. Capture the affine
+// state of at most 23 visible locals in two bits each, on the compiler's
+// own stack; a sibling begins with precisely the state before its branch.
+fn ownership_snapshot(locals)
+    for i in 1..locals+1 with state=0
+        state*4+get(87+i)
+
+fn ownership_restore(locals,state)
+    if locals==0
+        0
+    else
+        let saved=put(87+locals,state%4)
+        ownership_restore(locals-1,state/4)
+
 fn branch(width, mark)
     let kind = expression(1, 0)
     let test = require((kind == 0) + (kind == 3),16)
     let line = end_line(get(1))
     let marker = branch_start(width)
     let locals = get(7)
+    let ownership = ownership_snapshot(locals)
     let yes = body(width + 4)
+    let restored = ownership_restore(locals,ownership)
     let restore = put(7, locals)
     let pos = indent(width)
     let required = require(keyword(pos) == 1702063205, 13)
@@ -1114,8 +1130,10 @@ fn match_cases(width,kind,local,left,seen,mark)
     let quotient = seen / bit
     let fresh = require(quotient - (quotient / 2) * 2 == 0,22)
     let marker = match_test(kind,member,local,width)
+    let ownership = ownership_snapshot(local)
     let bound = match_bind(kind,member,local,binding)
     let yes = body(width + 4)
+    let restored = ownership_restore(local,ownership)
     let restore = put(7,local)
     let linked = branch_else(marker)
     let rest = match_rest(width,kind,local,left - 1,seen + bit,mark)
@@ -1320,7 +1338,6 @@ fn move_start(pos)
     (keyword(pos)==1702260589)*(char(pos+4)==32)*letter(char(skip(pos+4)))
 
 fn move_value(width)
-    let top = require(width==4,23)
     let token = identifier(get(1))
     let index = find_local(name(get(1)),get(7))
     let valid = require(index*(get(87+index)==2)*(get(47+index)==2),23)

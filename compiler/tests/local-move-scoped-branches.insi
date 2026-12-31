@@ -1,0 +1,31 @@
+enum Choice
+    first(int)
+    second
+fn keep(v: [int], n) -> [int] scoped v
+    let a=[n]
+    if n==0
+        let b=move a
+        let result=at(b,0)
+        v
+    else
+        let b=move a
+        let result=at(b,0)
+        v
+fn choose(v: Choice)
+    let a=[65]
+    match v
+        case first(n)
+            let b=move a
+            at(b,0)+n
+        case second
+            let b=move a
+            at(b,0)
+fn main(n)
+    let v=[65]
+    let x=keep(v,0)
+    let y=keep(v,1)
+    if at(x,0)==65 && at(y,0)==65 && choose(Choice.first(0))==65 && choose(Choice.second)==65
+        let sent=send(0,65)
+        1
+    else
+        fail "scoped branch move mismatch"

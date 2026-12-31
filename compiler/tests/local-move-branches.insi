@@ -1,0 +1,23 @@
+fn choose(n)
+    let a=[65,66]
+    if n==0
+        let alias=a
+        at(alias,0)
+    else
+        let b=move a
+        at(b,0)
+fn both(n)
+    let a=[65,70]
+    if n==0
+        let b=move a
+        at(b,0)
+    else
+        let c=move a
+        let d=move c
+        at(d,0)
+fn main(n)
+    if choose(0)==65 && choose(1)==65 && both(0)==65 && both(1)==65
+        let sent=send(0,65)
+        1
+    else
+        fail "branch move mismatch"

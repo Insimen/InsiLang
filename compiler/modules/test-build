@@ -54,6 +54,13 @@ printf '%s\n' 'module app' 'use local' 'fn main(n)' '    let a=[local.move(64)]'
 printf '%s\n' 'module app' 'fn main(n)' '    let a=[65]' '    let b=move a' '    at(a,0)' > local-move-bad.insi
 reject 'local-move-bad.insi:5: compiler error E23' -o invalid-move -- local-move-bad.insi
 [[ ! -e invalid-move ]]
+printf '%s\n' 'module app' 'fn choose(n)' '    let a=[65]' '    if n' '        let b=move a' '        at(b,0)' '    else' '        let b=move a' '        at(b,0)' 'fn main(n)' '    let sent=send(0,choose(n))' '    1' > branch-move-app.insi
+"$build" -o branch-move -- branch-move-app.insi
+./branch-move </dev/null | cmp - <(printf A)
+printf '%s\n' 'module app' 'fn main(n)' '    let a=[65]' '    if n' '        let b=move a' '        at(a,0)' '    else' '        0' > branch-move-bad.insi
+reject 'branch-move-bad.insi:6: compiler error E23' -o invalid-branch-move -- branch-move-bad.insi
+[[ ! -e invalid-branch-move ]]
+
 
 # Original source LINE for a compiler type error, not a guessed column.
 printf '%b' 'module lib\r\n// comment\r\n\r\nexport fn value(n)\r\n    // body comment\r\n    "abc" + n' > 'my lib.insi'
