@@ -26,6 +26,7 @@ below give the source order and point to examples and memory limits.
 | [Database](db/README.md) | Indexed snapshots, transactions, file catalogs and compaction |
 | [Parallel computation](compute/README.md) | Range jobs, exact integer aggregates and bounded file processing |
 | [Named file capabilities](server/capability_file.md) | Read bounded, explicitly inherited regular-file descriptors on Linux x86-64 server; no path opening |
+| [CLI file-label identity](cli/file_labels.md) | Resolve a bounded exact argument label to a trusted application slot on Linux x86-64 and WASI; no filesystem authority |
 | [Worker channels](compute/channel.md) and [fan-in](compute/fanin.md) | Bounded signed-word messages, per-producer FIFO and cancellation on Linux x86-64 server |
 | [Browser components](../examples/browser/README.md) | HTTPS URLs, response framing, HTML trees, selectors and navigation |
 | [Semantic versions](package/README.md) | Validate, inspect, order and match bounded package versions offline |

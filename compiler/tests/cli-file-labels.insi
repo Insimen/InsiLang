@@ -1,0 +1,9 @@
+// Test-only input: first byte encodes argument index plus one; remaining
+// bytes are the synthetic trusted label table. Output is one byte, slot+2.
+fn main(n)
+    if n == 0
+        fail "Missing test selector."
+    else
+        let selected = cli_file_label_slot(at(bytes(0, 1), 0) - 1, bytes(1, n - 1))
+        let out = send(0, selected + 2)
+        1
