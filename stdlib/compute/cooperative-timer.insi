@@ -1,0 +1,240 @@
+// Bounded one-shot logical timer notifications for caller-driven tasks.
+// Header: marker, scheduler base, capacity, tick, registration sequence.
+// Five words per timer: generation, state, task token, deadline, sequence.
+// No task execution or automatic wake. Poll returns a due ticket only.
+
+fn coop_timer_words(capacity)
+    if capacity<1 || capacity>256
+        -1
+    else
+        5+5*capacity
+
+fn coop_timer_fits(base,capacity)
+    if capacity<1 || capacity>256
+        0
+    else
+        (base>=0)*(base<=65536-5-5*capacity)
+
+fn coop_timer_row(base,index)
+    base+5+5*index
+
+fn coop_timer_disjoint(base,capacity,scheduler)
+    (base+5+5*capacity<=scheduler)+(scheduler+5+3*get(scheduler+1)<=base)
+
+fn coop_timer_clear(row)
+    let state=put(row+1,0)
+    let task=put(row+2,0)
+    let deadline=put(row+3,0)
+    put(row+4,0)
+
+fn coop_timer_clear_full(row)
+    let generation=put(row,0)
+    coop_timer_clear(row)
+
+fn coop_timer_start(base,scheduler,capacity)
+    let rows=for i in 0..capacity with ignored=0
+        coop_timer_clear_full(coop_timer_row(base,i))
+    let marker=put(base,1129271122)
+    let bound=put(base+1,scheduler)
+    let count=put(base+2,capacity)
+    let tick=put(base+3,0)
+    let sequence=put(base+4,0)
+    1
+
+fn coop_timer_init(base,scheduler,capacity)
+    if coop_valid(scheduler)==0 || coop_timer_fits(base,capacity)==0
+        -1
+    else
+        if coop_timer_disjoint(base,capacity,scheduler)==0 || get(base)!=0
+            -1
+        else
+            coop_timer_start(base,scheduler,capacity)
+
+fn coop_timer_valid(base)
+    if base<0 || base>65531
+        0
+    else
+        if get(base)!=1129271122
+            0
+        else
+            let scheduler=get(base+1)
+            let capacity=get(base+2)
+            if coop_valid(scheduler)==0 || coop_timer_fits(base,capacity)==0
+                0
+            else
+                (coop_timer_disjoint(base,capacity,scheduler)==1)*(get(base+3)>=0)*(get(base+4)>=0)
+
+fn coop_timer_now(base)
+    if coop_timer_valid(base)
+        get(base+3)
+    else
+        -1
+
+fn coop_timer_advance(base,now)
+    if coop_timer_valid(base)==0 || now<get(base+3)
+        -1
+    else
+        let clock=put(base+3,now)
+        1
+
+fn coop_timer_task_pending(scheduler,task)
+    let state=coop_state(scheduler,task)
+    (state>=1)*(state<=4)
+
+fn coop_timer_lookup(base,ticket)
+    if coop_timer_valid(base)==0 || ticket<256
+        -1
+    else
+        let index=ticket%256
+        if index>=get(base+2)
+            -1
+        else
+            let row=coop_timer_row(base,index)
+            if get(row)==ticket/256 && get(row+1)>=1 && get(row+1)<=3
+                row
+            else
+                -1
+
+// State 1 armed, 2 delivered, 3 cancelled, 4 stale. Stale is derived
+// from an armed entry whose exact task is no longer pending.
+fn coop_timer_row_state(base,row)
+    let state=get(row+1)
+    if state==1 && coop_timer_task_pending(get(base+1),get(row+2))==0
+        4
+    else
+        state
+
+fn coop_timer_state(base,ticket)
+    let row=coop_timer_lookup(base,ticket)
+    if row<0
+        -1
+    else
+        coop_timer_row_state(base,row)
+
+fn coop_timer_task(base,ticket)
+    let row=coop_timer_lookup(base,ticket)
+    if row<0
+        -1
+    else
+        get(row+2)
+
+fn coop_timer_deadline(base,ticket)
+    let row=coop_timer_lookup(base,ticket)
+    if row<0
+        -1
+    else
+        get(row+3)
+
+fn coop_timer_pick_free(base,index,found)
+    if found>=0
+        found
+    else
+        let row=coop_timer_row(base,index)
+        if get(row+1)==0 && get(row)>=0 && get(row)<36028797018963967
+            index
+        else
+            -1
+
+fn coop_timer_duplicate(base,task)
+    let count=for i in 0..get(base+2) with seen=0
+        seen+(get(coop_timer_row(base,i)+1)==1)*(get(coop_timer_row(base,i)+2)==task)
+    count>0
+
+fn coop_timer_insert(base,task,deadline)
+    if get(base+4)==9223372036854775807
+        0
+    else
+        let index=for i in 0..get(base+2) with found=-1
+            coop_timer_pick_free(base,i,found)
+        if index<0
+            0
+        else
+            let row=coop_timer_row(base,index)
+            let generation=put(row,get(row)+1)
+            let state=put(row+1,1)
+            let target=put(row+2,task)
+            let due=put(row+3,deadline)
+            let next=put(base+4,get(base+4)+1)
+            let order=put(row+4,next)
+            generation*256+index
+
+// One armed notification per exact task in this table. Returns ticket,
+// 0 when capacity/registration sequence is exhausted, or -1 invalid.
+fn coop_timer_schedule(base,task,deadline)
+    if coop_timer_valid(base)==0 || deadline<0
+        -1
+    else
+        if coop_timer_task_pending(get(base+1),task)==0 || coop_timer_duplicate(base,task)
+            -1
+        else
+            coop_timer_insert(base,task,deadline)
+
+fn coop_timer_due_row(base,row)
+    (coop_timer_row_state(base,row)==1)*(get(row+3)<=get(base+3))
+
+fn coop_timer_ready(base,ticket)
+    let row=coop_timer_lookup(base,ticket)
+    if row<0
+        -1
+    else
+        coop_timer_due_row(base,row)
+
+fn coop_timer_due_count(base)
+    if coop_timer_valid(base)==0
+        -1
+    else
+        for i in 0..get(base+2) with count=0
+            count+coop_timer_due_row(base,coop_timer_row(base,i))
+
+fn coop_timer_prior(row,other)
+    (get(row+3)<get(other+3))+(get(row+3)==get(other+3))*(get(row+4)<get(other+4))
+
+fn coop_timer_pick_due(base,index,found)
+    let row=coop_timer_row(base,index)
+    if coop_timer_due_row(base,row)==0
+        found
+    else
+        if found<0
+            index
+        else
+            if coop_timer_prior(row,coop_timer_row(base,found))
+                index
+            else
+                found
+
+// Earliest deadline first; ties follow registration order. Delivery
+// changes only the timer state. The caller may then wake a blocked task.
+fn coop_timer_next(base)
+    if coop_timer_valid(base)==0
+        -1
+    else
+        let index=for i in 0..get(base+2) with found=-1
+            coop_timer_pick_due(base,i,found)
+        if index<0
+            0
+        else
+            let row=coop_timer_row(base,index)
+            let delivered=put(row+1,2)
+            get(row)*256+index
+
+fn coop_timer_cancel(base,ticket)
+    let row=coop_timer_lookup(base,ticket)
+    if row<0
+        -1
+    else
+        if coop_timer_row_state(base,row)!=1
+            -1
+        else
+            let cancelled=put(row+1,3)
+            1
+
+fn coop_timer_reap(base,ticket)
+    let row=coop_timer_lookup(base,ticket)
+    if row<0
+        -1
+    else
+        if coop_timer_row_state(base,row)<2
+            -1
+        else
+            let cleared=coop_timer_clear(row)
+            1

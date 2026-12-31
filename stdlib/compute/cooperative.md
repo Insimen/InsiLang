@@ -72,7 +72,9 @@ capacity. The remaining public operations are constant-time. Logical
 ticks are any nonnegative signed 64-bit units chosen by the caller.
 The library neither measures real time nor advances it automatically.
 Several tasks due at the same tick become ready together; dispatch
-still follows round-robin order, not a priority or deadline queue.
+still follows round-robin order, not a priority or deadline queue. For one-shot notifications in
+earliest-deadline and registration order, use the optional
+[logical timer table](cooperative-timer.md).
 
 ## Example
 

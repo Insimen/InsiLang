@@ -1,0 +1,47 @@
+fn ct_register(base,i)
+    coop_timer_schedule(base,coop_spawn(0),5)
+
+fn ct_poll_check(base,i)
+    let ticket=coop_timer_next(base)
+    (ticket==256+i)*(coop_timer_task(base,ticket)==256+i)*(coop_state(0,256+i)==1)
+
+fn ct_maximum(n)
+    let guard=put(64250,12345)
+    let scheduler=coop_init(0,256)
+    let timer=coop_timer_init(64251,0,256)
+    let count=for i in 0..256 with acc=0
+        acc+(ct_register(64251,i)==256+i)
+    let advanced=coop_timer_advance(64251,5)
+    let due=coop_timer_due_count(64251)
+    let delivered=for i in 0..256 with acc=0
+        acc+ct_poll_check(64251,i)
+    let empty=coop_timer_next(64251)
+    (scheduler==1)*(timer==1)*(count==256)*(advanced==1)*(due==256)*(delivered==256)*(empty==0)*(get(64250)==12345)
+
+fn ct_sequence(n)
+    let scheduler=coop_init(1000,2)
+    let timer=coop_timer_init(1100,1000,2)
+    let a=coop_spawn(1000)
+    let b=coop_spawn(1000)
+    let order=put(1104,9223372036854775806)
+    let ticket=coop_timer_schedule(1100,a,0)
+    let exhausted=coop_timer_schedule(1100,b,0)
+    let delivered=coop_timer_next(1100)
+    let reaped=coop_timer_reap(1100,ticket)
+    (scheduler==1)*(timer==1)*(ticket==256)*(exhausted==0)*(delivered==ticket)*(reaped==1)*(coop_timer_schedule(1100,b,0)==0)*(get(1104)==9223372036854775807)
+
+fn ct_generation(n)
+    let scheduler=coop_init(2000,1)
+    let timer=coop_timer_init(2100,2000,1)
+    let task=coop_spawn(2000)
+    let generation=put(2105,36028797018963966)
+    let ticket=coop_timer_schedule(2100,task,0)
+    let cancel=coop_timer_cancel(2100,ticket)
+    let reaped=coop_timer_reap(2100,ticket)
+    (scheduler==1)*(timer==1)*(ticket==9223372036854775552)*(cancel==1)*(reaped==1)*(coop_timer_state(2100,ticket)==-1)*(coop_timer_schedule(2100,task,0)==0)
+
+fn main(n)
+    if ct_maximum(n)*ct_sequence(n)*ct_generation(n)
+        write_byte(0,65)
+    else
+        fail "Logical timer guard failed."
