@@ -1,0 +1,114 @@
+// Read-only report conformance worker. Metadata is bounded ASCII argv;
+// binary payloads always arrive on stdin. No file or process capabilities.
+fn conf_arg_eq(index, expected: [byte])
+    if arglen(index) != len(expected)
+        0
+    else
+        for i in 0..len(expected) with equal = 1
+            equal * (argchr(index,i) == at(expected,i))
+
+fn conf_digit(index, i, previous)
+    let digit = argchr(index,i) - 48
+    if digit < 0 || digit > 9
+        fail "Invalid fixture decimal argument."
+    else
+        previous * 10 + digit
+
+fn conf_number(index, maximum)
+    let width = arglen(index)
+    if width <= 0 || width > 7
+        fail "Invalid fixture decimal argument."
+    else
+        if width > 1 && argchr(index,0) == 48
+            fail "Noncanonical fixture decimal argument."
+        else
+            let value = for i in 0..width with previous = 0
+                conf_digit(index,i,previous)
+            if value > maximum
+                fail "Fixture decimal argument exceeds bound."
+            else
+                value
+
+fn conf_ordinal(n)
+    let ordinal = conf_number(2,1000000)
+    if ordinal == 0
+        fail "Fixture ordinal must be positive."
+    else
+        ordinal
+
+fn conf_fail(ordinal, message: [byte])
+    let prefix = write_int(write_bytes(0,"Fixture "),ordinal)
+    error(write_lf(write_bytes(write_bytes(prefix,": "),message)))
+
+fn conf_decode(ordinal,n)
+    if n == 0
+        conf_fail(ordinal,"Missing encoded field.")
+    else
+        if conf_arg_eq(3,"whole")
+            fixture_decode_field(n)
+        else
+            if conf_arg_eq(3,"more")
+                // Only the final segment may carry padding; the sentinel
+                // may occur only as an entire field, never a segment.
+                if n != 32768 || find8(bytes(0,n),0,n,61) != n
+                    conf_fail(ordinal,"Malformed nonfinal Base64 segment.")
+                else
+                    write_decoded_base64(0,bytes(0,n))
+            else
+                if conf_arg_eq(3,"last") && n <= 32768
+                    write_decoded_base64(0,bytes(0,n))
+                else
+                    conf_fail(ordinal,"Invalid encoded field segment.")
+
+fn conf_chunk(remaining)
+    if remaining > 32760
+        32760
+    else
+        remaining
+
+fn conf_bytes(ordinal,n,chunk,stream)
+    if n != 2 * chunk
+        conf_fail(ordinal,"Incorrect binary comparison frame length.")
+    else
+        if same8(bytes(0,chunk),bytes(chunk,chunk),0)
+            0
+        else
+            if stream
+                conf_fail(ordinal,"Standard error bytes differ.")
+            else
+                conf_fail(ordinal,"Standard output bytes differ.")
+
+fn conf_compare(ordinal,n)
+    let want_status = conf_number(3,255)
+    let actual_status = conf_number(4,255)
+    let want_total = conf_number(5,1048576)
+    let actual_total = conf_number(6,1048576)
+    let offset = conf_number(7,1048576)
+    let out = conf_arg_eq(8,"out")
+    let err = conf_arg_eq(8,"err")
+    if want_status != 0 && want_status != 2
+        conf_fail(ordinal,"Invalid expected worker exit status.")
+    else
+        if actual_status != want_status
+            conf_fail(ordinal,"Unexpected worker exit status.")
+        else
+            if out+err != 1
+                conf_fail(ordinal,"Unknown comparison stream.")
+            else
+                if want_total != actual_total
+                    conf_fail(ordinal,"Comparison stream lengths differ.")
+                else
+                    if offset%32760 != 0 || offset > want_total || (want_total>0 && offset==want_total)
+                        conf_fail(ordinal,"Invalid binary comparison offset.")
+                    else
+                        conf_bytes(ordinal,n,conf_chunk(want_total-offset),err)
+
+fn main(n)
+    let count = argc(0)
+    if count == 4 && conf_arg_eq(1,"decode")
+        conf_decode(conf_ordinal(0),n)
+    else
+        if count == 9 && conf_arg_eq(1,"compare")
+            conf_compare(conf_ordinal(0),n)
+        else
+            fail "Invalid report-check mode or argument count."

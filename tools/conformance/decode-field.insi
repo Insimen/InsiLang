@@ -1,0 +1,7 @@
+// Decode one complete canonical Base64 field or one group-aligned piece.
+// A whole-field dash represents the empty byte sequence.
+fn fixture_decode_field(n)
+    if n == 1 && at(bytes(0,n),0) == 45
+        0
+    else
+        write_decoded_base64(0,bytes(0,n))
