@@ -30,6 +30,35 @@ printf 'module values\n// preserved é😀  \nexport fn pair(a: int, b: int) -> 
 run "$work/formatter" < "$work/module" > "$work/module-formatted"
 cmp "$work/module-formatted" "$work/module-expected"
 run "$work/formatter" < "$work/module-formatted" | cmp - "$work/module-formatted"
+# The bracket spelling of attached generic arguments is opaque, including
+# qualified inner scalar instances; ordinary vector punctuation still formats.
+cat > "$work/generic" <<'INSI'
+module sample
+export enum Result[T,E]
+    ok(T)
+    err(E)
+specialize Result[models.Pair[int,bool],models.Point]
+fn sample(n)
+    let s=identity[models.Pair[ int , bool ]](models.Pair[int,bool](65,true))
+    let v=[ 65 ,66 ]
+    let text="Result[T,E]"
+    1 // Result[T, E]
+INSI
+cat > "$work/generic-expected" <<'INSI'
+module sample
+export enum Result[T,E]
+    ok(T)
+    err(E)
+specialize Result[models.Pair[int,bool],models.Point]
+fn sample(n)
+    let s = identity[models.Pair[ int , bool ]](models.Pair[int,bool](65, true))
+    let v = [65, 66]
+    let text = "Result[T,E]"
+    1 // Result[T, E]
+INSI
+run "$work/formatter" < "$work/generic" > "$work/generic-formatted"
+cmp "$work/generic-formatted" "$work/generic-expected"
+run "$work/formatter" < "$work/generic-formatted" | cmp - "$work/generic-formatted"
 # Verify exact complete binaries across syntax features and source styles.
 equivalence() {
     local input=$1
@@ -70,6 +99,11 @@ for expression in '  1' '\t1' '    "unterminated' '    "contains\tcontrol"' '   
 done
 printf '// text\000\n' > "$work/bad"
 reject "$work/bad"
+# Generic lexical preservation cannot bypass the existing word/control limits.
+printf 'module sample\nexport enum Result[%s,E]\n    ok(int)\n' "$(printf 'a%.0s' {1..65})" > "$work/bad"
+reject "$work/bad"
+printf 'module sample\nexport enum Result[T,\tE]\n    ok(int)\n' > "$work/bad"
+reject "$work/bad"
 printf 'fn main(n)\n    "%s"\n' "$(printf 'a%.0s' {1..97})" > "$work/bad"
 reject "$work/bad"
 printf 'fn main(n)\n    %s\n' "$(printf 'a%.0s' {1..65})" > "$work/bad"
@@ -83,4 +117,4 @@ run "$work/formatter" < "$work/max-out" | cmp - "$work/max-out"
 # A final LF past the portable bound fails without output.
 { cat "$work/max"; printf 'x'; } > "$work/oversize"
 reject "$work/oversize"
-printf '%s\n' 'PASS: formatter exact whitespace and module fragments, 15 program binary comparisons, idempotence, malformed token/byte/indent/literal refusals and 64 KiB bound.'
+printf '%s\n' 'PASS: formatter exact whitespace, module and generic fragments, 15 program binary comparisons, idempotence, malformed token/byte/indent/literal refusals and 64 KiB bound.'
