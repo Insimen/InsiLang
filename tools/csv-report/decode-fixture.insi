@@ -1,7 +1,3 @@
-// One canonical fixture field (or one complete group-aligned segment).
-// A dash represents the empty byte sequence in the conformance table.
+// Portable stdin-only adapter for targets without argument primitives.
 fn main(n)
-    if n == 1 && at(bytes(0,n),0) == 45
-        0
-    else
-        write_decoded_base64(0,bytes(0,n))
+    fixture_decode_field(n)
