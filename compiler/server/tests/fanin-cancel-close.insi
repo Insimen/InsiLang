@@ -1,0 +1,37 @@
+// Eight fork workers: all seven producers close their own lane while
+// the single consumer cancels the group. Final cancellation is monotonic.
+fn fan_race_init(index)
+    fanin_init(index*45,7,1)
+
+fn fan_race_action(index,id)
+    if id
+        let result=fanin_close(index*45,7,1,id-1)
+        if (result!=1)*(result!=(-3))
+            fail "Invalid fan-in close race result."
+        else
+            1
+    else
+        fanin_cancel(index*45,7,1)
+
+fn fan_race_verify(index)
+    let base=index*45
+    let all=for producer in 0..7 with ok=1
+        ok*(fanin_try_send(base,7,1,producer,13)==(-3))*(fanin_close(base,7,1,producer)==(-3))
+    all*(fanin_try_recv(base,7,1,0)==(-3))
+
+fn main(n)
+    let mem=arena(11521)
+    let guard=poke(11520,91)
+    let init=for index in 0..256 with total=0
+        total+fan_race_init(index)
+    let id=launch(8)
+    let raced=for index in 0..256 with total=0
+        total+fan_race_action(index,id)
+    let joined=join(id)
+    let checked=for index in 0..256 with total=0
+        total+fan_race_verify(index)
+    if (checked!=256)+(init!=11520)+(raced!=256)+(raw(11520)!=91)
+        fail "Fan-in close/cancel race mismatch."
+    else
+        let output=send(0,65)
+        1

@@ -1,0 +1,71 @@
+// Seven independently owned producer rings and one consumer. Exact
+// per-producer FIFO, repeated wraps, signed ranges, and closed drain.
+fn fan_payload(producer,sequence)
+    -2147483648 + sequence * 524288 + producer
+
+fn fan_supply(producer,sequence)
+    if sequence == 8192
+        sequence
+    else
+        let status=fanin_try_send(16,7,3,producer,fan_payload(producer,sequence))
+        if status < 0
+            fail "Fan-in producer stopped."
+        else
+            if sequence+status == 8192
+                let closed=fanin_close(16,7,3,producer)
+                8192
+            else
+                sequence+status
+
+fn fan_take(cursor)
+    if cursor == -2
+        -2
+    else
+        let r=fanin_try_recv(16,7,3,cursor)
+        if r == -1
+            cursor
+        else
+            if r == -2
+                -2
+            else
+                if r < 0
+                    fail "Fan-in consumer stopped."
+                else
+                    let producer=fanin_producer(r)
+                    let sequence=raw(producer)
+                    if (sequence>=8192)+(fanin_value(r)!=fan_payload(producer,sequence))
+                        fail "Fan-in FIFO mismatch."
+                    else
+                        let stored=poke(producer,sequence+1)
+                        fanin_next(7,cursor,r)
+
+fn fan_worker(id)
+    if id
+        let sent=for attempt in 0..10000000 with sequence=0
+            fan_supply(id-1,sequence)
+        if sent != 8192
+            fail "Fan-in producer polling budget expired."
+        else
+            1
+    else
+        let received=for attempt in 0..10000000 with cursor=0
+            fan_take(cursor)
+        if received != -2
+            fail "Fan-in consumer polling budget expired."
+        else
+            1
+
+fn main(n)
+    let mem=arena(80)
+    let setup=fanin_init(16,7,3)
+    let sentinel=poke(79,123)
+    let id=launch(8)
+    let done=fan_worker(id)
+    let barrier=join(id)
+    let correct=for producer in 0..7 with ok=1
+        ok*(raw(producer)==8192)
+    if (correct!=1)+(raw(79)!=123)+(fanin_try_recv(16,7,3,0)!=(-2))
+        fail "Fan-in drain mismatch."
+    else
+        let output=send(0,65)
+        1

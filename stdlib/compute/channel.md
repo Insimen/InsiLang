@@ -53,3 +53,6 @@ are not supported. Other target profiles do not expose these atomic
 primitives. The caller owns worker lifetime, timeout, failure handling
 and polling policy. A failed worker is not automatically converted to
 a channel cancellation signal.
+
+For multiple independent producers and one consumer, see
+[bounded fan-in](fanin.md). Each lane still has one producer and one consumer.
