@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Fixed composition of the existing pure InsiLang flat modules.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+cat "$root/stdlib/native/"{io,utf8,web,decimal,csv}.insi \
+    "$root/stdlib/collections/"{map,ordered_set}.insi \
+    "$root/tools/csv-report/"{admit,report}.insi
