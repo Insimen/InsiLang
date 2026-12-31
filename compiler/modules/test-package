@@ -30,6 +30,43 @@ grep -Ex 'compiler [a-f0-9]{64}' inu.lock
 grep -Ex '[a-f0-9]{64}  number\.insi' inu.lock
 ! grep -F "$work" inu.lock
 
+# Packages resolve explicit direct dependencies independently of manifest order.
+# Positional source builds still require the caller's order.
+mkdir topology
+printf 'module alpha\r\nexport fn value(n)\r\n    41' > topology/alpha.insi
+printf 'module beta\nuse alpha\nexport fn value(n)\n    alpha.value(n)+1\n' > topology/beta.insi
+printf 'module app\nuse beta\nfn main(n)\n    let a=send(0,beta.value(n))\n    1\n' > topology/app.insi
+printf 'format 1\ntarget linux-x64\nsource beta.insi\nsource alpha.insi\nentry app.insi\n' > topology/reverse.package
+printf 'format 1\ntarget linux-x64\nsource alpha.insi\nsource beta.insi\nentry app.insi\n' > topology/ordered.package
+"$build" --package topology/reverse.package -o reverse
+"$build" --package topology/ordered.package -o ordered
+cmp reverse ordered
+./reverse </dev/null | cmp - <(printf '\052')
+"$build" --package topology/reverse.package --write-lock -o reverse.lock
+"$build" --package topology/reverse.package --locked reverse.lock -o reverse-locked
+cmp reverse reverse-locked
+reject 'lock does not match' --package topology/ordered.package --locked reverse.lock -o none
+reject 'module error 21' -o none topology/{beta,alpha,app}.insi
+sed 's/target linux-x64/target wasi/' topology/reverse.package > topology/reverse-wasi.package
+sed 's/target linux-x64/target wasi/' topology/ordered.package > topology/ordered-wasi.package
+"$build" --package topology/reverse-wasi.package -o reverse.wasm
+"$build" --package topology/ordered-wasi.package -o ordered.wasm
+cmp reverse.wasm ordered.wasm
+# Cycle, missing dependency, self import and app import leave no result.
+cp topology/alpha.insi topology/alpha.saved
+printf 'module alpha\nuse beta\nexport fn value(n)\n    41\n' > topology/alpha.insi
+reject 'dependency cycle' --package topology/reverse.package -o none
+printf 'module alpha\nuse missing\nexport fn value(n)\n    41\n' > topology/alpha.insi
+reject 'alpha.insi:2:5: module error 21' --package topology/reverse.package -o none
+printf 'module alpha\nuse alpha\nexport fn value(n)\n    41\n' > topology/alpha.insi
+reject 'module error 21' --package topology/reverse.package -o none
+printf 'module alpha\nuse app\nexport fn value(n)\n    41\n' > topology/alpha.insi
+reject 'module error 21' --package topology/reverse.package -o none
+mv topology/alpha.saved topology/alpha.insi
+printf 'module beta\nuse alpha\nexport fn value(n)\n    alpha.value(n)+true\n' > topology/beta.insi
+reject 'topology/beta.insi:4: compiler error E16' --package topology/reverse.package -o none
+printf '%s\n' 'PASS: stable package order, native/WASI equality, lock, cycles, missing imports and diagnostic locations.'
+
 # The exact selected target and raw bytes are locked, not a normalized guess.
 sed 's/target linux-x64/target wasi/' "$package" > project/wasi.package
 reject 'lock does not match' --package project/wasi.package --locked inu.lock -o none
@@ -55,7 +92,7 @@ reject 'lock does not match' --package "$package" --locked moved.lock -o none
 
 # Fail before publishing on effective toolchain changes with identical package.
 mkdir -p other/{compiler/modules,compiler/seeds,stdlib/native}
-cp "$build" "$root/compiler/modules/"{modules,package,locations,generic}.insi other/compiler/modules/
+cp "$build" "$root/compiler/modules/"{modules,package,locations,generic,graph}.insi other/compiler/modules/
 cp "$root/compiler/seeds/"{SHA256SUMS,insic-linux-x64.hex} other/compiler/seeds/
 cp "$root/stdlib/native/io.insi" other/stdlib/native/
 printf '// changed resolver recipe\n' >> other/compiler/modules/modules.insi
@@ -66,6 +103,10 @@ cp "$root/compiler/modules/modules.insi" other/compiler/modules/modules.insi
 printf '// changed specialization recipe\n' >> other/compiler/modules/generic.insi
 reject 'lock does not match' --package "$package" --locked inu.lock -o none
 cp "$root/compiler/modules/generic.insi" other/compiler/modules/generic.insi
+printf '// changed graph recipe\n' >> other/compiler/modules/graph.insi
+reject 'lock does not match' --package "$package" --locked inu.lock -o none
+cp "$root/compiler/modules/graph.insi" other/compiler/modules/graph.insi
+
 mkdir -p other/compiler/{server,tools,targets}
 cp "$root/compiler/build-source" "$root/compiler/core.insi" other/compiler/
 cp "$root/compiler/server/build-source" other/compiler/server/

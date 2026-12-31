@@ -1,0 +1,172 @@
+// Plan a stable dependency order for explicit package source files.
+// The resolver still performs complete namespace/type validation.
+// Slots: 0 input bytes, 1 module count, 2 active module, 3 app ID,
+// 32+id names, 64+id emitted flags, 128+16*(id-1)+(dep-1) edges.
+fn graph_stop(code,pos)
+    let a=write_int(copy8(0,"MOD "),code)
+    let b=write_int(write_byte(a,32),pos)
+    error(write_lf(b))
+
+fn graph_ch(p)
+    if p>=get(0)
+        -1
+    else
+        read(p)
+
+fn graph_head(c)
+    c==95 || (c>=65 && c<=90) || (c>=97 && c<=122)
+
+fn graph_word(c)
+    graph_head(c) || (c>=48 && c<=57)
+
+fn graph_end(p,i)
+    if graph_word(graph_ch(i))
+        if i-p==48
+            graph_stop(10,p)
+        else
+            graph_end(p,i+1)
+    else
+        i
+
+fn graph_name(p)
+    if graph_head(graph_ch(p))
+        p*64+graph_end(p,p+1)-p
+    else
+        graph_stop(10,p)
+
+fn graph_view(key) -> [byte]
+    bytes(key/64,key%64)
+
+fn graph_match(p,end,text:[byte])
+    len(text)<=end-p && same8(bytes(p,len(text)),text,0)
+
+fn graph_gap(p,end)
+    span8(bytes(0,get(0)),p,end,32,32)
+
+fn graph_find_one(i,key,found)
+    if found || same8(graph_view(get(32+i)),graph_view(key),0)==0
+        found
+    else
+        i
+
+fn graph_find(key)
+    for i in 1..get(1)+1 with found=0
+        graph_find_one(i,key,found)
+
+fn graph_declare(key)
+    if get(1)>=16 || graph_find(key)
+        graph_stop(20,key/64)
+    else
+        let id=put(1,get(1)+1)
+        let saved=put(32+id,key)
+        if same8(graph_view(key),"app",0)
+            put(3,id)
+        else
+            id
+
+fn graph_edge(m,dep)
+    128+16*(m-1)+dep-1
+
+fn graph_use(key)
+    let m=get(2)
+    let dep=graph_find(key)
+    if m==0 || dep==0 || dep==m || dep==get(3)
+        graph_stop(21,key/64)
+    else
+        let slot=graph_edge(m,dep)
+        if get(slot)
+            graph_stop(21,key/64)
+        else
+            put(slot,1)
+
+fn graph_check_start(start,end)
+    if start>=end
+        graph_stop(10,start)
+    else
+        start
+
+fn graph_directive(p,end,mode,use)
+    let start=graph_gap(p+7-3*use,end)
+    let valid=graph_check_start(start,end)
+    let key=graph_name(start)
+    let tail=graph_gap(start+key%64,end)
+    if tail!=end && graph_match(tail,end,"//")==0
+        graph_stop(11,tail)
+    else
+        if mode==0
+            if use
+                0
+            else
+                graph_declare(key)
+        else
+            if use
+                graph_use(key)
+            else
+                put(2,graph_find(key))
+
+fn graph_row(p,end,mode)
+    if graph_match(p,end,"module ")
+        graph_directive(p,end,mode,0)
+    else
+        if graph_match(p,end,"use ")
+            graph_directive(p,end,mode,1)
+        else
+            0
+
+fn graph_line(i,next,mode)
+    if i==next
+        let lf=find8(bytes(0,get(0)),i,get(0),10)
+        let end=lf-(lf>i && graph_ch(lf-1)==13)
+        let checked=graph_row(i,end,mode)
+        lf+1
+    else
+        next
+
+fn graph_scan(mode)
+    let reset=put(2,0)
+    for i in 0..get(0) with next=0
+        graph_line(i,next,mode)
+
+fn graph_blocked(m,dep)
+    get(graph_edge(m,dep))*(get(64+dep)==0)
+
+fn graph_ready(m,emitted)
+    if get(64+m) || m==get(3) && emitted!=get(1)-1
+        0
+    else
+        let missing=for dep in 1..get(1)+1 with count=0
+            count+graph_blocked(m,dep)
+        missing==0
+
+fn graph_choose_one(m,found,emitted)
+    if found || graph_ready(m,emitted)==0
+        found
+    else
+        m
+
+fn graph_first_remaining(m,found)
+    if found || get(64+m)
+        found
+    else
+        m
+
+fn graph_output(emitted,out)
+    let selected=for m in 1..get(1)+1 with found=0
+        graph_choose_one(m,found,emitted)
+    if selected==0
+        let first=for m in 1..get(1)+1 with found=0
+            graph_first_remaining(m,found)
+        graph_stop(41,get(32+first)/64)
+    else
+        let done=put(64+selected,1)
+        write_lf(write_int(out,selected-1))
+
+fn main(n)
+    let size=put(0,n)
+    let modules=graph_scan(0)
+    if get(3)==0
+        graph_stop(23,n)
+    else
+        let edges=graph_scan(1)
+        for i in 0..get(1) with out=0
+            graph_output(i,out)
