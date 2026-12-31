@@ -60,6 +60,12 @@ mkdir -- "$state/.change-lock"
 reject 'already locked' run activate --state "$state" --prefix "$b" --manifest-sha256 "$pb"
 rmdir -- "$state/.change-lock"
 cmp -- record-a "$state/selection"
+# The bound is the exact current pinned compiler's length, not a relaxed
+# unbounded read. One additional byte refuses before manifest verification.
+cp -a -- "$b" 'oversize compiler'
+printf X >> 'oversize compiler/bin/insic'
+reject 'file exceeds the selection contract' run activate --state "$state" --prefix "$area/oversize compiler" --manifest-sha256 "$pb"
+cmp -- record-a "$state/selection"
 cp -a -- "$b" 'modified package'
 printf '\n// Mutated after the manifest was recorded.\n' >> 'modified package/share/insilang/hello.insi'
 reject 'installed package checksum mismatch' run activate --state "$state" --prefix "$area/modified package" --manifest-sha256 "$pb"
