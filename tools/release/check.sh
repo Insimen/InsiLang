@@ -148,6 +148,16 @@ if command -v python3 >/dev/null 2>&1; then
 else
     printf '%s\n' 'SKIP independent expression oracle (Python 3 unavailable)'
 fi
+if command -v python3 >/dev/null 2>&1; then
+    if [[ -n $runner ]] && command -v node >/dev/null 2>&1; then
+        python3 "$root/compiler/tests/test-memory-differential.py" "$work/bundle/$host" "$work/bundle/insic.wasm"
+    else
+        python3 "$root/compiler/tests/test-memory-differential.py" "$work/bundle/$host"
+        printf '%s\n' 'SKIP WASI memory oracle (runner or Node.js unavailable)'
+    fi
+else
+    printf '%s\n' 'SKIP independent memory oracle (Python 3 unavailable)'
+fi
 bash "$root/compiler/tests/test-bootstrap-source" "$work/seed"
 bash "$root/compiler/device/test-packagers" "$work/seed"
 if [[ -z $runner ]]; then printf '%s\n' 'SKIP WASI execution (cross-build verified)' ; fi
