@@ -115,14 +115,14 @@ for target in "${targets[@]}"; do
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-form.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/tools/dependency-impact/test.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/examples/web/cart/test.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-timer.sh" "$work/bundle/$target"; fi
+        bash "$root/compiler/tests/test-cooperative-timer.sh" "$work/bundle/$target"
         bash "$root/stdlib/package/test.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-utc.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative-results.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-ordered-set.sh" "$work/bundle/$target"
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-cooperative-group.sh" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-cooperative-select.sh" "$work/bundle/$target"; fi
+        bash "$root/compiler/tests/test-cooperative-group.sh" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-cooperative-select.sh" "$work/bundle/$target"
         if command -v python3 >/dev/null 2>&1; then bash "$root/tools/editor/test.sh" "$work/bundle/$target"; fi
         bash "$root/compiler/tools/test-format" "$work/bundle/$target"
         bash "$root/tools/format/test.sh"
@@ -177,14 +177,14 @@ for target in "${targets[@]}"; do
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-form.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/tools/dependency-impact/test.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/examples/web/cart/test.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-timer.sh" "$runner" "$work/bundle/$target"; fi
+        bash "$root/compiler/tests/test-cooperative-timer.sh" "$runner" "$work/bundle/$target"
         bash "$root/stdlib/package/test.sh" "$runner" "$work/bundle/$target"
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-utc.sh" "$runner" "$work/bundle/$target"
-        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative.sh" "$runner" "$work/bundle/$target"
-        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-results.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-cooperative.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-cooperative-results.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-ordered-set.sh" "$runner" "$work/bundle/$target"
-        if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-group.sh" "$runner" "$work/bundle/$target"; fi
-        if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-select.sh" "$runner" "$work/bundle/$target"; fi
+        bash "$root/compiler/tests/test-cooperative-group.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-cooperative-select.sh" "$runner" "$work/bundle/$target"
         if command -v python3 >/dev/null 2>&1; then bash "$root/tools/editor/test.sh" "$runner" "$work/bundle/$target"; fi
         bash "$root/compiler/tools/test-format" "$runner" "$work/bundle/$target"
         if command -v node >/dev/null 2>&1; then
