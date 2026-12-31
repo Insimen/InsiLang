@@ -87,3 +87,38 @@ while IFS='|' read -r index kind count input output extra; do
 done < "$here/response-frame-fixtures.cases"
 [[ $transcripts == 151 && $observations == 965 ]]
 printf '%s\n' "PASS: $observations exact response-prefix observations in $transcripts transcripts."
+
+# Additive strict chunked framing: replay the earlier fixed/EOF corpus
+# against the extended API and the new independent chunked conformance data.
+# The old opening and fixed response checks above remain unchanged.
+for test in chunk-frame-driver chunk-frame-raw chunk-frame-guards; do
+    {
+        cat "$root/stdlib/native/io.insi"
+        if [[ $test == chunk-frame-driver ]]; then cat "$root/stdlib/native/binary.insi"; fi
+        cat "$root/stdlib/web/"{views,response-frame,response-chunked-frame}.insi "$here/$test.insi"
+    } | "${compiler[@]}" > "$work/$test"
+    chmod 700 "$work/$test"
+done
+printf 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\nnext' | run "$work/chunk-frame-guards" | cmp - <(printf A)
+transcripts=0 observations=0
+while IFS='|' read -r index kind count input output extra; do
+    [[ -z $extra && $index == "$((transcripts+1))" && $count =~ ^[1-9][0-9]{0,3}$ ]]
+    case "$kind" in
+        D) test=chunk-frame-driver;;
+        R) test=chunk-frame-raw;;
+        *) exit 1;;
+    esac
+    decode_field "$input" > "$work/input"
+    decode_field "$output" > "$work/expected-out"
+    [[ $(wc -l < "$work/expected-out") -eq $count ]]
+    rc=0
+    run "$work/$test" < "$work/input" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+    if [[ $rc != 0 || -s $work/actual-err ]] || ! cmp -s "$work/expected-out" "$work/actual-out"; then
+        printf '%s\n' "Chunk-frame fixture $index ($kind) failed: status $rc." >&2
+        exit 1
+    fi
+    transcripts=$((transcripts+1))
+    observations=$((observations+count))
+done < "$here/chunk-frame-fixtures.cases"
+[[ $transcripts == 381 && $observations == 4747 ]]
+printf '%s\n' "PASS: $observations exact extended response-prefix observations in $transcripts transcripts."
