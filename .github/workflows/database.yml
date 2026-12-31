@@ -187,3 +187,4 @@ jobs:
           printf 'edit 516\ndel 2 demo:us\nend\n' | ./catalog 3<clean.idp > segment
           cat segment >> clean.idp
           printf 'check\n' | ./catalog 3<clean.idp | grep '^517 514 '
+          bash compiler/tests/test-db-lineage.sh ./catalog

@@ -1,6 +1,7 @@
 // Server profile IDP1. Each append writes one IDB1 image, the changed
 // path through three 64-way directories, then a fixed-size commit record.
 // Scratch 769..776 holds the trailer, 784..981 the current path.
+// Slots 986..993 hold the immediate parent trailer during validation.
 fn catalog_tag(previous, byte)
     if previous < 0
         previous
@@ -80,20 +81,38 @@ fn catalog_shape(size, revision, parent, shard, rows, payload)
                 if parent == 0
                     (shard == -1) * (payload == 0)
                 else
-                    if (payload < 32) + (payload > 262144) + (payload / 8 * 8 != payload)
+                    if (parent < 64) + (parent / 8 * 8 != parent) + (payload < 32) + (payload > 262144) + (payload / 8 * 8 != payload)
                         0
                     else
                         (parent == size - 1648 - payload) * (shard >= 0) * (shard < 262144)
+
+fn catalog_trailer_valid(slot, size)
+    let valid = catalog_shape(size,get(slot + 2),get(slot + 3),get(slot + 4),get(slot + 5),get(slot + 6))
+    (get(slot) == 0x31504449) * (get(slot + 1) == size) * (get(slot + 7) == catalog_checksum(slot,7)) * valid
+
+// A complete append must follow a real, valid commit boundary. In
+// particular, a stale delta prepared on an equal-length older revision
+// cannot silently replace a newer logical base. Compact roots have no
+// parent; older, unreachable history is not traversed on point opens.
+fn catalog_validate_parent(parent, revision)
+    if parent == 0
+        1
+    else
+        let loaded = pread(3,parent - 64,986,64)
+        if (catalog_trailer_valid(986,parent) == 0) + (get(988) != revision - 1)
+            fail "Catalog parent commit mismatch."
+        else
+            1
 
 fn catalog_open_at(size)
     if (size < 64) + (size > fsize(3)) + (size / 8 * 8 != size)
         fail "Invalid catalog file size."
     else
         let loaded = pread(3,size - 64,769,64)
-        let valid = catalog_shape(size,get(771),get(772),get(773),get(774),get(775))
-        if (get(769) != 0x31504449) + (get(770) != size) + (get(776) != catalog_checksum(769,7)) + (valid == 0)
+        if catalog_trailer_valid(769,size) == 0
             fail "Invalid catalog commit record."
         else
+            let parent = catalog_validate_parent(get(772),get(771))
             let root = put(777,(size - 592) * (size > 64))
             let clear = put(778,-1)
             get(771)

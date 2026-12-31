@@ -129,6 +129,12 @@ printf '\n'
 ```
 
 The recovered value is `paid`. The compacted value is `shipped`.
+Opening an append also checks the previous commit record and exact
+revision. A complete delta attached to an equal-length but
+wrong-revision base is rejected. This complements, not replaces, the
+stable writer lock and independently recorded known-good boundary.
+A direct synthetic restart test is available as
+`bash compiler/tests/test-db-lineage.sh "$catalog"`.
 `compact` and `restore` require a separate, empty output file on FD 4.
 They stream a replacement and print its length. Discard partial output
 on any error. Never open the current catalog on FD 4. Restore only from
