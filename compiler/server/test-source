@@ -61,6 +61,129 @@ done
 printf '\177ELF' | cmp - <(head -c 4 "$work/linux-x64-first")
 printf MZ | cmp - <(head -c 2 "$work/windows-x64-first")
 
+# Linux x86-64 named read-only file capability regression. The launcher
+# creates the regular files in a private directory and passes read-only
+# descriptors. The InsiLang library never opens an OS path.
+test_file_capabilities() {
+    local cap
+    cap=$(mktemp -d "$work/capability.XXXXXX")
+    local driver
+    for driver in capability-file capability-file-bounds capability-file-max; do
+        cat "$root/stdlib/native/capability_file.insi" "$root/compiler/server/tests/$driver.insi" |
+            "$work/linux-x64-cross" > "$cap/$driver"
+        test -s "$cap/$driver"
+        chmod 700 "$cap/$driver"
+    done
+
+    local i
+    printf ABC > "$cap/alpha"
+    printf XYZ > "$cap/beta"
+    printf '\000\377ABC\200\201\202\203\253' > "$cap/binary"
+    printf 0123456789abcdef > "$cap/sixteen"
+    printf 0123456789abcdefg > "$cap/seventeen"
+    printf 12345678 > "$cap/eight"
+    : > "$cap/empty"
+    for ((i=0; i<256; i++)); do
+        printf "\\$(printf '%03o' "$i")"
+    done > "$cap/pattern"
+    for ((i=0; i<256; i++)); do
+        cat "$cap/pattern"
+    done > "$cap/maximum"
+    { cat "$cap/maximum"; printf x; } > "$cap/oversize"
+    for i in alpha beta binary sixteen seventeen eight empty maximum oversize; do
+        test -f "$cap/$i"
+        test ! -L "$cap/$i"
+    done
+    test "$(wc -c < "$cap/maximum")" -eq 65536
+    test "$(wc -c < "$cap/oversize")" -eq 65537
+
+    # Ordinary reads compare all emitted bytes, not just the length.
+    local selected expected pass=0
+    for selected in alpha binary sixteen empty beta; do
+        expected=$selected
+        if [[ $selected == beta ]]; then
+            printf fixtures/beta.txt > "$cap/input"
+            "$cap/capability-file" < "$cap/input" 3< "$cap/alpha" 4< "$cap/beta" > "$cap/out" 2> "$cap/error"
+        else
+            printf fixtures/alpha.txt > "$cap/input"
+            "$cap/capability-file" < "$cap/input" 3< "$cap/$selected" 4< "$cap/beta" > "$cap/out" 2> "$cap/error"
+        fi
+        cmp "$cap/out" "$cap/$expected"
+        test ! -s "$cap/error"
+        pass=$((pass + 1))
+    done
+
+    # Invalid labels are refused before a descriptor is consulted.
+    local name rc
+    for name in '' fixtures fixtures/missing.txt fixtures/alpha.txt/ fixtures//alpha.txt /fixtures/alpha.txt fixtures/.txt Fixtures/alpha.txt 'fixtures/alpha txt' fixtures/alpha.txtx "$(printf '%0193d' 0)"; do
+        printf '%s' "$name" > "$cap/input"
+        rc=0
+        "$cap/capability-file" < "$cap/input" 3<&- 4<&- > "$cap/out" 2> "$cap/error" || rc=$?
+        test "$rc" -eq 2
+        test ! -s "$cap/out"
+        printf 'Unknown or invalid file capability.\n' | cmp - "$cap/error"
+        pass=$((pass + 1))
+    done
+    printf 'fixtures/alpha.txt\000' > "$cap/input"
+    rc=0
+    "$cap/capability-file" < "$cap/input" 3<&- 4<&- > "$cap/out" 2> "$cap/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$cap/out"
+    printf 'Unknown or invalid file capability.\n' | cmp - "$cap/error"
+    pass=$((pass + 1))
+
+    printf fixtures/alpha.txt > "$cap/input"
+    rc=0
+    "$cap/capability-file" < "$cap/input" 3< "$cap/seventeen" 4< "$cap/beta" > "$cap/out" 2> "$cap/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$cap/out"
+    printf 'File capability exceeds its byte limit.\n' | cmp - "$cap/error"
+    pass=$((pass + 1))
+
+    rc=0
+    "$cap/capability-file" < "$cap/input" 3<&- 4< "$cap/beta" > "$cap/out" 2> "$cap/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$cap/out"
+    test ! -s "$cap/error"
+    pass=$((pass + 1))
+
+    # Bad fd/slot/capacity combinations fail before the closed FD is read.
+    local mode
+    for mode in A B C D E F G; do
+        printf '%s' "$mode" > "$cap/input"
+        rc=0
+        "$cap/capability-file-bounds" < "$cap/input" 3<&- > "$cap/out" 2> "$cap/error" || rc=$?
+        test "$rc" -eq 2
+        test ! -s "$cap/out"
+        printf 'Invalid file capability bounds.\n' | cmp - "$cap/error"
+        pass=$((pass + 1))
+    done
+    printf H > "$cap/input"
+    "$cap/capability-file-bounds" < "$cap/input" 3< "$cap/eight" > "$cap/out" 2> "$cap/error"
+    test ! -s "$cap/out"
+    test ! -s "$cap/error"
+    pass=$((pass + 1))
+
+    printf fixture.bin > "$cap/input"
+    "$cap/capability-file-max" < "$cap/input" 3< "$cap/maximum" > "$cap/out" 2> "$cap/error"
+    cmp "$cap/out" "$cap/maximum"
+    test ! -s "$cap/error"
+    pass=$((pass + 1))
+    rc=0
+    "$cap/capability-file-max" < "$cap/input" 3< "$cap/oversize" > "$cap/out" 2> "$cap/error" || rc=$?
+    test "$rc" -eq 2
+    test ! -s "$cap/out"
+    printf 'File capability exceeds its byte limit.\n' | cmp - "$cap/error"
+    pass=$((pass + 1))
+    test "$pass" -eq 29
+    printf 'PASS: %s bounded named inherited-file reads and refusals (Linux x86-64).\n' "$pass"
+}
+
+if [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]]; then
+    test_file_capabilities
+fi
+# End named file capability regression.
+
 # Lexical packing must not alter a compiled program when its raw source fits.
 cat "$root"/compiler/core.insi "$root"/compiler/targets/{x64,elf-x64}.insi "$root"/compiler/server/{numeric,random,runtime,workers}.insi > "$work/raw-x64"
 cat "$root"/compiler/core.insi "$root"/compiler/targets/arm64.insi "$root"/compiler/server/arm-{numeric,runtime}.insi > "$work/raw-arm"
