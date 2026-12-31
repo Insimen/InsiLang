@@ -23,7 +23,7 @@ below give the source order and point to examples and memory limits.
 | [Parallel computation](compute/README.md) | Range jobs, exact integer aggregates and bounded file processing |
 | [Worker channels](compute/channel.md) and [fan-in](compute/fanin.md) | Bounded signed-word messages, per-producer FIFO and cancellation on Linux x86-64 server |
 | [Browser components](../examples/browser/README.md) | HTTPS URLs, response framing, HTML trees, selectors and navigation |
-| [Semantic versions](package/README.md) | Validate, inspect and order bounded package versions offline |
+| [Semantic versions](package/README.md) | Validate, inspect, order and match bounded package versions offline |
 | [Configuration](config/README.md) | Typed settings backed by input views |
 
 The [sales report](../examples/general/README.md) combines JSON, named

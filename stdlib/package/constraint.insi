@@ -1,0 +1,92 @@
+// A constraint consists of one to four space-separated comparators.
+// Exact precedence is the default; build metadata never changes precedence.
+fn svc_end(source: [byte], pos, limit)
+    if pos == len(source)
+        pos
+    else
+        if at(source, pos) == 32
+            pos
+        else
+            if pos == limit
+                -1
+            else
+                svc_end(source, pos + 1, limit)
+
+fn svc_inclusive(source: [byte], start, end)
+    if end - start >= 2
+        at(source, start + 1) == 61
+    else
+        0
+
+fn svc_operator(source: [byte], start, end)
+    let first = at(source, start)
+    if first == 61
+        1
+    else
+        if (first == 60) + (first == 62)
+            2 + 2 * (first == 62) + svc_inclusive(source, start, end)
+        else
+            0
+
+fn svc_prefix(operator)
+    if operator == 0
+        0
+    else
+        1 + (operator == 3) + (operator == 5)
+
+fn svc_order_matches(order, operator)
+    if operator <= 1
+        order == 0
+    else
+        if operator <= 3
+            (order < 0) + (operator == 3) * (order == 0)
+        else
+            (order > 0) + (operator == 5) * (order == 0)
+
+fn svc_clause(source: [byte], candidate: [byte], start, end, evaluate)
+    let operator = svc_operator(source, start, end)
+    let first = start + svc_prefix(operator)
+    let version = slice(source, first, end - first)
+    if semver_valid(version) == 0
+        -1
+    else
+        if evaluate
+            svc_order_matches(semver_compare(candidate, version), operator)
+        else
+            1
+
+// Even a failed match must validate all remaining clauses. A negative
+// result marks invalid syntax, never a nonmatching but valid constraint.
+fn svc_walk(source: [byte], candidate: [byte], start, remaining, matched, evaluate)
+    if (remaining == 0) + (start == len(source))
+        -1
+    else
+        let end = svc_end(source, start, start + 130)
+        if end <= start
+            -1
+        else
+            let result = svc_clause(source, candidate, start, end, evaluate)
+            if result < 0
+                -1
+            else
+                let next = matched * result
+                if end == len(source)
+                    next
+                else
+                    svc_walk(source, candidate, end + 1, remaining - 1, next, evaluate)
+
+fn semver_constraint_valid(source: [byte])
+    if (len(source) < 5) + (len(source) > 523)
+        0
+    else
+        svc_walk(source, "", 0, 4, 1, 0) >= 0
+
+fn semver_satisfies(candidate: [byte], source: [byte])
+    if (len(source) < 5) + (len(source) > 523) + (semver_valid(candidate) == 0)
+        fail "Expected a valid semantic version and bounded constraint."
+    else
+        let result = svc_walk(source, candidate, 0, 4, 1, 1)
+        if result < 0
+            fail "Expected a valid bounded semantic version constraint."
+        else
+            result

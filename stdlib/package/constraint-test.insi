@@ -1,0 +1,41 @@
+// Test rows: v/c, tab, constraint, tab, candidate, newline.
+// r followed by raw constraint bytes bypasses row delimiters.
+fn svc_test_find(source: [byte], pos, byte)
+    if pos == len(source)
+        pos
+    else
+        if at(source, pos) == byte
+            pos
+        else
+            svc_test_find(source, pos + 1, byte)
+
+fn svc_test_line(source: [byte], pos, end)
+    let left = pos + 2
+    let separator = svc_test_find(source, left, 9)
+    if separator >= end
+        fail "Malformed constraint test row."
+    else
+        if at(source, pos) == 118
+            semver_constraint_valid(slice(source, left, separator - left))
+        else
+            semver_satisfies(slice(source, separator + 1, end - separator - 1), slice(source, left, separator - left))
+
+fn svc_test_rows(source: [byte], pos, output)
+    if pos == len(source)
+        output
+    else
+        let end = svc_test_find(source, pos, 10)
+        if end == len(source)
+            fail "Missing test row terminator."
+        else
+            let value = svc_test_line(source, pos, end)
+            svc_test_rows(source, end + 1, write_lf(write_int(output, value)))
+
+fn main(n)
+    if n == 0
+        fail "Missing test mode."
+    else
+        if at(bytes(0, n), 0) == 114
+            write_lf(write_int(0, semver_constraint_valid(bytes(1, n - 1))))
+        else
+            svc_test_rows(bytes(0, n), 0, 0)
