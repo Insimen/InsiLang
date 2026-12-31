@@ -123,7 +123,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-ordered-set.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative-group.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative-select.sh" "$work/bundle/$target"
-        if command -v python3 >/dev/null 2>&1; then bash "$root/tools/editor/test.sh" "$work/bundle/$target"; fi
+        bash "$root/tools/editor/test.sh" "$work/bundle/$target"
         bash "$root/compiler/tools/test-format" "$work/bundle/$target"
         bash "$root/tools/format/test.sh"
         bash "$root/tools/format/test-package.sh"
@@ -185,7 +185,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-ordered-set.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative-group.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative-select.sh" "$runner" "$work/bundle/$target"
-        if command -v python3 >/dev/null 2>&1; then bash "$root/tools/editor/test.sh" "$runner" "$work/bundle/$target"; fi
+        bash "$root/tools/editor/test.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tools/test-format" "$runner" "$work/bundle/$target"
         if command -v node >/dev/null 2>&1; then
             node "$root/compiler/tests/test-wasm-memory.cjs" "$work/bundle/$target" "$work/seed"
