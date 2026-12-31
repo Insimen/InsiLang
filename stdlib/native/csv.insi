@@ -1,0 +1,301 @@
+// Bounded byte-oriented RFC-4180-style CSV. Caller reserves 264 scalar
+// slots; descriptors refer to the same immutable source view.
+// Return 1 for a parsed record, 0 for EOF, -1 arguments, -2 syntax,
+// -3 limit. Output functions return their next position or a negative error.
+fn csv_slots(base)
+    base>=0 && base<=65536-264
+
+fn csv_text_byte(c)
+    c==9 || c>=32 && c!=127
+
+fn csv_data_byte(c)
+    csv_text_byte(c) || c==10 || c==13
+
+fn csv_delimiter(c)
+    c==44 || c==10 || c==13
+
+fn csv_reset_field(base,start)
+    let a=put(base+2,start)
+    let b=put(base+3,0)
+    put(base+4,0)
+
+fn csv_increment(base,state)
+    let count=get(base+3)
+    if count>=4096
+        -3
+    else
+        state+0*put(base+3,count+1)
+
+fn csv_commit(base,end)
+    let count=get(base)
+    if count>=64
+        -3
+    else
+        let slot=base+8+4*count
+        let a=put(slot,get(base+2))
+        let b=put(slot+1,end)
+        let c=put(slot+2,get(base+3))
+        let d=put(slot+3,get(base+4))
+        1+0*put(base,count+1)
+
+fn csv_boundary(source: [byte],i,end,c,base)
+    if c==13 && (i+1>=len(source) || at(source,i+1)!=10)
+        -2
+    else
+        let status=csv_commit(base,end)
+        if status<0
+            status
+        else
+            if c==44
+                0*csv_reset_field(base,i+1)
+            else
+                4+0*put(base+1,i+1+int(c==13))
+
+// State 0: field start; 1: plain; 2: inside quote; 3: after quote;
+// 4: finished record. A negative state is terminal.
+fn csv_step(source: [byte],i,state,base)
+    if state<0 || state==4
+        state
+    else
+        let c=at(source,i)
+        if state==2
+            if c==34
+                3
+            else
+                if csv_data_byte(c)
+                    csv_increment(base,2)
+                else
+                    -2
+        else
+            if state==3
+                if c==34
+                    csv_increment(base,2)
+                else
+                    if csv_delimiter(c)
+                        csv_boundary(source,i,i-1,c,base)
+                    else
+                        -2
+            else
+                if state==0 && c==34
+                    let start=put(base+2,i+1)
+                    2+0*put(base+4,1)
+                else
+                    if csv_delimiter(c)
+                        csv_boundary(source,i,i,c,base)
+                    else
+                        if c==34 || csv_text_byte(c)==0
+                            -2
+                        else
+                            csv_increment(base,1)
+
+fn csv_min(a,b)
+    if a<b
+        a
+    else
+        b
+
+// Scan in bounded blocks and stop after a terminal state, rather than
+// scanning the rest of the input view once per short record.
+fn csv_scan(source: [byte],start,end,base,state)
+    if start>=end || state<0 || state==4
+        state
+    else
+        let stop=csv_min(start+256,end)
+        let next=for i in start..stop with current=state
+            csv_step(source,i,current,base)
+        csv_scan(source,stop,end,base,next)
+
+fn csv_success(base,start)
+    if get(base+1)-start>32768
+        -3
+    else
+        1+0*put(base+5,1)
+
+fn csv_finish(source: [byte],start,stop,base,state)
+    if state<0
+        state
+    else
+        if state==4
+            csv_success(base,start)
+        else
+            if stop<len(source)
+                -3
+            else
+                if state==2
+                    -2
+                else
+                    let status=csv_commit(base,stop-int(state==3))
+                    if status<0
+                        status
+                    else
+                        let next=put(base+1,stop)
+                        csv_success(base,start)
+
+fn csv_start_record(source: [byte],start,base)
+    let count=put(base,0)
+    let next=put(base+1,start)
+    let reset=csv_reset_field(base,start)
+    let stop=csv_min(start+32768,len(source))
+    // The common short record needs only a 32-byte first block. Longer
+    // records then use the bounded 256-byte continuation blocks.
+    let first=csv_min(start+32,stop)
+    let initial=for i in start..first with current=0
+        csv_step(source,i,current,base)
+    let state=csv_scan(source,first,stop,base,initial)
+    csv_finish(source,start,stop,base,state)
+
+fn csv_record(source: [byte],start,base)
+    if csv_slots(base)==0
+        -1
+    else
+        let invalid=put(base+5,0)
+        if start<0 || start>len(source) || len(source)>65536
+            -1
+        else
+            if start==len(source)
+                0
+            else
+                csv_start_record(source,start,base)
+
+fn csv_record_ready(base)
+    csv_slots(base) && get(base+5)==1 && get(base)>0 && get(base)<=64
+
+fn csv_count(base)
+    if csv_record_ready(base)
+        get(base)
+    else
+        -1
+
+fn csv_next(base)
+    if csv_record_ready(base)
+        get(base+1)
+    else
+        -1
+
+fn csv_field_slot(base,index)
+    if csv_record_ready(base) && index>=0 && index<get(base)
+        base+8+4*index
+    else
+        -1
+
+fn csv_field_length(base,index)
+    let slot=csv_field_slot(base,index)
+    if slot<0
+        -1
+    else
+        get(slot+2)
+
+// Verify the descriptor again before copying any decoded bytes. For a
+// quoted descriptor, the low bit denotes a pending doubled quote.
+fn csv_decode_step(state,c,quoted)
+    if state<0
+        state
+    else
+        if quoted
+            if c==34
+                state+1
+            else
+                if state%2 || csv_data_byte(c)==0
+                    -2
+                else
+                    state+2
+        else
+            if csv_text_byte(c)==0 || c==34 || csv_delimiter(c)
+                -2
+            else
+                state+2
+
+fn csv_decode_size(source: [byte],start,end,quoted)
+    let state=for i in start..end with count=0
+        csv_decode_step(count,at(source,i),quoted)
+    if state<0 || state%2
+        -2
+    else
+        state/2
+
+fn csv_decode_write_step(state,c)
+    if c==34
+        if state%2
+            (state/2+1)*2+0*send(state/2,34)
+        else
+            state+1
+    else
+        state+2+0*send(state/2,c)
+
+fn csv_decode_write(source: [byte],start,end,out,quoted)
+    if quoted
+        let result=for i in start..end with cursor=2*out
+            csv_decode_write_step(cursor,at(source,i))
+        result/2
+    else
+        copy8(out,slice(source,start,end-start))
+
+fn csv_copy_field(source: [byte],base,index,out)
+    let slot=csv_field_slot(base,index)
+    if slot<0 || out<0 || out>1048576 || len(source)>65536
+        -1
+    else
+        let start=get(slot)
+        let end=get(slot+1)
+        let size=get(slot+2)
+        let quoted=get(slot+3)
+        if start<0 || end<start || end>len(source) || size<0 || size>4096 || quoted<0 || quoted>1
+            -1
+        else
+            if end-start>8192 || out>1048576-size
+                -1
+            else
+                if csv_decode_size(source,start,end,quoted)!=size
+                    -2
+                else
+                    csv_decode_write(source,start,end,out,quoted)
+
+// The low bit is the quoting flag; the remaining bits count extra quotes.
+fn csv_quote_step(state,c)
+    if state<0
+        state
+    else
+        if csv_data_byte(c)==0
+            -2
+        else
+            if c==34
+                2*(state/2+1)+1
+            else
+                if csv_delimiter(c)
+                    2*(state/2)+1
+                else
+                    state
+
+fn csv_quote_byte(out,c)
+    let a=send(out,c)
+    if c==34
+        out+2+0*send(out+1,c)
+    else
+        out+1
+
+fn csv_quote_write(source: [byte],out,plan)
+    if plan%2
+        let first=out+1+0*send(out,34)
+        let next=for i in 0..len(source) with cursor=first
+            csv_quote_byte(cursor,at(source,i))
+        next+1+0*send(next,34)
+    else
+        copy8(out,source)
+
+fn csv_write_field(source: [byte],out)
+    if out<0 || out>1048576
+        -1
+    else
+        if len(source)>4096
+            -3
+        else
+            let plan=for i in 0..len(source) with state=0
+                csv_quote_step(state,at(source,i))
+            if plan<0
+                plan
+            else
+                let size=len(source)+plan/2+2*(plan%2)
+                if out>1048576-size
+                    -1
+                else
+                    csv_quote_write(source,out,plan)

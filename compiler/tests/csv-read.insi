@@ -1,0 +1,37 @@
+// Render unambiguous record and field lengths before decoded raw bytes.
+fn csv_test_error(code,start)
+    let a=write_int(copy8(0,"CSV-E"),0-code)
+    let b=write_int(copy8(a," at "),start)
+    error(write_lf(b))
+
+fn csv_test_field(source: [byte],base,index,out)
+    let size=csv_field_length(base,index)
+    let first=write_byte(write_int(out,size),58)
+    let end=csv_copy_field(source,base,index,first)
+    if end!=first+size
+        fail "CSV descriptor mismatch."
+    else
+        write_lf(end)
+
+fn csv_test_record(source: [byte],start,base,out)
+    let status=csv_record(source,start,base)
+    if status!=1
+        csv_test_error(status,start)
+    else
+        let count=csv_count(base)
+        let first=write_lf(write_int(write_byte(out,82),count))
+        let end=for i in 0..count with cursor=first
+            csv_test_field(source,base,i,cursor)
+        end*131072+csv_next(base)
+
+fn csv_test_step(source: [byte],i,state)
+    if i==state%131072
+        csv_test_record(source,i,0,state/131072)
+    else
+        state
+
+fn main(n)
+    let source=bytes(0,n)
+    let state=for i in 0..n with cursor=0
+        csv_test_step(source,i,cursor)
+    state/131072

@@ -105,6 +105,7 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-websocket-upgrade.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-frame.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-position.sh" "$work/bundle/$target"
+        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-csv.sh" "$work/bundle/$target"; fi
         bash "$root/compiler/tests/test-utc.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative-results.sh" "$work/bundle/$target"
@@ -148,6 +149,7 @@ for target in "${targets[@]}"; do
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-websocket-upgrade.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-frame.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-position.sh" "$runner" "$work/bundle/$target"
+        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-csv.sh" "$runner" "$work/bundle/$target"; fi
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-utc.sh" "$runner" "$work/bundle/$target"
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative.sh" "$runner" "$work/bundle/$target"
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-results.sh" "$runner" "$work/bundle/$target"

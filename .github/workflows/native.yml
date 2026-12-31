@@ -373,7 +373,28 @@ jobs:
           chmod 700 stage1
           ./stage1 < linux.insi > stage2
           cmp stage1 stage2
-          cat stdlib/*.insi stdlib/native/*.insi stdlib/math/*.insi stdlib/ai/*.insi compiler/tests/library.insi | ./stage1 > all-modules
+          # Keep every library in this integration test without exceeding
+          # the portable source limit: the existing lexical compactor
+          # preserves tokens, strings, indentation and declaration order.
+          ./stage1 < compiler/tools/compact.insi > compact-library
+          chmod 700 compact-library
+          for unit in stdlib/*.insi stdlib/native/*.insi stdlib/math/*.insi stdlib/ai/*.insi compiler/tests/library.insi; do
+            size=$(wc -c < "$unit")
+            if [ "$size" -eq 0 ] || [ "$size" -gt 65536 ]; then
+              printf 'Library source outside portable bounds: %s (%s bytes)\n' "$unit" "$size" >&2
+              exit 2
+            fi
+            if ! ./compact-library < "$unit"; then
+              printf 'Library compaction failed: %s\n' "$unit" >&2
+              exit 2
+            fi
+          done > all-modules.insi
+          size=$(wc -c < all-modules.insi)
+          if [ "$size" -eq 0 ] || [ "$size" -gt 65536 ]; then
+            printf 'Combined library source outside portable bounds: %s bytes\n' "$size" >&2
+            exit 2
+          fi
+          ./stage1 < all-modules.insi > all-modules
           chmod 700 all-modules
           ./all-modules < examples/json_exchange/request_normal.json > library.out
           printf 'Library checks passed = 50\n' | cmp - library.out
