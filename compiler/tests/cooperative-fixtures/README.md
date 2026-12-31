@@ -1,7 +1,7 @@
 # Cooperative reference transcripts
 
-Every scheduler, task group, result mailbox, timer and readiness-selector test
-program is InsiLang source. These six fixture files contain only synthetic
+Every scheduler, task group, result mailbox, timer, readiness-selector and
+cooperative-message-channel test program is InsiLang source. These seven fixture files contain only synthetic
 binary operation inputs and the independently calculated expected output bytes.
 They preserve the complete deterministic reference-model corpus.
 
@@ -22,7 +22,8 @@ run before transcript replay.
 | Task group cancellation | 3,455 | 25 |
 | Logical timer | 21,294 | 26 |
 | Readiness selector | 22,277 | 26 |
-| Total | 125,198 | 162 |
+| Cooperative message channel | 2,596 | 4 |
+| Total | 127,794 | 166 |
 
 The data includes the existing invalid handle, stale token, bounds, saturation,
 signed integer extrema, cancellation, fairness, and reuse checks. The fixed
@@ -37,3 +38,12 @@ invalid and late additions, idempotent cancellation, empty groups and
 subsequent reset. A separate independently authored reference model
 planned cancellation from a complete pre-call snapshot before writing
 any state. The deterministic transcript corpus is inert data only.
+
+The cooperative message channel corpus uses an independent deque model and
+separate raw-slot assertions. It checks signed payloads (including status
+values and signed endpoints), full/empty, wrapped FIFO order, close/drain,
+cancel, output preservation, invalid regions, a 256-message channel ending
+at slot 65535, and two disjoint channels. The pure guard fixture separately
+checks corrupted header refusal and explicit cooperative task block/wake
+coordination. The fixed channel fixture SHA-256 is
+`b094cd3076264554d0b01ebda9e75387d044f9a826d5766f5db164a4e84c7332`.
