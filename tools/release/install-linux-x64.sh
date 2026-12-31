@@ -4,9 +4,9 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
-contract=linux-x86_64-portable-v24
+contract=linux-x86_64-portable-v25
 seed_name=insic-linux-x64
-pinned_digest=3498a07e93c2ba1c2d74843da1c7e1583489a8a23bad1153721e2b0cec340a34
+pinned_digest=f7b6a4dfc0d863c3730c144ce539849b44d34e3371ef0f62f2ecc4996ecf0d51
 script_path=tools/release/install-linux-x64.sh
 usage() {
     printf '%s\n' 'Usage: bash tools/release/install-linux-x64.sh --commit COMMIT --prefix NEW_DIRECTORY' \

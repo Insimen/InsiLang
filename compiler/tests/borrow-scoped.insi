@@ -1,0 +1,27 @@
+enum Choice
+    first
+    second
+fn score(v: [int], n) -> int borrow scoped
+    let scratch = for i in 0..256
+        n+i
+    at(v,0)+at(scratch,255)
+fn nested(v: [int], n, choice: Choice) -> int borrow scoped
+    match choice
+        case first
+            score(v,n)
+        case second
+            score(v,n)+1
+fn exercise(n) -> int scoped
+    let v=[65,66]
+    let total=for i in 0..2000 with sum=0
+        sum+nested(v,i,Choice.first)
+    let other=nested(v,0,Choice.second)
+    let owned=move v
+    if total==2639000 && other==321 && at(owned,0)==65 && at(owned,1)==66
+        at(owned,0)
+    else
+        fail "scoped borrow"
+fn main(n)
+    let result=exercise(n)
+    let sent=send(0,result)
+    1

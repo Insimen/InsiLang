@@ -3,7 +3,7 @@
 **Pilot scope:** The portable compiler and a single-file Linux x86-64
 command-line program. This is a runnable, versioned installation contract,
 not a generally available release or a support promise for the whole
-language. Its identity is `linux-x86_64-portable-v24`.
+language. Its identity is `linux-x86_64-portable-v25`.
 The version names this interface and manifest, not a language-wide ABI.
 Version 23 pins the verified checked scalar selection and call lowering on
 Linux x86-64, retaining the same logical call and stack guards.
@@ -30,7 +30,7 @@ must not yet exist; its parent must exist and be writable. Choose a path
 on a filesystem that allows executing programs.
 
 ```sh
-bash tools/release/install-linux-x64.sh --commit REVIEWED_COMMIT --prefix "$HOME/insi-linux-v24"
+bash tools/release/install-linux-x64.sh --commit REVIEWED_COMMIT --prefix "$HOME/insi-linux-v25"
 ```
 
 This command needs no network, administrator rights, package manager,
@@ -43,7 +43,7 @@ rejects a version of the installer that differs from the pinned file.
 Build and run the included program with the installed tools:
 
 ```sh
-"$HOME/insi-linux-v24/bin/insi-build" --out ./hello "$HOME/insi-linux-v24/share/insilang/hello.insi"
+"$HOME/insi-linux-v25/bin/insi-build" --out ./hello "$HOME/insi-linux-v25/share/insilang/hello.insi"
 ./hello
 ```
 
@@ -69,7 +69,7 @@ build path; its tooling is not part of this small install.
   compiler digest. The manifest contains relative paths covering every
   other file. It does not include machine names, timestamps, or
   installation paths. Verify it with
-  `(cd "$HOME/insi-linux-v24" && sha256sum --check --strict SHA256SUMS)`.
+  `(cd "$HOME/insi-linux-v25" && sha256sum --check --strict SHA256SUMS)`.
 - Compare to the pin and manifest from a separately trusted source.
   A local checksum file is an integrity check, not a publisher's
   signature. This adds no signing key, release attestation or download

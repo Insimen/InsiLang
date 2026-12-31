@@ -981,7 +981,12 @@ fn scope_kind(kind)
         if keyword(get(1))==131320545177442
             let supported=require((kind==0)*(get(48)==2),16)
             let word=identifier(get(1))
-            0*put(126,1)
+            let borrowed=put(126,1)
+            if keyword(get(1))==110386840822643
+                let scope=identifier(get(1))
+                1
+            else
+                0
         else
             scoped_kind(kind)
 

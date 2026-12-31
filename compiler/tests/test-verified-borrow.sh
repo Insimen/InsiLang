@@ -33,7 +33,24 @@ reject 23 'fn f(v: [int]) -> int borrow\n    if len(v)\n        len(v)\n    else
 reject 23 'fn f(v: [int]) -> int borrow\n    g(v)\nfn g(v: [int]) -> int borrow\n    len(v)\nfn main(n)\n    n\n'
 reject 16 'fn f(v: [int]) -> [int] borrow\n    v\nfn main(n)\n    n\n'
 reject 16 'fn f(v) -> int borrow\n    v\nfn main(n)\n    n\n'
-reject 2 'fn f(v: [int]) -> int borrow scoped\n    len(v)\nfn main(n)\n    n\n'
+# Scoped read-only composition replaces only the previous syntax refusal.
+"${compile[@]}" < "$here/borrow-scoped.insi" > "$work/scoped-borrow"
+run "$work/scoped-borrow" </dev/null | cmp - <(printf A)
+reject 2 'fn f(v: [int]) -> int borrow scoped v\n    len(v)\nfn main(n)\n    n\n'
+reject 2 'fn f(v: [int]) -> int borrow scoped scoped\n    len(v)\nfn main(n)\n    n\n'
+reject 16 'fn f(v: [int]) -> int scoped borrow\n    len(v)\nfn main(n)\n    n\n'
+reject 16 'fn f(v: [byte]) -> int borrow scoped\n    len(v)\nfn main(n)\n    n\n'
+reject 16 'fn f(v: [int]) -> [int] borrow scoped\n    v\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int]) -> int borrow scoped\n    let a=v\n    len(a)\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int]) -> int borrow scoped\n    let a=move v\n    len(a)\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int]) -> int borrow scoped\n    len((v))\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int]) -> int borrow scoped\n    if len(v)\n        len(v)\n    else\n        f(v)\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int]) -> int borrow scoped\n    g(v)\nfn g(v: [int]) -> int borrow scoped\n    len(v)\nfn main(n)\n    n\n'
+reject 23 'fn f(v: [int],w: [int]) -> int borrow scoped\n    len(v)\nfn main(n)\n    let a=[1]\n    let x=f(a,a)\n    let b=move a\n    at(b,0)\n'
+reject 23 'enum E\n    yes\n    no\nfn f(v: [int],e: E) -> int borrow scoped\n    match e\n        case yes\n            len(v)\n        case no\n            let a=v\n            len(a)\nfn main(n)\n    n\n'
+# The former contextual origin name remains legal on a reference result.
+printf '%b' 'fn f(borrow: [int]) -> [int] scoped borrow\n    borrow\nfn main(n)\n    let a=[65]\n    let b=f(a)\n    let sent=send(0,at(b,0))\n    1\n' | "${compile[@]}" > "$work/origin-name"
+run "$work/origin-name" </dev/null | cmp - <(printf A)
 reject 23 'fn f(v: [int]) -> int borrow\n    len(v)\nfn main(n)\n    let a=[1]\n    let x=f((a))\n    let b=move a\n    at(b,0)\n'
 reject 23 'fn f(v: [int],other: [int]) -> int borrow\n    len(other)\nfn main(n)\n    let a=[1]\n    let x=f(a,a)\n    let b=move a\n    at(b,0)\n'
 reject 23 'fn f(v: [int],n) -> int borrow\n    len(v)\nfn g(v: [int])\n    len(v)\nfn main(n)\n    let a=[1]\n    let x=f(a,g(a))\n    let b=move a\n    at(b,0)\n'
@@ -47,6 +64,7 @@ reject 23 'fn f(v: [int]) -> int borrow\n    put(0,v)\nfn main(n)\n    n\n'
 scope_source='fn f(v: [int]) -> int borrow\n    len(v)\nfn g(n) -> int scoped\n    let a=[65]\n    let count=f(a)\n    let b=move a\n    at(b,0)\nfn main(n)\n    let sent=send(0,g(n))\n    1\n'
 if [[ ${INSI_BORROW_SERVER:-0} == 1 ]]; then
     reject 16 "$scope_source"
+    reject 16 'fn g(n) -> int\n    n\nfn f(v: [int]) -> int borrow scoped\n    g(len(v))\nfn main(n)\n    n\n'
 else
     printf '%b' "$scope_source" | "${compile[@]}" > "$work/scope"
     run "$work/scope" </dev/null | cmp - <(printf A)
