@@ -1,0 +1,87 @@
+// Generated inputs exercise variable-width caller-owned allocations,
+// scoped reclamation, borrowed aliases, empty views and exact output.
+fn build_vector(size,seed,step) -> [int] owned
+    for i in 0..size
+        seed+i*step
+
+fn choose_vector(size,seed,step,branch) -> [int] owned
+    let a=build_vector(size,seed,step)
+    if branch
+        let moved=move a
+        moved
+    else
+        a
+
+fn keep_vector(v: [int],k,seed) -> [int] scoped v
+    let temporary=for i in 0..k
+        seed-i*19
+    let sample=at(temporary,k-1)
+    let alias=v
+    if sample==seed-(k-1)*19
+        alias
+    else
+        fail "temporary corrupted"
+
+fn keep_bytes(b: [byte],seed) -> [byte] scoped b
+    let temporary=for i in 0..256
+        seed+i
+    let view=b
+    if at(temporary,255)==seed+255
+        view
+    else
+        fail "temporary corrupted"
+
+fn recurse(depth,size,seed,step) -> int scoped
+    let current=choose_vector(size,seed,step,depth%2)
+    let view=keep_vector(current,256,seed)
+    let head=at(view,0)
+    let tail=at(view,size-1)
+    if depth
+        let nested=recurse(depth-1,size,seed+13,step-1)
+        head+tail+nested+at(view,(depth+size-1)%size)
+    else
+        head+tail
+
+fn churn(size,seed,step,depth) -> int scoped
+    for i in 0..600 with total=0
+        total+recurse(depth,size,seed+i,step)
+
+fn dump(v: [int],start)
+    for i in 0..len(v) with end=start
+        write_lf(write_int(end,at(v,i)))
+
+fn vector_case(size,seed,step,depth,branch)
+    let original=choose_vector(size,seed,step,branch)
+    let length=len(original)
+    let last=at(original,size-1)
+    let moved=move original
+    let alias=keep_vector(moved,256,seed+777)
+    let summary=churn(size,seed,step,depth)
+    let offset=write_lf(write_int(0,summary))
+    let end=write_lf(write_int(offset,length))
+    let pos=write_lf(write_int(end,last))
+    dump(alias,pos)
+
+fn bytes_case(n,left,count,seed)
+    let data=bytes(6,n-6)
+    let view=slice(keep_bytes(data,seed),left,count)
+    let summary=churn(256,seed,-7,3)
+    let offset=write_lf(write_int(0,summary))
+    copy8(offset,view)
+
+fn index_case(size,seed,step,index)
+    let a=build_vector(size,seed,step)
+    let moved=move a
+    let view=keep_vector(moved,256,seed)
+    write_lf(write_int(0,at(view,index)))
+
+fn main(n)
+    let tag=read(0)
+    let sentinel=send(0,65)
+    if tag==0
+        vector_case(read(1)+1,read(2)-128,read(3)-128,read(4)%5,read(5)%2)
+    else
+        if tag==1
+            bytes_case(n,read(1)+256*read(2),read(3)+256*read(4),read(5)-128)
+        else
+            index_case(read(1)+read(5),read(2)-128,read(3)-128,read(4)+read(6)-1)
