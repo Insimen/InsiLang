@@ -55,3 +55,113 @@ run "$work/typed" < /dev/null | cmp - <(printf A)
 sed 's/typed(S27(E31.y))/typed(S26(E31.y))/' "$work/typed.insi" > "$work/mixed.insi"
 reject 8 "$work/mixed.insi"
 printf '%s\n' 'PASS: 512 declarations, colliding forward and backward calls, typed final slots, overflow and mismatch rejection.'
+
+
+# Inline or runtime-helper reads share the same exact bounds, side effects,
+# arity/type checking, output withholding and retained 64 KiB input cap.
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+"${compile[@]}" < "$here/read-inline.insi" > "$work/read"
+printf '\000\021\042\063' | run "$work/read" | cmp - <(printf 'A\021\042\063\001')
+for mode in 1 2 3 5; do
+    rc=0
+    printf "\\$(printf '%03o' "$mode")" | run "$work/read" > "$work/read-rejected" 2> "$work/read-error" || rc=$?
+    test "$rc" -eq 2 && test ! -s "$work/read-rejected"
+done
+rc=0
+run "$work/read" </dev/null > "$work/read-rejected" 2> "$work/read-error" || rc=$?
+test "$rc" -eq 2 && test ! -s "$work/read-rejected"
+{ printf '\004'; head -c 65534 /dev/zero; printf Z; } | run "$work/read" | cmp - <(printf AZ)
+rc=0
+{ printf '\004'; head -c 65535 /dev/zero; printf Z; } | run "$work/read" > "$work/read-rejected" 2> "$work/read-error" || rc=$?
+test "$rc" -eq 2 && test ! -s "$work/read-rejected"
+for expr in 'read(true)' 'read(0,1)'; do
+    printf 'fn main(n)\n    %s\n' "$expr" > "$work/read-invalid.insi"
+    reject 8 "$work/read-invalid.insi"
+done
+printf '%s\n' 'PASS: checked read arguments, single evaluation, invalid bounds/type/arity, withheld output and full input capacity.'
+
+# Adjacent immutable arithmetic must be identical to the generic stack
+# form, including both operand orders and checked overflow withholding.
+root=$(cd -- "$here/../.." && pwd -P)
+cat "$root/stdlib/native/"{io,binary}.insi "$here/x64-adjacent-arithmetic.insi" | "${compile[@]}" > "$work/arithmetic"
+arithmetic_input() {
+    printf "\\$(printf '%03o' "$1")"
+    printf '%b' "$2"
+    printf '%b' "$3"
+}
+expected=(8 -2 15 10 10 -4 4 21 21 56 3 35)
+for mode in "${!expected[@]}"; do
+    arithmetic_input "$mode" '\000\000\000\000\000\000\000\003' '\000\000\000\000\000\000\000\005' |
+        run "$work/arithmetic" | cmp - <(printf 'A%s' "${expected[$mode]}")
+done
+# Signed maximum+one, signed minimum-one, and maximum*two must withhold A.
+for mode in 0 1 2; do
+    rc=0
+    if [[ $mode == 1 ]]; then
+        arithmetic_input "$mode" '\200\000\000\000\000\000\000\000' '\000\000\000\000\000\000\000\001'
+    else
+        arithmetic_input "$mode" '\177\377\377\377\377\377\377\377' '\000\000\000\000\000\000\000\002'
+    fi | run "$work/arithmetic" > "$work/arithmetic-rejected" 2> "$work/arithmetic-error" || rc=$?
+    test "$rc" -eq 2 && test ! -s "$work/arithmetic-rejected"
+done
+printf '%s\n' 'PASS: direct immutable operand arithmetic, exact signed values and overflow withholding.'
+
+# Selected-only scalar arithmetic, including nonselected overflow and
+# original evaluation order; these fixtures also run on ordinary WASI.
+cat "$root/stdlib/native/"{io,binary}.insi "$here/x64-scalar-select.insi" | "${compile[@]}" > "$work/select"
+select_input() {
+    printf "\\$(printf '%03o' "$1")"
+    printf '%b' "$2" "$3" "$4"
+}
+three='\000\000\000\000\000\000\000\003'
+five='\000\000\000\000\000\000\000\005'
+seven='\000\000\000\000\000\000\000\007'
+zero='\000\000\000\000\000\000\000\000'
+one='\000\000\000\000\000\000\000\001'
+huge='\033\301\155\147\116\310\000\000'
+select_expected=(24 -1 9 3 16 8 '10,3' 56 15)
+for mode in "${!select_expected[@]}"; do
+    select_input "$mode" "$three" "$five" "$seven" |
+        run "$work/select" | cmp - <(printf 'A%s' "${select_expected[$mode]}")
+done
+select_input 0 "$zero" "$one" "$huge" | run "$work/select" | cmp - <(printf A6000000000000000000)
+rc=0
+select_input 0 "$one" "$zero" "$huge" | run "$work/select" > "$work/select-rejected" 2> "$work/select-error" || rc=$?
+test "$rc" -eq 2 && test ! -s "$work/select-rejected"
+for fixture in args nested refuse; do
+    cat "$root/stdlib/native/io.insi" "$here/x64-scalar-inline-$fixture.insi" | "${compile[@]}" > "$work/inline-$fixture"
+done
+run "$work/inline-args" </dev/null | cmp - <(printf '20,12345678')
+run "$work/inline-nested" </dev/null | cmp - <(printf '3,1234')
+rc=0
+run "$work/inline-refuse" </dev/null > "$work/inline-rejected" 2> "$work/inline-error" || rc=$?
+test "$rc" -eq 2 && test ! -s "$work/inline-rejected"
+grep -Fq 'Argument failed.' "$work/inline-error"
+printf '%s\n' 'PASS: selected-only checked scalar arithmetic, ordered arguments, nested calls and refusal.'
+
+# The portable Linux x64 ABI has exact physical stack and logical call
+# limits. The candidate must admit the final legal call and refuse the next.
+if [[ -z $runner && $(uname -s) == Linux && $(uname -m) == x86_64 ]]; then
+    for fixture in fuel stack; do
+        "${compile[@]}" < "$here/x64-scalar-inline-$fixture.insi" > "$work/inline-$fixture"
+    done
+    printf '\003\377\373\376' | run "$work/inline-fuel" | cmp - <(printf AB)
+    rc=0
+    printf '\003\377\373\377' | run "$work/inline-fuel" > "$work/fuel-rejected" 2> "$work/fuel-error" || rc=$?
+    test "$rc" -eq 2 && test ! -s "$work/fuel-rejected"
+    printf '\252\247' | run "$work/inline-stack" | cmp - <(printf AB)
+    rc=0
+    printf '\252\250' | run "$work/inline-stack" > "$work/stack-rejected" 2> "$work/stack-error" || rc=$?
+    test "$rc" -eq 2 && test ! -s "$work/stack-rejected"
+    printf '%s\n' 'PASS: exact Linux x64 logical call and stack floor boundaries.'
+fi
+
+# Adjacent computed/immutable pairs and ordinary fallbacks use identical
+# scalar arguments and side-effect ordering.
+cat "$root/stdlib/native/io.insi" "$here/x64-scalar-inline-pair.insi" | "${compile[@]}" > "$work/inline-pair"
+pair_expected=('4,0' '4,3' '4,35' '4,0' '5,0' '4,0')
+for mode in "${!pair_expected[@]}"; do
+    printf "\\$(printf '%03o' "$mode")\003\005" |
+        run "$work/inline-pair" | cmp - <(printf '%s' "${pair_expected[$mode]}")
+done
+printf '%s\n' 'PASS: adjacent computed and immutable scalar arguments, nested and effectful fallback.'

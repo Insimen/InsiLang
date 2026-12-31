@@ -1,0 +1,41 @@
+fn anchor(n)
+    n
+
+fn choose(a,b)
+    if a<b
+        a+1
+    else
+        b+1
+
+fn effect(v)
+    let old=get(500)
+    let saved=put(500,old*10+v)
+    v
+
+fn pair_modes(mode,a,b)
+    if mode==0
+        choose(a+0,b)
+    else
+        if mode==1
+            choose(effect(a),7)
+        else
+            if mode==2
+                choose(effect(a),effect(b))
+            else
+                if mode==3
+                    choose(a,b)
+                else
+                    if mode==4
+                        choose(choose(a+0,b),b)
+                    else
+                        choose(a+0,choose(b+0,a))
+
+fn main(n)
+    let start=put(500,0)
+    let source=bytes(0,n)
+    let mode=at(source,0)
+    let a=at(source,1)
+    let b=at(source,2)
+    let result=pair_modes(mode,a,b)
+    let end=write_int(0,result)
+    write_int(write_byte(end,44),get(500))

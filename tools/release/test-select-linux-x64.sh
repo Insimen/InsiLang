@@ -15,7 +15,7 @@ for lane in a b; do
     git -C "source $lane" -c advice.detachedHead=false checkout -q --detach "$commit"
 done
 git_qa() { git -C "$1" -c user.name='InsiLang QA' -c user.email=qa@example.invalid -c commit.gpgsign=false "${@:2}"; }
-# Compatible change: B includes a source comment while keeping the v22 executable and API exact.
+# Compatible change: B includes a source comment while keeping the v23 executable and API exact.
 printf '\n// Staged checkout acceptance fixture.\n' >> "source b/examples/selfhost/hello.insi"
 git_qa 'source b' commit -qam 'QA candidate B: compatible source revision'
 for lane in a b; do
@@ -59,6 +59,12 @@ cmp -- record-a "$state/selection"
 mkdir -- "$state/.change-lock"
 reject 'already locked' run activate --state "$state" --prefix "$b" --manifest-sha256 "$pb"
 rmdir -- "$state/.change-lock"
+cmp -- record-a "$state/selection"
+# The bound is the exact current pinned compiler's length, not a relaxed
+# unbounded read. One additional byte refuses before manifest verification.
+cp -a -- "$b" 'oversize compiler'
+printf X >> 'oversize compiler/bin/insic'
+reject 'file exceeds the selection contract' run activate --state "$state" --prefix "$area/oversize compiler" --manifest-sha256 "$pb"
 cmp -- record-a "$state/selection"
 cp -a -- "$b" 'modified package'
 printf '\n// Mutated after the manifest was recorded.\n' >> 'modified package/share/insilang/hello.insi'

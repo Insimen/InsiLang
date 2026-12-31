@@ -613,6 +613,17 @@ uses Linux read, write and exit system calls.
 | 576 | Set the stack floor, call counter and vector cursor, then jump to `main` |
 | 601 onward | Emitted functions in declaration order, including inline literals |
 
+Portable Linux x64 lowers a validated direct `read(i)` to its same
+unsigned input-length guard and byte load inline. The argument is still
+evaluated once and checked by the original signature rules; invalid
+indices take the ordinary failure path, with no buffered output. The
+Windows and extended native runtime helpers retain their existing ABI.
+On that same portable Linux target, an adjacent pair of simple immutable
+scalar operands may use direct register, immediate or frame-memory add,
+subtract or multiply instructions instead of an intermediate stack push.
+All operations retain the signed overflow guard; no call, branch, or
+side-effecting expression is crossed by this local rewrite.
+
 R12 holds input size. R13 marks a stack floor 1 MiB below the initial
 entry thunk's stack pointer. R14D starts at 67,108,864, decrements on
 each generated function entry and rejects zero. R15 advances through
@@ -700,3 +711,45 @@ programs, compiles refusal cases for every other portable target, and
 compares one argument-free program against pre-feature binary checksums
 for all seven targets. This is source-level verification; the other
 targets' emitted objects are not executed by this Linux gate.
+
+## Conservative scalar leaf selection
+
+Portable Linux x64 may replace a fully validated terminal conditional
+with a single selected scalar operand and an otherwise identical checked
+arithmetic tree. The bounded recognizer accepts a signed comparison of
+immutable integer parameters and decimal literals from -256 through 255, two terminal
+arms with up to three immutable operands and the same arithmetic operators,
+and exactly one differing operand. It silently retains the ordinary
+emitted body for everything outside that subset. No speculative arithmetic
+is performed: the comparison and conditional move select an immutable
+value before evaluating the shared tree, with the original precedence and
+every signed overflow check intact. The original function entry, actual
+call and return, frame, stack floor and call-fuel decrement are retained.
+No extra memory or runtime allocations are introduced. Other portable
+targets continue their ordinary lowering.
+
+A second portable Linux x64 lowering may inline an earlier fully checked
+internal scalar selection body. A fixed sixteen-entry compiler-only cache
+stores its descriptor; calls outside that cache or before the declaration
+keep the ordinary call. The caller still evaluates and pushes every
+argument in order. At the inline site the generated check compares the
+virtual call-entry stack pointer (current RSP minus the return-address
+width) to the original stack floor, then charges the original logical
+call budget exactly once. The original callee's checked arithmetic is
+lowered against a stable snapshot of the argument stack; only caller-save
+registers are used. Argument cleanup is exactly the original RET width.
+Forward, recursive, external, first-function and unsupported calls retain
+their ordinary ABI and emitted path. A full optimizer cache never rejects
+a source program or changes resource limits.
+
+For the narrow two-scalar case, an exactly adjacent computed-value push
+and fused immutable immediate or local push may be replaced by two
+caller-save registers. The existing push tracker proves the second load
+was rewound, so the first computed value still occupies RAX. The virtual
+stack check includes both omitted argument entries and the omitted
+return address; it still charges the same one logical call. There is no
+argument cleanup because no physical argument entries were written.
+Nonadjacent or differently produced arguments keep the ordinary stack
+path. The pair is admissible only while both its exact end marker and
+the ordinary last-push marker match the output cursor. Any rewind that
+invalidates the ordinary marker therefore invalidates the pair as well.
