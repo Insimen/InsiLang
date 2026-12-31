@@ -4,8 +4,8 @@ InsiLang native compiler. One process compiles one source buffer.
 Slots 0..9 hold input size, cursor, code size, symbol end, relocation end,
 entry address, parameter count, bound names, extension count and result type.
 Names/kinds 16..38 and 48..70; scoped flag 71, borrowed origin 87; local ownership/provenance states 88..110; current expression provenance 111.
-Target kernel slots 72..86; slot 124 encodes twice the first argument position plus two, with a low delimiter bit for a nonescaping scalar observation; slot 125 is the active owned-vector return declaration flag; functions start at 128.
-Function records 128..1663, buckets 1664..1919, result-kind plus 64 times the scoped origin parameter index plus 1024 times the scoped declaration flag plus 2048 times the verified owned-vector result flag at slot+2560, links at slot+2561.
+Target kernel slots 72..86; slot 124 encodes twice the first argument position plus two, with a low delimiter bit for a nonescaping scalar observation; slot 125 is the active owned-vector return declaration flag; slot 126 is the active first-parameter borrow declaration flag; functions start at 128.
+Function records 128..1663, buckets 1664..1919, result-kind plus 64 times the scoped origin parameter index plus 1024 times the scoped declaration flag plus 2048 times the verified owned-vector result flag plus 4096 times the verified first-vector borrow flag at slot+2560, links at slot+2561.
 Extension records 1920..2047; kinds and links end at 4222.
 Enum count 4299, 32 records of 32 words at 4300..5323.
 Payload flags 5324..5355, member kinds plus one 5356..6315.
@@ -60,7 +60,7 @@ Local metadata states: 0 ordinary immutable value (unproven origin),
 transfer, 3 consumed binding. State 2 is assigned only by direct array or
 vector-loop initialization, a checked move, or a direct call to a verified owned-vector function. Every ordinary variable use
 clears state 2 conservatively, except a bare local as the first argument of
-checked scalar `len` or `at`. The marker is consumed on owned-local load and reset
+checked scalar `len` or `at`, or a verified first-vector borrow call. The marker is consumed on owned-local load and reset
 at the end of each call; nested index expressions cannot inherit it.
 An observation never becomes caller-origin proof.
 A contextual `let dst = move src` checks state 2 and integer-vector
@@ -84,6 +84,18 @@ bootstrap this proof. The scoped capability is exactly bit 1024, never
 inferred from the owned flag. A bare local proof cannot be established by
 a postfix projection or by grouping. No expression provenance in slot 111
 is created by the owned contract, and no individual release is introduced.
+
+A first-parameter borrow declaration requires an integer-vector first
+parameter and an integer result. Every use of that local is checked against
+the exact argument position and delimiter in slot 124. Allowed positions
+are the first arguments of `len`, `at` and prior verified borrow functions.
+The first parameter cannot be copied, moved, nested in groups or passed
+to an unverified call. The flag 4096 is published after the complete body;
+a recursive or forward declaration cannot supply its own proof. The
+caller's ordinary state-2 load preserves ownership only in the exact
+checked first argument. All other arguments still use the normal rules.
+The flag is separate from scoped capability, caller-origin provenance and
+owned results; it does not change allocation or lifetime semantics.
 
 
 ## WASI arithmetic facts

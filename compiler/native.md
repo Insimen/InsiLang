@@ -327,7 +327,8 @@ The compiler permits a move only from a local created directly by an array
 literal, vector loop, a prior move, or a direct call to a verified owned-vector function. After transfer, the previous name is
 consumed: using it or moving it again is a compile-time E23 error.
 A bare owned local passed directly to `len` or as the first argument of
-`at` remains eligible after the scalar observation. A normal reference to a
+`at` remains eligible after the scalar observation. A direct first argument of a verified borrow function
+also preserves eligibility. A normal reference to a
 fresh vector, including grouped arguments or user-defined calls, relinquishes
 eligibility conservatively; aliased values, parameters, ordinary function
 results, and grouped expressions cannot establish ownership. Move is
@@ -374,6 +375,38 @@ This contract is independent of scoped caller-origin provenance: it cannot
 return a borrowed argument, confer scoped call permission, or prevent the
 existing arena lifetime rules. It is not a general borrow checker, escape
 analysis, or individual deallocation guarantee.
+
+### Verified read-only first-vector borrows
+
+A scalar function can promise to observe, but never alias or return, its
+first integer-vector parameter by adding the contextual `borrow` suffix:
+
+```insi
+fn score(values: [int], i) -> int borrow
+    at(values, i)
+
+fn main(n)
+    let a = [65, 66]
+    let observed = score(a, 1)
+    let b = move a
+    at(b, 0) + observed
+```
+
+All uses of that first parameter must be direct first arguments to
+`len`, `at`, or a previously verified borrow function. This restriction
+applies to all branches, match arms and loop operands. Grouping, aliasing,
+moving, passing it elsewhere or relying upon a recursive/forward contract
+is rejected. The entire declaration is checked before other functions can
+use its proof. Only a bare caller local in the first argument retains its
+ownership; further arguments are evaluated normally, so another use of the
+same vector there can still invalidate the move. The name `borrow` remains
+available as a normal name.
+
+The suffix requires a first parameter of `[int]` and result `int`; it is
+mutually exclusive with `owned` and `scoped`. Borrowing does not grant scoped
+server-call permission, a caller-origin result, mutable access, general
+lifetime inference, or individual arena reclamation. It introduces no
+runtime copying or new allocation behavior.
 
 ### Nominal scalar-field structs (flat source)
 

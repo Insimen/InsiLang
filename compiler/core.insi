@@ -298,6 +298,7 @@ fn variable(pos)
     let known = require(index, 6)
     let state = get(87+index)
     let live = require(state!=3,23)
+    let guarded = require_borrow_use(index,pos)
     let clear = put(87+index,ownership_read(state,pos))
     let load = load_value(index)
     let proof = put(111,state==1)
@@ -869,6 +870,14 @@ fn unproven(kind)
 // The lexer already advanced a bare name to the next token, so checking
 // here avoids scanning its spelling twice. Other expression shapes cannot
 // have the same variable position and delimiter.
+fn require_borrow_use(index,pos)
+    if get(126)*(index==1)
+        let marker=get(124)
+        let direct=(marker/2==pos+1)*(peek(0)==41+3*(marker%2))
+        require(direct,23)
+    else
+        0
+
 fn ownership_read(state,pos)
     if state==2
         let marker=get(124)
@@ -884,10 +893,22 @@ fn ownership_read(state,pos)
 fn observation_position(op,pos)
     ((op==2)+(op==3))*(2*(pos+1)+(op==3))
 
+fn borrow_observation(pos,op)
+    if op
+        observation_position(op,get(1))
+    else
+        let slot=find_function(pos,get(symbol_bucket(pos,0)))
+        if slot
+            let proven=get(slot+2560)/4096
+            let arity=get(slot+1)/281474976710656
+            proven*(2*(get(1)+1)+(arity>1))
+        else
+            0
+
 fn generic_call(pos,depth,code)
     let origin = call_origin(pos)
     let builtin = view_op(code)
-    let observation = put(124,observation_position(builtin,get(1)))
+    let observation = put(124,borrow_observation(pos,builtin))
     let signature = arguments(depth,1,0,origin,0)
     let clear = put(124,0)
     let end = expect(41)
@@ -936,18 +957,24 @@ fn declaration(pos)
     let slot = declare(start, signature, kind, scoped)
     let region = scope_begin(scoped)
     let code = body(4)
-    let verified = put(slot+2560,get(slot+2560)+2048*get(125))
+    let verified = put(slot+2560,get(slot+2560)+2048*get(125)+4096*get(126))
     function_end(slot)
 
 fn scope_kind(kind)
     let reset = put(87,0)
     let clear = put(125,0)
+    let reset_borrow = put(126,0)
     if keyword(get(1)) == 431198467951
         let supported = require(kind==2,16)
         let word = identifier(get(1))
         0*put(125,1)
     else
-        scoped_kind(kind)
+        if keyword(get(1))==131320545177442
+            let supported=require((kind==0)*(get(48)==2),16)
+            let word=identifier(get(1))
+            0*put(126,1)
+        else
+            scoped_kind(kind)
 
 fn scoped_kind(kind)
     if keyword(get(1)) == 110386840822643
@@ -1008,7 +1035,8 @@ fn owned_call(pos)
         if char(skip(name_end(pos,pos+48)))==40
             let slot=find_function(pos,get(symbol_bucket(pos,0)))
             if slot
-                get(slot+2560)/2048
+                let contract=get(slot+2560)
+                contract/2048-2*(contract/4096)
             else
                 0
         else
