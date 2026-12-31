@@ -1,0 +1,30 @@
+fn hr_report(meta,index)
+    let a=write_byte(write_int(index,meta),124)
+    let b=write_byte(write_int(a,http_frame_wire(meta)),124)
+    let c=write_byte(write_int(b,http_frame_body(meta)),124)
+    let d=write_byte(write_int(c,http_frame_length(meta)),124)
+    write_lf(write_int(d,http_frame_mode(meta)))
+
+fn hr_prefix_case(data: [byte],start,cap,eof,n,index)
+    hr_report(http_response_frame(slice(data,0,n),start,cap,eof),index)
+
+// Fixture input: opcode byte, signed BE i64 start/cap/eof, then wire bytes.
+// Mode 0 checks one supplied view; mode 1 checks every prefix in order.
+fn main(n)
+    if n<25
+        fail "Missing response-frame test arguments."
+    else
+        let all=bytes(0,n)
+        let op=at(all,0)
+        let start=read_i64_be(all,1)
+        let cap=read_i64_be(all,9)
+        let eof=read_i64_be(all,17)
+        let data=slice(all,25,n-25)
+        if op==0
+            hr_report(http_response_frame(data,start,cap,eof),0)
+        else
+            if op==1
+                for i in 0..len(data)+1 with index=0
+                    hr_prefix_case(data,start,cap,eof,i,index)
+            else
+                fail "Unknown response-frame test mode."
