@@ -132,10 +132,10 @@ for target in "${targets[@]}"; do
             bash "$root/compiler/modules/test-package-macos-object"
             bash "$root/compiler/modules/test-package-windows-x64"
         fi
-        if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+        if [[ $(uname -m) == x86_64 ]] && command -v node >/dev/null 2>&1; then
             bash "$root/tools/order-summary/test.sh"
         else
-            printf "%s\n" "NOT TESTED HERE: offline order summary native/WASI package suite (Linux x86-64, Python 3 and Node required)."
+            printf "%s\n" "NOT TESTED HERE: offline order summary native/WASI package suite (Linux x86-64 and Node required)."
         fi
         printf 'RAN %s self-rebuild and native language check\n' "$target"
     elif [[ $target == insic.wasm && -n $runner ]]; then
@@ -225,11 +225,16 @@ if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1; then
         bash "$root/tools/dependencies/test.sh"
     fi
 fi
-if command -v python3 >/dev/null 2>&1 && [[ -n $runner ]]; then
+if [[ -n $runner ]]; then
     bash "$root/tools/inventory-reconcile/test.sh" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
     bash "$root/tools/catalog-query/test.sh" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
     bash "$root/tools/csv-report/test.sh" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
     bash "$root/tools/keyword-rank/test.sh" "$work/bundle/$host" "$runner" "$work/bundle/insic.wasm"
+else
+    bash "$root/tools/inventory-reconcile/test.sh" "$work/bundle/$host"
+    bash "$root/tools/catalog-query/test.sh" "$work/bundle/$host"
+    bash "$root/tools/csv-report/test.sh" "$work/bundle/$host"
+    bash "$root/tools/keyword-rank/test.sh" "$work/bundle/$host"
 fi
 bash "$root/compiler/tests/test-bootstrap-source" "$work/seed"
 bash "$root/compiler/device/test-packagers" "$work/seed"
