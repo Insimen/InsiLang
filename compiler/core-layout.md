@@ -4,8 +4,8 @@ InsiLang native compiler. One process compiles one source buffer.
 Slots 0..9 hold input size, cursor, code size, symbol end, relocation end,
 entry address, parameter count, bound names, extension count and result type.
 Names/kinds 16..38 and 48..70; scoped flag 71, borrowed origin 87; local ownership/provenance states 88..110; current expression provenance 111.
-Target kernel slots 72..86; slot 124 encodes twice the first argument position plus two, with a low delimiter bit for a nonescaping scalar observation; slot 125 is the active owned-vector return declaration flag; slot 126 is the active first-parameter borrow declaration flag; functions start at 128.
-Function records 128..1663, buckets 1664..1919, result-kind plus 64 times the scoped origin parameter index plus 1024 times the scoped declaration flag plus 2048 times the verified owned-vector result flag plus 4096 times the verified first-vector borrow flag at slot+2560, links at slot+2561.
+Target kernel slots 72..86; slot 124 encodes twice the selected argument position plus two, with a low delimiter bit for a nonescaping scalar observation; slot 125 is the active owned-vector return declaration flag; slot 126 is the active selected parameter ordinal (zero or 1..8); functions start at 128.
+Function records 128..1663, buckets 1664..1919, result-kind plus 64 times the scoped origin parameter index plus 1024 times the scoped declaration flag plus 2048 times the verified owned-vector result flag plus 4096 times the verified borrow parameter ordinal at slot+2560, links at slot+2561.
 Extension records 1920..2047; kinds and links end at 4222.
 Enum count 4299, 32 records of 32 words at 4300..5323.
 Payload flags 5324..5355, member kinds plus one 5356..6315.
@@ -85,20 +85,24 @@ inferred from the owned flag. A bare local proof cannot be established by
 a postfix projection or by grouping. No expression provenance in slot 111
 is created by the owned contract, and no individual release is introduced.
 
-A first-parameter borrow declaration requires an integer-vector first
-parameter and an integer result. Every use of that local is checked against
-the exact argument position and delimiter in slot 124. Allowed positions
-are the first arguments of `len`, `at` and prior verified borrow functions.
-The first parameter cannot be copied, moved, nested in groups or passed
-to an unverified call. The flag 4096 is published after the complete body;
-a recursive or forward declaration cannot supply its own proof. The
-caller's ordinary state-2 load preserves ownership only in the exact
-checked first argument. All other arguments still use the normal rules.
+A borrow declaration requires an integer-vector selected parameter and an
+integer result. Legacy `borrow` selects ordinal 1; `borrow from name` selects
+exactly one declared parameter ordinal 1..8. Every use of that local is
+checked against the exact argument position and delimiter in slot 124.
+Allowed positions are the first arguments of `len` and `at`, or the selected
+argument of a prior verified borrow function. The selected parameter cannot
+be copied, moved, nested in groups or passed to an unverified call. The
+ordinal times 4096 is published after the complete body; a recursive or
+forward declaration cannot supply its own proof. The caller's ordinary
+state-2 load preserves ownership only in the exact checked selected argument.
+The argument parser installs that marker only at the selected ordinal and
+uses the recorded arity to check its delimiter. All other arguments still
+use the normal rules, including any earlier or later alias of the same local.
 The flag is separate from scoped capability, caller-origin provenance and
 owned results; by itself it does not change allocation or lifetime semantics.
 `borrow scoped` sets scoped bit 1024 and the active read-only flag independently.
 It requires a scalar integer result and no caller-origin parameter. The
-hidden cursor follows ordinary scoped mark/restore; bit 4096 is still
+hidden cursor follows ordinary scoped mark/restore; the verified ordinal is still
 published only after every body path has passed the read-only checks.
 
 

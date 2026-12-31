@@ -1,0 +1,101 @@
+fn observe1(v: [int],a2,a3,a4,a5,a6,a7,a8) -> int borrow from v
+    at(v,0)
+fn check1(n)
+    let a=[65]
+    let result=observe1(a,2,3,4,5,6,7,8)
+    let owned=move a
+    if result==65 && at(owned,0)==65
+        1
+    else
+        fail "named borrow ordinal"
+fn observe2(a1,v: [int],a3,a4,a5,a6,a7,a8) -> int borrow from v
+    at(v,0)
+fn check2(n)
+    let a=[65]
+    let result=observe2(1,a,3,4,5,6,7,8)
+    let owned=move a
+    if result==65 && at(owned,0)==65
+        1
+    else
+        fail "named borrow ordinal"
+fn observe3(a1,a2,v: [int],a4,a5,a6,a7,a8) -> int borrow from v
+    at(v,0)
+fn check3(n)
+    let a=[65]
+    let result=observe3(1,2,a,4,5,6,7,8)
+    let owned=move a
+    if result==65 && at(owned,0)==65
+        1
+    else
+        fail "named borrow ordinal"
+fn observe4(a1,a2,a3,v: [int],a5,a6,a7,a8) -> int borrow from v
+    at(v,0)
+fn check4(n)
+    let a=[65]
+    let result=observe4(1,2,3,a,5,6,7,8)
+    let owned=move a
+    if result==65 && at(owned,0)==65
+        1
+    else
+        fail "named borrow ordinal"
+fn observe5(a1,a2,a3,a4,v: [int],a6,a7,a8) -> int borrow from v
+    at(v,0)
+fn check5(n)
+    let a=[65]
+    let result=observe5(1,2,3,4,a,6,7,8)
+    let owned=move a
+    if result==65 && at(owned,0)==65
+        1
+    else
+        fail "named borrow ordinal"
+fn observe6(a1,a2,a3,a4,a5,v: [int],a7,a8) -> int borrow from v
+    at(v,0)
+fn check6(n)
+    let a=[65]
+    let result=observe6(1,2,3,4,5,a,7,8)
+    let owned=move a
+    if result==65 && at(owned,0)==65
+        1
+    else
+        fail "named borrow ordinal"
+fn observe7(a1,a2,a3,a4,a5,a6,v: [int],a8) -> int borrow from v
+    at(v,0)
+fn check7(n)
+    let a=[65]
+    let result=observe7(1,2,3,4,5,6,a,8)
+    let owned=move a
+    if result==65 && at(owned,0)==65
+        1
+    else
+        fail "named borrow ordinal"
+fn observe8(a1,a2,a3,a4,a5,a6,a7,v: [int]) -> int borrow from v
+    at(v,0)
+fn check8(n)
+    let a=[65]
+    let result=observe8(1,2,3,4,5,6,7,a)
+    let owned=move a
+    if result==65 && at(owned,0)==65
+        1
+    else
+        fail "named borrow ordinal"
+fn score(n,scoped: [int]) -> int borrow from scoped scoped
+    let scratch=for i in 0..256
+        n+i
+    at(scoped,0)+at(scratch,255)
+fn nested(n,v: [int]) -> int borrow from v scoped
+    score(n+len(v)-1,v)
+fn exercise(n) -> int scoped
+    let a=[65]
+    let total=for i in 0..2000 with sum=0
+        sum+nested(i,a)
+    let owned=move a
+    if total==2639000 && at(owned,0)==65
+        1
+    else
+        fail "named scoped borrow"
+fn main(n)
+    if check1(n)+check2(n)+check3(n)+check4(n)+check5(n)+check6(n)+check7(n)+check8(n)+exercise(n)==9
+        let sent=send(0,65)
+        1
+    else
+        fail "named borrow"

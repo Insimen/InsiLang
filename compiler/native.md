@@ -391,7 +391,7 @@ return a borrowed argument, confer scoped call permission, or prevent the
 existing arena lifetime rules. It is not a general borrow checker, escape
 analysis, or individual deallocation guarantee.
 
-### Verified read-only first-vector borrows
+### Verified read-only vector borrows
 
 A scalar function can promise to observe, but never alias or return, its
 first integer-vector parameter by adding the contextual `borrow` suffix:
@@ -407,23 +407,33 @@ fn main(n)
     at(b, 0) + observed
 ```
 
-All uses of that first parameter must be direct first arguments to
-`len`, `at`, or a previously verified borrow function. This restriction
-applies to all branches, match arms and loop operands. Grouping, aliasing,
-moving, passing it elsewhere or relying upon a recursive/forward contract
-is rejected. The entire declaration is checked before other functions can
-use its proof. Only a bare caller local in the first argument retains its
-ownership; further arguments are evaluated normally, so another use of the
-same vector there can still invalidate the move. The name `borrow` remains
-available as a normal name.
+A function may instead name exactly one parameter with `borrow from`:
 
-The suffix requires a first parameter of `[int]` and result `int`. It is
-mutually exclusive with `owned`. A plain `borrow` declaration does not grant
+```insi
+fn score(i, values: [int]) -> int borrow from values
+    at(values,i)
+```
+
+All uses of the selected parameter must be direct first arguments to
+`len` or `at`, or the selected argument of a previously verified borrow
+function. This applies to all branches, match arms and loop operands.
+Grouping, aliasing, moving, passing it elsewhere or relying upon a
+recursive/forward contract is rejected. The declaration is fully checked
+before other functions can use its proof. Only a bare caller local in the
+selected argument retains its ownership. Other arguments are evaluated
+normally and can invalidate that same vector's ownership before or after
+the selected argument. The names `borrow`, `from` and `scoped` remain
+available as ordinary names where they are not contextual qualifiers.
+
+The selected parameter must be `[int]` and the result must be `int`.
+`borrow` without `from` still selects the first parameter. Exactly one
+parameter is selected; the suffix is mutually exclusive with `owned`. A plain `borrow` declaration does not grant
 scoped server-call permission, caller-origin results, mutable access, general
 lifetime inference, or individual arena reclamation.
 
-The optional exact spelling `borrow scoped` combines the existing read-only
-first-vector contract with the temporary-arena contract:
+The optional exact spellings `borrow scoped` and `borrow from values scoped`
+combine the selected read-only vector contract with the temporary-arena
+contract:
 
 ```insi
 fn score(values: [int], n) -> int borrow scoped
@@ -432,7 +442,7 @@ fn score(values: [int], n) -> int borrow scoped
     at(values,0)+at(scratch,255)
 ```
 
-The first parameter remains subject to every checked observation restriction;
+The selected parameter remains subject to every checked observation restriction;
 there is no mutable borrowing, new alias, or returned reference. The function
 may reclaim its own temporary allocations at a successful scalar return,
 including repeated calls, and the caller's earlier vector remains eligible
