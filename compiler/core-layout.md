@@ -10,6 +10,7 @@ Extension records 1920..2047; kinds and links end at 4222.
 Enum count 4299, 32 records of 32 words at 4300..5323.
 Payload flags 5324..5355, member kinds plus one 5356..6315.
 Struct count 6316, 28 records of 19 words at 6317..6848.
+The projected WASI frontend uses slots 115..117 for the scalar magnitude and exact literal flag/value, 119 for the one-operation proof, and 6849..6871 for immutable local bounds. These are untouched in native targets.
 Call fixups use 6900..47999; WASI literal spans remain 48000..65535.
 Chunk whitespace/comments for bounded recursion.
 Keywords packed exactly; identifiers compare full spelling.
@@ -64,3 +65,34 @@ kind, emits a normal pointer load, sets src to state 3 and dst to state 2.
 A state-3 local cannot be loaded; neither branches nor match cases can move
 values in this version. The transfer uses no runtime copy or deallocation.
 The hidden scope mark and caller-origin checks remain independent.
+
+
+## WASI arithmetic facts
+
+The canonical frontend remains valid native source. Its explicit column-zero
+`// @wasm` / `// @end-wasm` regions contain native lines and selected
+`//|` replacement lines. The native lexical packer discards those comments;
+a bounded InsiLang projection pass selects the replacement lines only for
+the WASI target, with checked region nesting and no output on malformed
+markers. The ordinary WASI-only proof unit contains the analysis routines.
+No native compiler binary or native program lowering changes.
+
+A scalar fact describes an upper bound on absolute value, encoded as one
+plus the magnitude (unknown is zero). Only magnitudes up to 2^31−1 are
+retained. Decimal and hexadecimal literals supply exact facts; input-byte
+reads supply the bound 255. Immutable scalar bindings retain their bound.
+Parameters, hidden and payload bindings, branch slot reuse, user calls,
+casts, loop indices and accumulators start unknown. A completed loop
+does not inherit the last compiled body's proof.
+
+If both operands have a bound, the sum/difference is bounded in magnitude
+by 2(2^31−1) and the product by (2^31−1)^2. Both are strictly inside the
+signed 64-bit domain. The WASI backend emits the corresponding arithmetic
+instruction only for that single proven operation; all other operations
+retain their original checked lowering. The resulting fact is retained
+only if it fits the original 31-bit domain. A remainder by an exact
+nonzero literal provides a finite magnitude of |divisor|−1 where
+representable; division cannot increase a known magnitude. Division and
+remainder execution are unchanged. The proof changes neither ownership
+nor memory bounds, fuel, error handling, or the language's arithmetic
+semantics.

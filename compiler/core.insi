@@ -288,6 +288,9 @@ fn bind(pos, kind)
     let saved = put(16 + count, pos)
     let typed = put(48 + count, kind)
     let clear = put(88+count,0)
+// @wasm
+//|    let bound = range_slot_clear(count+1)
+// @end-wasm
     put(7, count + 1)
 
 fn variable(pos)
@@ -298,6 +301,9 @@ fn variable(pos)
     let clear = put(87+index,state==1)
     let load = load_value(index)
     let proof = put(111,state==1)
+// @wasm
+//|    let fact = range_slot_read(index)
+// @end-wasm
     get(47 + index)
 
 fn symbol_bucket(pos, code)
@@ -495,9 +501,15 @@ fn postfix(kind)
     if (peek(0) == 46) * (peek(1) != 46)
         let field = name(advance(1))
         if kind >= 36
+// @wasm
             postfix(struct_field(kind,field))
+//|            range_clear(postfix(struct_field(kind,field)))
+// @end-wasm
         else
+// @wasm
             postfix(enum_payload(kind,field))
+//|            range_clear(postfix(enum_payload(kind,field)))
+// @end-wasm
     else
         kind
 
@@ -555,7 +567,10 @@ fn normal_call(pos, signature, code)
         external_or_user(pos, signature, extension(code, get(8)))
     else
         if parameter_count(id) * 281474976710656 == signature
+// @wasm
             scalar(builtin_call(id))
+//|            scalar_primitive(id)
+// @end-wasm
         else
             reject(8)
 
@@ -627,14 +642,21 @@ fn precedence(op)
 fn expression(level, depth)
     let bounded = require(depth < 48, 9)
     let clear = put(111,0)
+// @wasm
     let left = postfix(atom(peek(0), depth))
+//|    let clean = range_clear(0)
+//|    let left = postfix(range_integer(atom(peek(0), depth)))
+// @end-wasm
     more(level, depth, 0, left)
 
 fn more(level, depth, count, kind)
     let op = operator(peek(0), peek(1))
     let rank = precedence(op)
     if rank < level
+// @wasm
         kind+0*put(111,get(111)*reference_kind(kind))
+//|        range_integer(kind+0*put(111,get(111)*reference_kind(kind)))
+// @end-wasm
     else
         if kind == 0
             infix(level, depth, count, op, rank, kind)
@@ -647,9 +669,18 @@ fn more(level, depth, count, kind)
 fn infix(level, depth, count, op, rank, kind)
     let bounded = require(count < 128, 9)
     let right = advance(1 + (rank < 3) + (rank == 3) * (peek(1) == 61))
+// @wasm
+//|    let left_bound = get(115)
+// @end-wasm
     let left = infix_phase(op, rank, 0)
     let operand = require(expression(rank + 1, depth + 1) == kind, 16)
+// @wasm
+//|    let active = put(119,range_arithmetic(op,kind,rank,left_bound))
+// @end-wasm
     let result = infix_phase(op, rank, left)
+// @wasm
+//|    let off = put(119,0)
+// @end-wasm
     let clear = put(111,0)
     more(level, depth, count + 1, kind - (kind >= 4) * (kind - 3))
 
@@ -719,9 +750,15 @@ fn next_digit(pos, value, minus, width, lane)
 
 fn literal(end, value, minus)
     if minus
+// @wasm
         scalar(constant(value))
+//|        scalar_literal(value)
+// @end-wasm
     else
+// @wasm
         scalar(constant(0 - value))
+//|        scalar_literal(0-value)
+// @end-wasm
 
 fn scalar(position)
     0
@@ -753,7 +790,10 @@ fn name_atom(pos, depth)
 fn call(pos, depth, start)
     let code = keyword(pos)
     if (code == 1819242338) + (code == 7630441)
+// @wasm
         unproven(cast(code,depth))
+//|        range_clear(unproven(cast(code,depth)))
+// @end-wasm
     else
         let kind = struct_kind(pos)
         if kind
@@ -787,7 +827,10 @@ fn slot_call(pos,depth,start,code)
             if store
                 let value = require(expression(1,depth + 1) == 0,8)
                 let end = expect(41)
+// @wasm
                 unproven(scalar(fixed_slot(index,1)))
+//|                range_clear(unproven(scalar(fixed_slot(index,1))))
+// @end-wasm
             else
                 scalar(fixed_slot(index,0))
     else
@@ -823,6 +866,9 @@ fn generic_call(pos,depth,code)
     let origin = call_origin(pos)
     let signature = arguments(depth,1,0,origin,0)
     let end = expect(41)
+// @wasm
+//|    let reset = range_clear(0)
+// @end-wasm
     let builtin = view_op(code)
     if builtin
         typed_view(builtin, signature)
@@ -937,7 +983,13 @@ fn binding(width, unused)
     else
         let start = get(1)
         let value = initializer(width)
+// @wasm
+//|        let fact = get(115)
+// @end-wasm
         let local = bind(pos, value)
+// @wasm
+//|        let proven = range_slot_write(local,fact*(value==0))
+// @end-wasm
         let fresh = (char(start)==91)+(keyword(start)==7499622)+move_start(start)
         let source = put(87+local,get(111)+2*(value==2)*fresh)
         let saved = bind_value(local)
@@ -1281,7 +1333,10 @@ fn initializer(width)
         move_value(width)
     else
         if keyword(get(1)) == 7499622
+// @wasm
             initialized(unproven(loop(width, identifier(get(1)))))
+//|            range_clear(initialized(unproven(loop(width, identifier(get(1))))))
+// @end-wasm
         else
             initialized(expression(1, 0))
 
@@ -1346,6 +1401,9 @@ fn bind_accumulator(pos)
 fn hide_slot(count)
     let hidden = put(16 + count, get(0))
     let clear = put(88+count,0)
+// @wasm
+//|    let bound = range_slot_clear(count+1)
+// @end-wasm
     put(7, count + 1)
 
 fn numeric_atom(start)
@@ -1371,7 +1429,10 @@ fn hex_literal(pos, value, width)
     if part < 0
         let valid = require(width > 0, 10)
         let next = put(1, skip(pos))
+// @wasm
         scalar(constant(value))
+//|        scalar_literal(value)
+// @end-wasm
     else
         let fits = require((width < 16) * (value < 576460752303423488), 10)
         hex_literal(pos + 1, value * 16 + part, width + 1)

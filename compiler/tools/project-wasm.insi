@@ -1,0 +1,65 @@
+// Select the explicitly marked WASM frontend lines, leaving native lines
+// untouched in the canonical source. Reject malformed regions before output.
+fn marker(data: [byte], start, end, text: [byte])
+    same8(slice(data,start,end-start),text,0)
+
+fn prefix(data: [byte], start, end)
+    if end-start < 3
+        0
+    else
+        same8(slice(data,start,3),"//|",0)
+
+fn line_end(data: [byte], start, end)
+    if end>start && at(data,end-1)==13
+        end-1
+    else
+        end
+
+fn pack(next,out,active)
+    next*2097152+out*2+active
+
+fn selected_line(data: [byte], start, n, out, active)
+    let lf = find8(data,start,n,10)
+    let next = lf+(lf<n)
+    let end = line_end(data,start,lf)
+    if marker(data,start,end,"// @wasm")
+        if active
+            fail "nested WASM source region"
+        else
+            pack(next,out,1)
+    else
+        if marker(data,start,end,"// @end-wasm")
+            if active
+                pack(next,out,0)
+            else
+                fail "unmatched WASM source region end"
+        else
+            projected_line(data,start,end,next,out,active)
+
+fn projected_line(data: [byte], start, end, next, out, active)
+    let replacement = prefix(data,start,end)
+    if active
+        if replacement
+            pack(next,copy8(out,slice(data,start+3,next-start-3)),1)
+        else
+            pack(next,out,1)
+    else
+        if replacement
+            fail "WASM replacement outside source region"
+        else
+            pack(next,copy8(out,slice(data,start,next-start)),0)
+
+fn select_next(data: [byte], i, state)
+    if state/2097152==i
+        selected_line(data,i,len(data),state%2097152/2,state%2)
+    else
+        state
+
+fn main(n)
+    let data = bytes(0,n)
+    let state = for i in 0..n with cursor=0
+        select_next(data,i,cursor)
+    if state%2
+        fail "unterminated WASM source region"
+    else
+        state%2097152/2

@@ -2,7 +2,11 @@
 
 Combine the [shared frontend](../core.insi) with the
 [WebAssembly backend](wasm.insi) to build a wasm32 command for WASI
-Preview 1. The same compiler accepts its own source and ordinary InsiLang
+Preview 1. The source assembly selects the explicit WASI frontend regions with the
+[bounded projector](../tools/project-wasm.insi) and includes the
+[arithmetic proof unit](wasm-proof.insi). Native source assembly remains
+unchanged. Use the build driver rather than concatenating raw source files.
+The same compiler accepts its own assembled source and ordinary InsiLang
 programs. InsiLang writes the binary module directly, including checked
 integer operations, views, arrays, loops, function calls and I/O.
 

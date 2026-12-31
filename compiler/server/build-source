@@ -26,7 +26,7 @@ if (( portable )); then
 case $target in
     insic-linux-x64) units=(compiler/core.insi compiler/targets/{x64,elf-x64,linux-x64}.insi);;
     insic-arm64) units=(compiler/core.insi compiler/targets/{arm64,elf-arm64,linux-android}.insi);;
-    insic.wasm) units=(compiler/core.insi compiler/targets/wasm.insi);;
+    insic.wasm) units=(compiler/core.insi compiler/targets/{wasm-proof,wasm}.insi);;
     insic.exe) units=(compiler/core.insi compiler/targets/{x64,windows}.insi);;
     libinsi.so) units=(compiler/core.insi compiler/targets/{arm64,android-lib}.insi);;
     insic-macos.o) units=(compiler/core.insi compiler/targets/{arm64,apple,macos}.insi);;
@@ -41,12 +41,16 @@ case $target in
     *) die 'unsupported server target';;
 esac
 fi
+packer_sources=(compiler/tools/{compact,shorten}.insi)
+if [[ $target == insic.wasm && $portable == 1 ]]; then
+    packer_sources+=(compiler/tools/project-wasm.insi)
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 # Bound a private snapshot, not a size check followed by an unbounded reread.
-for unit in "${units[@]}" compiler/tools/{compact,shorten}.insi; do
+for unit in "${units[@]}" "${packer_sources[@]}"; do
     [[ -f $root/$unit && -r $root/$unit ]] || die "missing source: $unit"
     mkdir -p "$work/$(dirname "$unit")"
     head -c 65537 "$root/$unit" > "$work/$unit"
@@ -72,6 +76,12 @@ build_tool() {
     [[ -s $work/$name$suffix ]] || die "compiler produced no packer: $name"
     chmod 700 "$work/$name$suffix"
 }
+if [[ $target == insic.wasm && $portable == 1 ]]; then
+    build_tool project-wasm
+    "$work/project-wasm$suffix" < "$work/compiler/core.insi" > "$work/projected" || die 'WASM source projection failed'
+    (( $(wc -c < "$work/projected") > 0 && $(wc -c < "$work/projected") <= 65536 )) || die 'projected frontend exceeds portable input limit or is empty'
+    mv -- "$work/projected" "$work/compiler/core.insi"
+fi
 build_tool compact
 build_tool shorten
 : > "$work/source.insi"

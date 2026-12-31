@@ -108,7 +108,7 @@ if [[ -n $package ]]; then
     set -- "${resolved[@]}"
 fi
 if [[ $target == wasi ]]; then
-    for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi compiler/core.insi compiler/targets/wasm.insi; do
+    for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten,project-wasm}.insi compiler/core.insi compiler/targets/{wasm,wasm-proof}.insi; do
         mkdir -p "$work/snapshot/$(dirname "$file")"
         cp -- "$root/$file" "$work/snapshot/$file"
     done
@@ -124,7 +124,7 @@ if (( record )); then
         printf 'generic %s\n' "$(digest "$work/generic.insi")"
         if [[ $target == wasi ]]; then
             printf 'core %s\nwasm %s\n' "$(digest "$work/snapshot/compiler/core.insi")" "$(digest "$work/snapshot/compiler/targets/wasm.insi")"
-            for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten}.insi; do
+            for file in compiler/build-source compiler/server/build-source compiler/tools/{compact,shorten,project-wasm}.insi compiler/targets/wasm-proof.insi; do
                 printf 'recipe %s %s\n' "$file" "$(digest "$work/snapshot/$file")"
             done
         fi

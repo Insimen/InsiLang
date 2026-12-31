@@ -1,0 +1,82 @@
+// Conservative scalar arithmetic facts for the projected WASM frontend.
+// Bounds and local facts are compiler-only, never runtime state.
+
+fn scalar_primitive(id)
+    let emitted = builtin_call(id)
+    let cleared = range_clear(0)
+    if id==400
+        scalar(emitted+0*range_bound(255))
+    else
+        scalar(emitted)
+
+fn range_slot_write(index,bound)
+    let valid = require((index>=1)*(index<=23),7)
+    put(6848+index,bound)
+
+fn range_slot_clear(index)
+    range_slot_write(index,0)
+
+fn range_slot_read(index)
+    let valid = require((index>=1)*(index<=23),7)
+    let exact = put(116,0)
+    put(115,get(6848+index))
+
+fn range_clear(n)
+    n+0*put(115,0)+0*put(116,0)
+
+fn range_bound(bound)
+    let in_range = (bound>=0)*(bound<=2147483647)
+    put(115,(bound+1)*in_range)
+
+fn range_literal(value)
+    let recorded = put(117,value)
+    let exact = put(116,1)
+    if (value>=-2147483647)*(value<=2147483647)
+        range_bound(value-2*value*(value<0))
+    else
+        put(115,0)
+
+fn range_integer(kind)
+    if kind==0
+        kind
+    else
+        range_clear(kind)
+
+fn range_arithmetic(op,kind,rank,left)
+    let right = get(115)
+    let exact = get(116)
+    let value = get(117)
+    let clear = range_clear(0)
+    if (kind==0)*(rank>=3)
+        if left*right*((op==43)+(op==45)+(op==42))
+            range_binary_bound(op,left-1,right-1)
+        else
+            range_other_bound(op,exact,value,left)
+    else
+        0
+
+fn range_binary_bound(op,left,right)
+    if op==42
+        1+0*range_bound(left*right)
+    else
+        1+0*range_bound(left+right)
+
+fn range_other_bound(op,exact,value,left)
+    if exact*(value!=0)
+        if op==37
+            if (value>=-2147483648)*(value<=2147483648)
+                0*range_bound(value-2*value*(value<0)-1)
+            else
+                0
+        else
+            if op==47
+                0*put(115,left)
+            else
+                0
+    else
+        0
+
+fn scalar_literal(value)
+    let emitted = constant(value)
+    let proof = range_literal(value)
+    scalar(emitted)
