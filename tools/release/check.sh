@@ -67,6 +67,33 @@ match_digest "$host" "$work/seed"
 chmod 700 "$work/seed"
 targets=(insic-linux-x64 insic-arm64 insic.wasm insic.exe libinsi.so insic-macos.o insic-ios.o)
 printf 'OK\n' > "$work/expected.stdout"
+# Verify each separate WASI runtime invocation starts with clean guest state.
+insi_verify_guest_isolation() (
+    set -euo pipefail
+    export LC_ALL=C NODE_NO_WARNINGS=1
+    umask 077
+    local root=$1 runner=$2 wasm=$3
+    local tmp
+    tmp=$(mktemp -d)
+    trap 'rm -rf -- "$tmp"' EXIT
+    "$runner" "$wasm" < "$root/compiler/tests/wasi-guest-isolation.insi" > "$tmp/guest.wasm" 2> "$tmp/compile-err"
+    [[ -s "$tmp/guest.wasm" && ! -s "$tmp/compile-err" ]]
+    local value rc
+    for value in A '' B '' C; do
+        printf '%s' "$value" > "$tmp/input"
+        rc=0
+        "$runner" "$tmp/guest.wasm" < "$tmp/input" > "$tmp/stdout" 2> "$tmp/stderr" || rc=$?
+        if [[ -n $value ]]; then
+            [[ $rc == 0 && ! -s "$tmp/stderr" ]]
+            cmp "$tmp/stdout" "$tmp/input"
+        else
+            [[ $rc == 2 && ! -s "$tmp/stdout" ]]
+            printf 'Expected failure.\n' | cmp - "$tmp/stderr"
+        fi
+    done
+    printf '%s\n' 'PASS: each direct WASI guest starts fresh; exact status/stdout/stderr.'
+)
+
 for target in "${targets[@]}"; do
     "$root/compiler/build-source" "$target" "$work/seed" > "$work/unit"
     # Each compiler below runs on this host and emits its chosen target.
@@ -159,12 +186,10 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tests/test-local-move.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-owned-results.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-verified-borrow.sh" "$runner" "$work/bundle/$target"
-        if [[ ${INSI_TEST_WASI_BATCH:-1} == 1 ]] && command -v node >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
-            python3 "$root/compiler/tests/test-wasi-batch-isolation.py" "$runner" "$work/bundle/$target"
-        fi
-        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-websocket.sh" "$runner" "$work/bundle/$target"
-        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-websocket-handshake.sh" "$runner" "$work/bundle/$target"
-        INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-websocket-upgrade.sh" "$runner" "$work/bundle/$target"
+        insi_verify_guest_isolation "$root" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-websocket.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-websocket-handshake.sh" "$runner" "$work/bundle/$target"
+        bash "$root/compiler/tests/test-websocket-upgrade.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-frame.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-lsp-position.sh" "$runner" "$work/bundle/$target"
         bash "$root/compiler/tests/test-csv.sh" "$runner" "$work/bundle/$target"
