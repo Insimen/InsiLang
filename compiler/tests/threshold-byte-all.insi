@@ -1,0 +1,12 @@
+fn threshold_test_emit(source: [byte],cut,inclusive,out)
+    let status=threshold_bytes(source,0,len(source),cut,inclusive,0)
+    if status!=1
+        fail "Threshold all byte values."
+    else
+        let a=write_byte(write_int(out,get(0)),9)
+        write_lf(write_int(a,get(1)))
+
+fn main(n)
+    let source=bytes(0,n)
+    for cut in 0..256 with out=0
+        threshold_test_emit(source,cut,1,threshold_test_emit(source,cut,0,out))

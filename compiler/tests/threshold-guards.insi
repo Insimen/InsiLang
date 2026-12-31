@@ -1,0 +1,19 @@
+fn main(n)
+    let source=bytes(0,n)
+    let values=[-2147483648,1,2147483647]
+    let a=put(65534,123)
+    let b=put(65535,-456)
+    let c=threshold_bytes(source,0,n,-1,1,65534)
+    let d=threshold_bytes(source,0,n,256,1,65534)
+    let e=threshold_bytes(source,-1,n,0,1,65534)
+    let f=threshold_bytes(source,0,n,0,1,-1)
+    let g=threshold_bytes(source,0,n,0,1,65535)
+    let h=threshold_ints(values,0,3,0,-1,65534)
+    let i=threshold_ints(values,0,3,0,1,-1)
+    let j=threshold_ints(values,0,3,0,1,65535)
+    let k=threshold_ints(values,-1,3,0,1,65534)
+    let l=threshold_ints(values,0,4,0,1,65534)
+    if (c==-1)*(d==-1)*(e==-1)*(f==-1)*(g==-1)*(h==-1)*(i==-1)*(j==-1)*(k==-1)*(l==-1)*(get(65534)==123)*(get(65535)==-456)
+        1+0*send(0,65)
+    else
+        fail "Threshold argument guards."
