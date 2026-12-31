@@ -1,0 +1,49 @@
+fn test_mask(actual,expected)
+    if actual == expected
+        1
+    else
+        fail "Unexpected dependency impact mask."
+
+fn test_good(unused)
+    let deps = [2,0,1,4]
+    let order = [1,0,2,3]
+    let a = test_mask(dependency_impact_mask(deps,order,0),0)
+    let b = test_mask(dependency_impact_mask(deps,order,2),15)
+    let c = test_mask(dependency_impact_mask(deps,order,1),13)
+    let d = test_mask(dependency_impact_mask(deps,order,8),8)
+    let e = test_mask(dependency_impact_mask([0],[0],1),1)
+    let f = test_mask(at(deps,0)+at(deps,1)+at(deps,2)+at(deps,3),7)
+    let g = test_mask(at(order,0)+at(order,1)+at(order,2)+at(order,3),6)
+    a+b+c+d+e+f+g
+
+fn test_invalid(mode)
+    if mode == 1
+        dependency_impact_mask([0],[0],-1)
+    else
+        if mode == 2
+            dependency_impact_mask([0],[0],2)
+        else
+            if mode == 3
+                dependency_impact_mask([-1],[0],0)
+            else
+                if mode == 4
+                    dependency_impact_mask([0,0],[0],0)
+                else
+                    if mode == 5
+                        dependency_impact_mask([0],[1],0)
+                    else
+                        if mode == 6
+                            let oversized = for i in 0..17
+                                0
+                            dependency_impact_mask(oversized,oversized,0)
+                        else
+                            let empty = for i in 0..0
+                                0
+                            dependency_impact_mask(empty,empty,0)
+
+fn main(n)
+    let mode = read(0)-48
+    if mode
+        write_lf(write_int(0,test_invalid(mode)))
+    else
+        write_lf(write_int(0,test_good(0)))

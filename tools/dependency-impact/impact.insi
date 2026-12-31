@@ -1,0 +1,151 @@
+// Read a changed-name list followed by the graph planner's internal report.
+// Scratch slots: 16..31 changed names, 32..47 order, 48..63 module names,
+// 64..79 dependencies. All views refer to the input; no filesystem.
+fn di_fail(unused)
+    fail "Invalid dependency impact records."
+
+fn di_line(p,n)
+    if p >= n
+        di_fail(0)
+    else
+        let end = find8(bytes(0,n),p,n,10)
+        if end == n
+            di_fail(0)
+        else
+            end
+
+fn di_digit(byte, value)
+    if (value < 0) + (byte < 48) + (byte > 57)
+        -1
+    else
+        value * 10 + byte - 48
+
+fn di_uint(p,end)
+    if (p >= end) + (end-p > 5)
+        di_fail(0)
+    else
+        if (end-p > 1) * (read(p) == 48)
+            di_fail(0)
+        else
+            let value = for i in p..end with total = 0
+                di_digit(read(i),total)
+            if (value < 0) + (value > 65535)
+                di_fail(0)
+            else
+                value
+
+fn di_head(byte)
+    (byte == 95) + (byte >= 65) * (byte <= 90) + (byte >= 97) * (byte <= 122)
+
+fn di_word(byte)
+    di_head(byte) + (byte >= 48) * (byte <= 57)
+
+fn di_name(p,end)
+    if (end <= p) + (end-p > 48)
+        di_fail(0)
+    else
+        if di_head(read(p)) == 0
+            di_fail(0)
+        else
+            let valid = for i in p..end with ok = 1
+                ok * di_word(read(i))
+            if valid == 0
+                di_fail(0)
+            else
+                p * 64 + end-p
+
+fn di_view(key) -> [byte]
+    bytes(key / 64,key % 64)
+
+fn di_duplicate(base,count,key)
+    for i in 0..count with found = 0
+        found + same8(di_view(get(base+i)),di_view(key),0)
+
+fn di_changed_rows(p,n,i,count)
+    if i == count
+        p
+    else
+        let end = di_line(p,n)
+        let key = di_name(p,end)
+        if di_duplicate(16,i,key)
+            di_fail(0)
+        else
+            let saved = put(16+i,key)
+            di_changed_rows(end+1,n,i+1,count)
+
+fn di_order(p,n,i,count)
+    if i == count
+        p
+    else
+        let end = di_line(p,n)
+        let index = di_uint(p,end)
+        if index >= count
+            di_fail(0)
+        else
+            let saved = put(32+i,index)
+            di_order(end+1,n,i+1,count)
+
+fn di_modules(p,n,i,count)
+    if i == count
+        if p == n
+            p
+        else
+            di_fail(0)
+    else
+        let end = di_line(p,n)
+        let split = find8(bytes(0,n),p,end,32)
+        let key = di_name(p,split)
+        let app = same8(di_view(key),"app",0)
+        if di_duplicate(48,i,key) + (app != (i == count-1))
+            di_fail(0)
+        else
+            let mask = di_uint(split+1,end)
+            let name = put(48+i,key)
+            let saved = put(64+i,mask)
+            di_modules(end+1,n,i+1,count)
+
+fn di_find(key,index,count)
+    if index == count
+        di_fail(0)
+    else
+        if same8(di_view(key),di_view(get(48+index)),0)
+            index
+        else
+            di_find(key,index+1,count)
+
+fn di_emit(rank,mask,out)
+    let index = get(32+rank)
+    if impact_contains(mask,impact_bit(index))
+        write_lf(write_bytes(out,di_view(get(48+index))))
+    else
+        out
+
+fn di_run(p,n,changed_count)
+    let end = di_line(p,n)
+    let count = di_uint(p,end)
+    if (count < 1) + (count > 16) + (changed_count > count)
+        di_fail(0)
+    else
+        let first = di_order(end+1,n,0,count)
+        let checked = di_modules(first,n,0,count)
+        let dependencies = for i in 0..count
+            get(64+i)
+        let order = for i in 0..count
+            get(32+i)
+        let changed = for i in 0..changed_count with mask = 0
+            mask + impact_bit(di_find(get(16+i),0,count))
+        let affected = dependency_impact_mask(dependencies,order,changed)
+        for rank in 0..count with out = 0
+            di_emit(rank,affected,out)
+
+fn main(n)
+    if (n < 1) + (n > 2048)
+        di_fail(0)
+    else
+        let end = di_line(0,n)
+        let changed_count = di_uint(0,end)
+        if changed_count > 16
+            di_fail(0)
+        else
+            let first = di_changed_rows(end+1,n,0,changed_count)
+            di_run(first,n,changed_count)
