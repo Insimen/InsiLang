@@ -670,12 +670,12 @@ string through at most 4,097 bytes, and never returns an address or a
 reference. An argument-free program keeps its existing entry and binary
 layout.
 
-This facility is currently Linux x86-64 portable only; other targets
-reject those primitive calls during compilation. In particular, WASI
-argument access requires adding `args_sizes_get` and `args_get` to the
-target-specific import table. The existing argument-free WASI import and
-function-index layout must remain unchanged. The pinned portable v22 seed
-includes the Linux x86-64 implementation; other targets still refuse it.
+Linux x86-64 and the portable [WASI backend](targets/wasm.md#process-arguments)
+now support these calls. WASI validates the whole admitted argument vector
+before stdin, with demand-grown isolated argument storage; native checks
+accessed strings on demand. Other native targets still reject these calls.
+Argument-free WASI modules retain their existing import and function-index
+layout.
 
 The initial stack address is not an ordinary scalar slot. The input
 reader can touch only 0x600000 through the oversize-detection byte

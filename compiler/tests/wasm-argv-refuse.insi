@@ -1,0 +1,20 @@
+// Every invalid argument operation must withhold prior buffered output.
+fn main(n)
+    let buffered=send(0,65)
+    let mode=read(0)
+    if mode==0
+        argc(1)
+    else
+        if mode==1
+            arglen(-1)
+        else
+            if mode==2
+                arglen(argc(0))
+            else
+                if mode==3
+                    argchr(0,-1)
+                else
+                    if mode==4
+                        argchr(0,arglen(0))
+                    else
+                        argchr(argc(0),0)

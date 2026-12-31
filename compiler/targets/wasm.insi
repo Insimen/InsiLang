@@ -2,8 +2,9 @@
 // 12..15 hold the function type table, main call, function index and body.
 // 112..113 hold the code section offset and reserved type count.
 // 120..123 hold padded input-base immediates, patched after the literal pool.
-// Reference numbers 0..2 are imports, 3..21 runtime and 22+ user functions
-// interleaved with their optional byte kernels.
+// Reference numbers 0..2 are ordinary imports, 3..21 runtime and 22+ user
+// functions interleaved with optional byte kernels. Argument-enabled modules
+// add imports 3..4, shift runtime by two and append three argument helpers.
 
 fn wasm_lane(value)
     let a = low(value)
@@ -57,22 +58,46 @@ fn wasm_import(name_bytes: [byte], kind)
     let field = wasm_string(name_bytes)
     two(0, kind)
 
+fn av(n)
+    get(118)
+
+fn avs(n)
+    2*av(n)
+
+fn avtypes(n)
+    if av(n)
+        wasm_ops([96,2,127,127,1,127])
+    else
+        get(2)
+
+fn avimports(n)
+    if av(n)
+        let a=wasm_import("args_sizes_get",11)
+        wasm_import("args_get",11)
+    else
+        get(2)
+
 fn wasm_header(n)
     let magic = four(0, 97, 115, 109)
     let version = emit(1, 4)
     let types = wasm_section(1)
-    let count = byte(11)
+    let count = byte(11+av(n))
     let io = four(96, 4, 127, 127)
     let result_type = four(127, 127, 1, 127)
     let exit_type = four(96, 1, 127, 0)
     let start_type = three(96, 0, 0)
     let scalar_types = wasm_types(1)
+    let extra = avtypes(n)
     let done = wasm_close(types)
+    avheader2(n)
+
+fn avheader2(n)
     let imports = wasm_section(2)
-    let lanes = byte(3)
+    let lanes = byte(3+avs(n))
     let reader = wasm_import("fd_read", 0)
     let writer = wasm_import("fd_write", 0)
     let exit = wasm_import("proc_exit", 1)
+    let extra_import = avimports(n)
     wasm_close(imports)
 
 fn wasm_global(initial)
@@ -83,15 +108,24 @@ fn wasm_global(initial)
 fn wasm_exports(n)
     let memory = four(5, 4, 1, 1)
     let initial = 1+(get(11)+16>65536)
-    let pages = two(initial,33)
+    let pages = two(initial,33+8*av(n))
     let globals = wasm_section(6)
-    let count = byte(4)
+    let count = byte(4+3*av(n))
     let input = wasm_global(0)
     let arena = wasm_global(1703952)
     let fuel = wasm_global(67108864)
     let output = wasm_global(0)
+    let more = avglobals(n)
     let close = wasm_close(globals)
     wasm_export_names(n)
+
+fn avglobals(n)
+    if av(n)
+        let a=wasm_global(0)
+        let b=wasm_global(0)
+        wasm_global(0)
+    else
+        get(2)
 
 fn wasm_export_names(n)
     let exports = wasm_section(7)
@@ -99,7 +133,7 @@ fn wasm_export_names(n)
     let mem = wasm_string("memory")
     let data = two(2, 0)
     let entry = wasm_string("_start")
-    let cmd = two(0, 3)
+    let cmd = two(0, 3+avs(n))
     wasm_close(exports)
 
 fn wasm_preamble(count)
@@ -124,7 +158,14 @@ fn wasm_table(n)
     let lengths_and_access = four(3, 3, 4, 4)
     let alloc_add_sub_mul = four(3, 4, 4, 4)
     let div_and_dot = three(4, 4, 3)
+    let extra = avtable(n)
     wasm_table_end(n)
+
+fn avtable(n)
+    if av(n)
+        three(2,3,4)
+    else
+        get(2)
 
 // A valid function declaration starts at column zero after LF (or at byte 0).
 // Count before emission, so the code does not need a fixed-size prefix.
@@ -148,7 +189,7 @@ fn wasm_table_end(n)
         wasm_count_function(i, count)
     // 19 runtime bodies and at most five lazily emitted byte kernels.
     let bounded = declared - (declared - 512) * (declared > 512)
-    let reserve = put(113, bounded + 24)
+    let reserve = put(113, bounded + 24+3*av(n))
     let pos = put(2, get(12) + reserve)
     // The fixed export layout determines the exact safe header end.
     let exports = wasm_exports(n)
@@ -206,10 +247,11 @@ fn wasm_input_patch(slot)
 
 fn wasm_input_base(slot)
     let op = byte(66)
-    wasm_input_patch(slot)
+    let site=wasm_input_patch(slot)
+    avadd(site)
 
 fn wasm_start(n)
-    let header = wasm_begin(5)
+    let header = wasm_begin(5)+0*avbegin(n)
     let repeat = two(3,64)
     let base = wasm_input_base(120)
     let offset = four(35,0,124,34)
@@ -259,7 +301,7 @@ fn wasm_run(n)
     let reserve = emit(0,3)
     let stdout = constant(1)
     let start = two(35,3)
-    let write = three(16,4,26)
+    let write = three(16,4+avs(0),26)
     function_end(n)
 
 fn wasm_drain(n)
@@ -295,7 +337,8 @@ fn wasm_read(n)
     let head = wasm_begin(0)
     let length = four(32, 0, 35, 0)
     let bounds = wasm_guard(byte(90))
-    let index = three(32, 0, 167)
+    let pos = avadd(wasm_arg(0))
+    let index = byte(167)
     let load = two(49, 0)
     let offset = wasm_input_patch(121)
     function_end(n)
@@ -305,10 +348,11 @@ fn wasm_scratch(n)
     let limit = wasm_max(0, 65535)
     let address = wasm_arg(0)
     let shift = three(66, 3, 134)
-    let bound = constant(1179672)
+    let bound = avadd(constant(1179672))
     let ensure = wasm_ensure_value(byte(124))
     let index = three(32, 0, 167)
-    three(65, 3, 116)
+    let offset = three(65, 3, 116)
+    avadd32(offset)
 
 fn wasm_io(n)
     let read = wasm_read(n)
@@ -344,7 +388,7 @@ fn wasm_error(n)
     let error = wasm_begin(0)
     let count_fd = four(32, 0, 66, 2)
     let start = two(35,3)
-    let write = three(16, 4, 26)
+    let write = three(16, 4+avs(0), 26)
     let stop = wasm_abort(write)
     function_end(n)
 
@@ -373,7 +417,7 @@ fn wasm_lengths(n)
 fn wasm_at(n)
     let head = wasm_begin(0)
     let pair = four(32, 1, 32, 0)
-    let len = two(16, 11)
+    let len = two(16, 11+avs(0))
     let valid = wasm_guard(byte(90))
     let ptr = four(32, 0, 66, 32)
     let offset = four(136, 32, 1, 124)
@@ -381,7 +425,7 @@ fn wasm_at(n)
     let done = function_end(n)
     let next = wasm_begin(0)
     let args = four(32, 1, 32, 0)
-    let count = two(16, 12)
+    let count = two(16, 12+avs(0))
     let check = wasm_guard(byte(90))
     let index = four(32, 0, 32, 1)
     let add = four(66, 3, 134, 124)
@@ -396,7 +440,7 @@ fn wasm_alloc(n)
     let scale = four(124, 66, 3, 134)
     let step = three(124, 36, 1)
     let next = two(35, 1)
-    let limit = constant(2097168)
+    let limit = avadd(constant(2097168))
     let check = wasm_guard(byte(86))
     let ensure = wasm_ensure_value(two(35, 1))
     let addr = three(32, 1, 167)
@@ -446,11 +490,13 @@ fn wasm_div(n)
 
 // Ensure an exclusive byte endpoint fits in the bounded linear memory.
 fn wasm_ensure_value(n)
-    three(16, 21, 26)
+    three(16, 21+avs(0), 26)
 
 fn wasm_ensure(n)
     let head = wasm_begin(1)
-    let bound = wasm_max(0, 2097168)
+    let addr = wasm_arg(0)
+    let max = avadd(constant(2097168))
+    let bound = wasm_guard(byte(86))
     let end = wasm_arg(0)
     let round = constant(65535)
     let pages = four(124, 66, 16, 136)
@@ -465,6 +511,7 @@ fn wasm_ensure(n)
     function_end(n)
 
 fn origin(n)
+    let feature=put(118,avscan(n))
     let header = wasm_header(n)
     let table = wasm_table(n)
     let start = wasm_start(n)
@@ -483,7 +530,8 @@ fn origin(n)
 
 fn wasm_origin_end(n)
     let grow = wasm_ensure(n)
-    let next = put(14, 22)
+    let helpers = avhelpers(n)
+    let next = put(14, 22+avs(n)+3*av(n))
     get(2)
 
 fn push_value(kind)
@@ -504,8 +552,9 @@ fn bind_value(index)
     two(33, index - 1)
 
 fn wasm_type(ordinal, kind)
-    let safe = require((ordinal >= 3) * (ordinal - 3 < get(113)), 7)
-    send(get(12) + ordinal - 3, kind)
+    let i = ordinal-3-avs(0)
+    let safe = require((i >= 0) * (i < get(113)), 7)
+    send(get(12) + i, kind)
 
 fn function_start(slot, signature)
     let arity = signature / 281474976710656
@@ -528,16 +577,17 @@ fn patch_call_at(site, address)
     wasm_patch(site, address)
 
 fn fixed_slot(index, store)
-    let grow = wasm_ensure_value(constant(1179672 + index * 8))
+    let grow = wasm_ensure_value(avadd(constant(1179672 + index * 8)))
     if store
         let used = wasm_use(27)
         let saved = two(33,26)
-        let zero = two(65,0)
+        let zero = avbase32(0)
         let value = four(32,26,55,3)
         let offset = wasm_leb(1179664 + index * 8)
         wasm_arg(26)
     else
-        let load = four(65,0,41,3)
+        let base = avbase32(0)
+        let load = two(41,3)
         wasm_leb(1179664 + index * 8)
 
 fn builtin_call(id)
@@ -545,32 +595,35 @@ fn builtin_call(id)
         // Drop evaluated scalar; return committed memory pages as an i64.
         four(26,63,0,173)
     else
-        wasm_builtin_ordinary(id)
+        if id>=602
+            avcall(id)
+        else
+            wasm_builtin_ordinary(id)
 
 fn wasm_builtin_ordinary(id)
     if id == 400
-        two(16, 5)
+        two(16, 5+avs(0))
     else
         if id == 418
-            two(16, 6)
+            two(16, 6+avs(0))
         else
             if id == 448
-                two(16, 7)
+                two(16, 7+avs(0))
             else
                 if id == 480
-                    two(16, 8)
+                    two(16, 8+avs(0))
                 else
-                    two(16, 9)
+                    two(16, 9+avs(0))
 
 fn view_call(op, kind)
     if op == 1
-        two(16, 10)
+        two(16, 10+avs(0))
     else
         if (op == 2) * (kind == 1)
             // The low u32 of a byte view already holds its length.
             two(167, 173)
         else
-            two(16, 6 + 2 * op + kind)
+            two(16, 6 + 2 * op + kind+avs(0))
 
 fn wasm_payload_lane(offset)
     let base = wasm_arg(23)
@@ -623,9 +676,9 @@ fn slice_call(op)
     let args = four(33, 29, 33, 28)
     let base = two(33, 27)
     let pair = four(32, 28, 32, 27)
-    let valid = wasm_guard(three(16, 11, 86))
+    let valid = wasm_guard(three(16, 11+avs(0), 86))
     let next = four(32, 29, 32, 27)
-    let size = four(16, 11, 32, 28)
+    let size = four(16, 11+avs(0), 32, 28)
     let fits = wasm_guard(two(125, 86))
     let addr = four(32, 27, 66, 32)
     let start = four(136, 32, 28, 124)
@@ -640,16 +693,16 @@ fn binary(op)
 
 fn wasm_checked_binary(op)
     if op == 43
-        two(16, 16)
+        two(16, 16+avs(0))
     else
         if op == 45
-            two(16, 17)
+            two(16, 17+avs(0))
         else
             if op == 42
-                two(16, 18)
+                two(16, 18+avs(0))
             else
                 if op == 47
-                    two(16, 19)
+                    two(16, 19+avs(0))
                 else
                     if op == 37
                         let used = wasm_use(27)
@@ -707,7 +760,7 @@ fn reject_value(start, length)
     let count = constant(length + 1)
     let fd = constant(2)
     let pointer = constant(addr)
-    let write = three(16, 4, 26)
+    let write = three(16, 4+avs(0), 26)
     wasm_abort(write)
 
 fn wasm_span(record)
@@ -738,9 +791,10 @@ fn finish(size, entry)
     let base = 16+get(11)
     let patched = for i in 120..124 with last=0
         wasm_patch_input(get(i),base,size)
+    let ap=avpatch(size,base)
     let calls = wasm_patch(get(13), entry)
     let length = wasm_close(get(112) + 4)
-    let types = wasm_preamble(get(14) - 3)
+    let types = wasm_preamble(get(14) - 3-avs(0))
     let cursor = put(2, size)
     let data = wasm_section(11)
     let active = two(1, 0)
@@ -754,7 +808,7 @@ fn finish(size, entry)
 fn array_value(count)
     let used = wasm_use(25)
     let n = constant(count)
-    let allocate = four(16, 15, 33, 23)
+    let allocate = four(16, 15+avs(0), 33, 23)
     let lanes = for i in 0..count with last = allocate
         wasm_lane_store(count - i)
     wasm_arg(23)
@@ -783,7 +837,7 @@ fn wasm_loop_init(base, fold)
         let zero = four(66, 0, 33, 25)
         let stop = load_value(base + 1)
         let begin = load_value(base)
-        let allocate = three(125, 16, 15)
+        let allocate = three(125, 16, 15+avs(0))
         bind_value(base + 2)
 
 fn loop_start(base, fold)
@@ -821,9 +875,9 @@ fn wasm_dot_load(index)
 
 fn wasm_dot(n)
     let head = wasm_begin(2)
-    let first = four(32, 0, 16, 11)
+    let first = four(32, 0, 16, 11+avs(0))
     let length = two(34, 2)
-    let second = four(32, 1, 16, 11)
+    let second = four(32, 1, 16, 11+avs(0))
     let valid = wasm_guard(byte(82))
     let block = four(2, 64, 3, 64)
     let empty = three(32, 2, 80)
@@ -842,7 +896,7 @@ fn wasm_dot_sum(n)
     function_end(n)
 
 fn dot8_call(op)
-    two(16, 20)
+    two(16, 20+avs(0))
 
 fn find8_call(op)
     byte_kernel(5)
@@ -1091,4 +1145,166 @@ fn wasm_byte_sum_tail(n)
     let sum = three(124, 33, 3)
     let advance = wasm_step(2, 1)
     let result = wasm_arg(3)
+    function_end(n)
+
+// Only exact call tokens outside comments and strings enable the ABI.
+fn avw(c)
+    letter(c)+digit(c)
+
+fn avtok(i)
+    let k=keyword(i)
+    let id=(k==1667723873)+(k==121381889471073)+(k==125792669889121)
+    if id
+        char(skip(i+4+2*(k!=1667723873)))==40
+    else
+        0
+
+fn avprev(i)
+    if i==0
+        0
+    else
+        avw(char(i-1))
+
+fn avscan1(i,s)
+    let c=char(i)
+    if s==3
+        s
+    else
+        if c==10 || c==13
+            0
+        else
+            if s==1
+                1
+            else
+                if c==34
+                    2*(s==0)
+                else
+                    if s==2
+                        2
+                    else
+                        if c==47 && char(i+1)==47
+                            1
+                        else
+                            if avprev(i)==0 && avw(c)
+                                3*avtok(i)
+                            else
+                                0
+
+fn avscan(n)
+    let s=for i in 0..n with state=0
+        avscan1(i,state)
+    s==3
+
+fn avadd(n)
+    if av(n)
+        three(35,6,124)
+    else
+        get(2)
+
+fn avadd32(n)
+    if av(n)
+        four(35,6,167,106)
+    else
+        get(2)
+
+fn avbase32(n)
+    if av(n)
+        three(35,6,167)
+    else
+        two(65,0)
+
+fn avbegin(n)
+    if av(n)
+        two(16,24)
+    else
+        get(2)
+
+fn avpatch(size,base)
+    if av(0)
+        wasm_patch_input(get(127),base,size)
+    else
+        get(2)
+
+fn avcall(id)
+    if id==602
+        let z=wasm_guard(two(80,69))
+        two(35,4)
+    else
+        two(16,25+(id==604))
+
+fn avhelpers(n)
+    if av(n)
+        let init=avinit(n)
+        let l=avlen(n)
+        avchr(n)
+    else
+        get(2)
+
+fn avinit(n)
+    let head=wasm_begin(8)
+    let sizes=wasm_guard(wasm_ops([65,0,65,4,16,3]))
+    let count=wasm_ops([65,0,53,2,0,34,0,36,4,32,0])
+    let cap=constant(128)
+    let ok=wasm_guard(byte(86))
+    let size=wasm_ops([65,0,53,2,4,34,1])
+    let max=constant(524416)
+    let limit=wasm_guard(byte(86))
+    let min=wasm_guard(fiveav(32,1,32,0,84))
+    let empty=wasm_guard(wasm_ops([32,0,80,32,1,80,69,113]))
+    let op=byte(66)
+    let bp=wasm_input_patch(127)
+    let base=wasm_ops([34,2,36,5])
+    avinit2(n)
+
+fn fiveav(a,b,c,d,e)
+    let p=four(a,b,c,d)
+    byte(e)
+
+fn avinit2(n)
+    // Delta is rounded up to eight bytes; reserve actual table/data only.
+    let delta=wasm_ops([32,0,66,3,134,32,1,124,66,7,124,66,120,131,36,6])
+    let ensure=wasm_ensure_value(wasm_ops([32,2,35,6,124]))
+    let arena=wasm_ops([35,1,35,6,124,36,1])
+    let data=wasm_ops([32,2,32,0,66,3,134,124,34,3,32,1,124,33,4])
+    let call=avget(n)
+    let pos=wasm_ops([32,3,33,6])
+    avvalidate(n)
+
+fn avget(n)
+    // Some conforming hosts reject args_get for an empty argument list.
+    let test=wasm_ops([32,0,80,69,4,64])
+    let call=wasm_guard(wasm_ops([32,2,167,32,3,167,16,4]))
+    byte(11)
+
+fn avvalidate(n)
+    // Local 5 indexes pointers; 6 is expected contiguous pointer; 7 start.
+    let loop=wasm_ops([2,64,3,64,32,5,32,0,81,13,1])
+    let ptr=wasm_ops([32,2,32,5,66,2,134,124,167,53,2,0,32,6])
+    let ok=wasm_guard(byte(82))
+    let start=wasm_ops([32,6,33,7,2,64,3,64])
+    let end=wasm_guard(wasm_ops([32,6,32,4,90]))
+    let ch=wasm_ops([32,6,167,49,0,0,80,13,1])
+    let adv=wasm_ops([32,6,66,1,124,34,6,32,7,125])
+    let cap=constant(4096)
+    let bound=wasm_guard(byte(86))
+    let back=wasm_ops([12,0,11,11])
+    avval2(n)
+
+fn avval2(n)
+    let ptr=wasm_ops([32,2,32,0,32,5,124,66,2,134,124,167])
+    let len=wasm_ops([32,6,32,7,125,62,2,0])
+    let move=wasm_ops([32,6,66,1,124,33,6,32,5,66,1,124,33,5,12,0,11,11])
+    let end=wasm_guard(wasm_ops([32,6,32,4,82]))
+    function_end(n)
+
+fn avlen(n)
+    let head=wasm_begin(0)
+    let valid=wasm_guard(wasm_ops([32,0,35,4,90]))
+    let len=wasm_ops([35,5,35,4,32,0,124,66,2,134,124,167,53,2,0])
+    function_end(n)
+
+fn avchr(n)
+    let head=wasm_begin(0)
+    let valid=wasm_guard(wasm_ops([32,1,32,0,16,25,90]))
+    let b=wasm_ops([35,5,32,0,66,2,134,124,167,53,2,0,32,1,124,167,49,0,0])
     function_end(n)

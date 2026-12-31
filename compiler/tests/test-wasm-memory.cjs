@@ -15,7 +15,7 @@ if (process.argv[2] === "--validate-module") {
 }
 const compiler = new WebAssembly.Module(fs.readFileSync(process.argv[2]));
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "insi-wasm-memory-"));
-function invoke(module, input) {
+function invoke(module, input, args=[]) {
   const base = path.join(temp,"guest");
   fs.writeFileSync(base + ".in", input);
   const stdin = fs.openSync(base + ".in", "r");
@@ -23,7 +23,7 @@ function invoke(module, input) {
   const stderr = fs.openSync(base + ".err", "w");
   try {
     const wasi = new WASI({
-      version: "preview1", args: [], env: {}, stdin, stdout, stderr,
+      version: "preview1", args, env: {}, stdin, stdout, stderr,
       returnOnExit: true,
     });
     const instance = new WebAssembly.Instance(module, wasi.getImportObject());
@@ -39,9 +39,11 @@ function invoke(module, input) {
 // A controlled Preview 1 host verifies every I/O vector against the live
 // memory, and models short reads/writes and EINTR. No network or OS I/O.
 function invokePartial(module,input,options={}) {
-  let instance, pos=0, reads=0, writes=0, exit=0;
+  let instance, pos=0, reads=0, writes=0, exit=0, argCalls=0;
   const stdout=[],stderr=[], chunks=[1,17,1023,8191,4096];
   const stopped={};
+  const argv=(options.argv||[]).map(x=>Buffer.from(x));
+  const argBytes=argv.reduce((sum,x)=>sum+x.length+1,0);
   function io(iovs,count,nbytes) {
     assert.equal(count,1);
     const memory=instance.exports.memory.buffer;
@@ -53,6 +55,33 @@ function invokePartial(module,input,options={}) {
     return {memory,view,start,size};
   }
   const imports={wasi_snapshot_preview1:{
+    args_sizes_get(count,size) {
+      argCalls++;
+      const v=new DataView(instance.exports.memory.buffer);
+      assert.ok(count+4<=v.byteLength && size+4<=v.byteLength);
+      v.setUint32(count,options.argCount??argv.length,true);
+      if(options.argFault==="sizes") return 29;
+      v.setUint32(size,options.argSize??argBytes,true);
+      return 0;
+    },
+    args_get(table,data) {
+      argCalls++;
+      const memory=instance.exports.memory.buffer, v=new DataView(memory);
+      assert.ok(table+argv.length*4<=memory.byteLength && data+argBytes<=memory.byteLength);
+      assert.ok(table+argv.length*8===data);
+      let cursor=data;
+      for(let i=0;i<argv.length;i++){
+        const pointer=options.argFault==="pointer" && i===0?0:
+          options.argFault==="end" && i===0?data+argBytes:
+          options.argFault==="overlap" && i===1?data:cursor;
+        v.setUint32(table+4*i,pointer,true);
+        new Uint8Array(memory,cursor,argv[i].length).set(argv[i]);
+        cursor+=argv[i].length;
+        v.setUint8(cursor++,options.argFault==="nul"?65:0);
+        if(options.argFault==="get") return 29;
+      }
+      return 0;
+    },
     fd_read(fd,iovs,count,nbytes) {
       assert.equal(fd,0);
       const v=io(iovs,count,nbytes);
@@ -85,7 +114,7 @@ function invokePartial(module,input,options={}) {
   try { instance.exports._start(); }
   catch (e) {if (e!==stopped) throw e;}
   return {exit,initial,pages:instance.exports.memory.buffer.byteLength/65536,
-    output:Buffer.concat(stdout),error:Buffer.concat(stderr),reads,writes};
+    output:Buffer.concat(stdout),error:Buffer.concat(stderr),reads,writes,argCalls};
 }
 function compile(src) {
   const r = invoke(compiler, Buffer.from(src));
@@ -180,6 +209,88 @@ function replayOracle() {
   console.log("PASS exact arithmetic/proof:",cases,"and deterministic parser mutations:",accepted,"accepted,",refused,"rejected;",nativeCompiler?"native + WASI":"WASI only");
 }
 
+function argvHostChecks() {
+  const none=Buffer.alloc(0), countMode=Buffer.from([1]);
+  const source=name=>fs.readFileSync(path.join(__dirname,"wasm-argv"+name+".insi"));
+  const mod=compile(source(""));
+  const imports=WebAssembly.Module.imports(mod).map(x=>x.name);
+  assert.deepEqual(imports,["fd_read","fd_write","proc_exit","args_sizes_get","args_get"]);
+  function expected(args,pages,includeZero=true){
+    const fields=[Buffer.from(includeZero?[args.length,pages]:[args.length])];
+    for(const text of args.slice(includeZero?0:1)){
+      const bytes=Buffer.from(text), len=Buffer.alloc(2);
+      len.writeUInt16LE(bytes.length); fields.push(len,bytes);
+    }
+    return Buffer.concat(fields);
+  }
+  for(const args of [[],["program"],["program","","hello","é世界"],["p","x".repeat(4096)]]){
+    const real=invoke(mod,none,args);
+    assert.equal(real.exit,0,real.error.toString());
+    assert.equal(real.initial,1); assert.equal(real.pages,1);
+    assert.deepEqual(real.output,expected(args,1));
+    const controlled=invokePartial(mod,none,{argv:args});
+    assert.equal(controlled.exit,0);assert.equal(controlled.argCalls,args.length?2:1);
+    assert.deepEqual(controlled.output,real.output);
+  }
+  const max=Array(128).fill("x".repeat(4096));
+  const largest=invoke(mod,countMode,max);
+  assert.equal(largest.exit,0);assert.equal(largest.initial,1);assert.equal(largest.pages,9);
+  assert.deepEqual(largest.output,Buffer.from([128,9]));
+  const controlledMax=invokePartial(mod,countMode,{argv:max});
+  assert.equal(controlledMax.exit,0);assert.equal(controlledMax.pages,9);
+  assert.deepEqual(controlledMax.output,largest.output);
+  const isolated=compile(source("-isolate"));
+  const input=Buffer.alloc(65536,90);
+  const output=Buffer.alloc(1048576); Buffer.from([128,90,73,63,120,33,70]).copy(output); output[1048575]=255;
+  for(const r of [invoke(isolated,input,max),invokePartial(isolated,input,{argv:max})]){
+    assert.equal(r.exit,0,r.error.toString());assert.equal(r.initial,1);assert.equal(r.pages,41);
+    assert.deepEqual(r.output,output);assert.equal(r.error.length,0);
+  }
+  for(const args of [Array(129).fill(""),["p","x".repeat(4097)]]){
+    const r=invoke(mod,none,args);assert.equal(r.exit,2);assert.equal(r.output.length,0);
+  }
+  const refusal=compile(source("-refuse"));
+  for(let mode=0;mode<6;mode++){
+    const r=invoke(refusal,Buffer.from([mode]),["p"]);
+    assert.equal(r.exit,2);assert.equal(r.output.length,0);assert.equal(r.error.length,0);
+  }
+  const bad=[{argv:["p"],argCount:129},{argv:["p"],argSize:524417},
+    {argv:["p"],argSize:0},{argv:["p"],argSize:1},{argv:[],argSize:1},{argv:["p"],argFault:"sizes"},
+    {argv:["p"],argFault:"get"},{argv:["p"],argFault:"pointer"},{argv:["p"],argFault:"end"},
+    {argv:["p","q"],argFault:"overlap"},{argv:["p"],argFault:"nul"},{argv:[Buffer.from([112,0,113])]}];
+  for(const options of bad){
+    const r=invokePartial(mod,none,options);
+    assert.equal(r.exit,2,JSON.stringify(options));assert.equal(r.output.length,0);assert.equal(r.reads,0);
+  }
+  const noUseBytes=invoke(compiler,Buffer.from('fn main(n)\n    let argc=7\n    let arglenx=8\n    copy8(0,"argchr(0,0)") // arglen(0)\n'));
+  assert.equal(noUseBytes.exit,0);
+  assert.equal(createHash("sha256").update(noUseBytes.output).digest("hex"),
+    "9bd940a5f1893194545dfc4b49934f096a6f7236db0098d63bcb8b5fc90f27aa");
+  const noUse=new WebAssembly.Module(noUseBytes.output);
+  assert.deepEqual(WebAssembly.Module.imports(noUse).map(x=>x.name),imports.slice(0,3));
+  function checkMaximum(module,max){
+    const wasi=new WASI({version:"preview1",args:[],env:{},returnOnExit:true});
+    const memory=new WebAssembly.Instance(module,wasi.getImportObject()).exports.memory;
+    assert.equal(memory.buffer.byteLength,65536); assert.equal(memory.grow(max-1),1);
+    assert.throws(()=>memory.grow(1),RangeError);
+  }
+  checkMaximum(noUse,33);checkMaximum(mod,41);
+  const parity=compile(source("-native-parity"));
+  const userArgs=["","hello","é世界","x".repeat(4096)];
+  const w=invoke(parity,none,["p",...userArgs]);
+  assert.equal(w.exit,0);assert.deepEqual(w.output,expected(["p",...userArgs],0,false));
+  if(nativeCompiler && process.arch==="x64"){
+    const binary=spawnSync(nativeCompiler,[],{input:source("-native-parity"),timeout:5000});
+    assert.equal(binary.status,0,binary.stderr.toString());
+    const exec=path.join(temp,"argv-native");fs.writeFileSync(exec,binary.stdout,{mode:0o700});
+    const n=spawnSync(exec,userArgs,{input:none,timeout:5000});
+    assert.equal(n.status,w.exit);assert.deepEqual(n.stdout,w.output);assert.deepEqual(n.stderr,w.error);
+  } else {
+    console.log("NOT TESTED HERE: native argv parity (requires Linux x64 compiler).");
+  }
+  console.log("PASS WASI argv: actual Preview1 and controlled host, exact argument bytes, count/length caps, malformed pointers and errno, 1/9/41 pages and unchanged unused 33-page cap.");
+}
+
 try {
   const none = Buffer.alloc(0);
   check("scalar-no-output", fixture("scalar-no-output"), none, none, 1);
@@ -253,6 +364,7 @@ try {
   assert.match(over.error.toString(),/^Insi E7 at byte /);
   console.log("PASS compact prefix, CRLF, all optional kernels, declaration overflow");
   console.log("PASS: demand growth preserves all portable region bounds and zero-filled output.");
+  argvHostChecks();
   replayOracle();
 } finally {
   fs.rmSync(temp, {recursive:true, force:true});
