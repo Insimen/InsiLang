@@ -1,0 +1,25 @@
+module models
+
+export struct Line
+    sku_start: int
+    sku_count: int
+    requested: int
+    available: int
+    price_minor: int
+    next: int
+
+export struct Totals
+    rows: int
+    requested: int
+    filled: int
+    backorder: int
+    ordered_minor: int
+    fillable_minor: int
+
+export struct Failure
+    code: int
+    line: int
+
+export enum Report
+    ok(Totals)
+    err(Failure)

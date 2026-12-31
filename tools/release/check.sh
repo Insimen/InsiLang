@@ -111,6 +111,11 @@ for target in "${targets[@]}"; do
         bash "$root/compiler/tools/test-format" "$work/bundle/$target"
         bash "$root/tools/format/test.sh"
         bash "$root/tools/format/test-package.sh"
+        if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+            bash "$root/tools/order-summary/test.sh"
+        else
+            printf "%s\n" "NOT TESTED HERE: offline order summary native/WASI package suite (Linux x86-64, Python 3 and Node required)."
+        fi
         printf 'RAN %s self-rebuild and native language check\n' "$target"
     elif [[ $target == insic.wasm && -n $runner ]]; then
         "$runner" "$work/bundle/$target" < "$work/unit" > "$work/self.wasm"

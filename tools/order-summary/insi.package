@@ -1,0 +1,6 @@
+format 1
+target linux-x64
+source models.insi
+source summary.insi
+source format.insi
+entry app.insi

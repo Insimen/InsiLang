@@ -1,0 +1,133 @@
+module summary
+use models
+
+enum Result[T,E]
+    ok(T)
+    err(E)
+specialize Result[models.Line,models.Failure]
+
+enum Option[T]
+    some(T)
+    none
+specialize Option[Result[models.Line,models.Failure]]
+
+fn invalid(code,line) -> Result[models.Line,models.Failure]
+    Result[models.Line,models.Failure].err(models.Failure(code,line))
+
+fn sku_char(c)
+    (c>=65 && c<=90) || (c>=48 && c<=57) || c==45 || c==95
+
+fn sku_valid(source: [byte],start,end)
+    if end<=start || end-start>32
+        0
+    else
+        let invalid=for i in start..end with count=0
+            count+(sku_char(at(source,i))==0)
+        int(invalid==0)
+
+fn decimal(source: [byte],start,end,maximum)
+    if end<=start || end-start>10
+        -1
+    else
+        if span8(source,start,end,48,57)!=end
+            -1
+        else
+            let value=for i in start..end with number=0
+                number*10+at(source,i)-48
+            if value>maximum
+                -1
+            else
+                value
+
+fn fields(source: [byte],start,end,next,line) -> Result[models.Line,models.Failure]
+    let first=find8(source,start,end,9)
+    if first==end
+        invalid(10,line)
+    else
+        let second=find8(source,first+1,end,9)
+        if second==end
+            invalid(10,line)
+        else
+            let third=find8(source,second+1,end,9)
+            if third==end || find8(source,third+1,end,9)!=end
+                invalid(10,line)
+            else
+                if sku_valid(source,start,first)==0
+                    invalid(11,line)
+                else
+                    let requested=decimal(source,first+1,second,1000)
+                    let available=decimal(source,second+1,third,1000000)
+                    let price=decimal(source,third+1,end,1000000000)
+                    if requested<1
+                        invalid(12,line)
+                    else
+                        if available<0
+                            invalid(13,line)
+                        else
+                            if price<0
+                                invalid(14,line)
+                            else
+                                Result[models.Line,models.Failure].ok(models.Line(start,first-start,requested,available,price,next))
+
+fn row_end(source: [byte],raw,start)
+    raw-int(raw<len(source) && raw>start && at(source,raw-1)==13)
+
+fn next_line(source: [byte],start,line) -> Option[Result[models.Line,models.Failure]]
+    if start==len(source)
+        Option[Result[models.Line,models.Failure]].none
+    else
+        let raw=find8(source,start,len(source),10)
+        let stop=row_end(source,raw,start)
+        let next=raw+int(raw<len(source))
+        Option[Result[models.Line,models.Failure]].some(fields(source,start,stop,next,line))
+
+// The cache contains only offsets into immutable input: two slots per SKU.
+fn seen(line: models.Line,rows)
+    let key=bytes(line.sku_start,line.sku_count)
+    let count=for i in 0..rows with matches=0
+        matches+same8(key,bytes(get(2*i),get(2*i+1)),0)
+    int(count!=0)
+
+fn remember(line: models.Line,rows)
+    let start=put(2*rows,line.sku_start)
+    put(2*rows+1,line.sku_count)
+
+fn min(a,b)
+    if a<b
+        a
+    else
+        b
+
+fn accumulate(t: models.Totals,line: models.Line) -> models.Totals
+    let filled=min(line.requested,line.available)
+    models.Totals(t.rows+1,t.requested+line.requested,t.filled+filled,t.backorder+line.requested-filled,t.ordered_minor+line.requested*line.price_minor,t.fillable_minor+filled*line.price_minor)
+
+fn walk(source: [byte],start,line,t: models.Totals) -> models.Report
+    if t.rows==128 && start<len(source)
+        models.Report.err(models.Failure(20,line))
+    else
+        match next_line(source,start,line)
+            case none
+                models.Report.ok(t)
+            case some(parsed)
+                match parsed
+                    case err(failure)
+                        models.Report.err(failure)
+                    case ok(item)
+                        if seen(item,t.rows)
+                            models.Report.err(models.Failure(15,line))
+                        else
+                            let saved=remember(item,t.rows)
+                            walk(source,item.next,line+1,accumulate(t,item))
+
+export fn analyze(n) -> models.Report
+    if n>32768
+        models.Report.err(models.Failure(2,0))
+    else
+        let source=bytes(0,n)
+        let raw=find8(source,0,n,10)
+        let stop=row_end(source,raw,0)
+        if same8(bytes(0,stop),"inventory-v1",0)==0
+            models.Report.err(models.Failure(1,1))
+        else
+            walk(source,raw+int(raw<n),2,models.Totals(0,0,0,0,0,0))
