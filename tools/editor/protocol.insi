@@ -75,3 +75,14 @@ fn ed_uri_ok(node)
 
 fn ed_noop(unused)
     write_lf(write_bytes(0, "noop"))
+
+fn ed_id(node)
+    let kind = json_kind(node)
+    if kind == 5
+        len(json_raw(node)) <= 1024
+    else
+        if json_is_integer(node)
+            let value = json_integer(node, -2147483649)
+            (value >= -2147483648) * (value <= 2147483647)
+        else
+            0

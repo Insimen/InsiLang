@@ -9,6 +9,7 @@ from pathlib import Path
 URI = 'file:///synthetic-é😀.insi'
 BAD = 'fn main(n)\n    // é😀\n    missing(0)\n'
 GOOD = 'fn main(n)\n    // é😀\n    0\n'
+TYPES = 'enum Shade\n    Red\nstruct Point\n    x: int\nfn main(n)\n    0 // é😀\n'
 
 
 def raw(value, ascii_only=False):
@@ -36,6 +37,27 @@ def open_doc(text, version):
 def change_doc(text, version, uri=URI, ascii_only=False):
     return request('textDocument/didChange', {'textDocument': {'uri': uri, 'version': version},
         'contentChanges': [{'text': text}]}, ascii_only=ascii_only)
+
+
+def symbol_request(uri=URI, ident=29, ascii_only=False):
+    return request('textDocument/documentSymbol', {'textDocument': {'uri': uri}},
+                   ident, ascii_only)
+
+
+def position(line, column):
+    return {'line': line, 'character': column}
+
+
+def symbol(name, kind, first, name_column, last, last_text):
+    return {'name': name, 'kind': kind,
+            'range': {'start': position(first, 0),
+                      'end': position(last, len(last_text.encode('utf-16-le'))//2)},
+            'selectionRange': {'start': position(first, name_column),
+                               'end': position(first, name_column+len(name))}}
+
+
+def symbol_result(ident, symbols):
+    return {'jsonrpc': '2.0', 'id': ident, 'result': symbols}
 
 
 def initialization(encodings):
@@ -73,13 +95,14 @@ def records(data):
 
 
 def main():
-    if len(sys.argv) not in (4, 5):
-        raise SystemExit('usage: test-lifecycle.py COMPILER REQUEST DIAGNOSTIC [WASI_RUNNER]')
-    compiler, req, diag = sys.argv[1:4]
-    runner = sys.argv[4:] if len(sys.argv) == 5 else []
-    compile_cmd, request_cmd, diag_cmd = runner+[compiler], runner+[req], runner+[diag]
+    if len(sys.argv) not in (5, 6):
+        raise SystemExit('usage: test-lifecycle.py COMPILER REQUEST DIAGNOSTIC SYMBOLS [WASI_RUNNER]')
+    compiler, req, diag, symbols = sys.argv[1:5]
+    runner = sys.argv[5:] if len(sys.argv) == 6 else []
+    compile_cmd, request_cmd, diag_cmd, symbol_cmd = runner+[compiler], runner+[req], runner+[diag], runner+[symbols]
     init_resp = {'jsonrpc': '2.0', 'id': 17, 'result': {'capabilities': {
-        'positionEncoding': 'utf-16', 'textDocumentSync': {'openClose': True, 'change': 1}}}}
+        'positionEncoding': 'utf-16', 'textDocumentSync': {'openClose': True, 'change': 1},
+        'documentSymbolProvider': True}}}
     init = initialization(['utf-8', 'utf-16'])
     def state(message, phase=1, version_plus_one=0, uri=b''):
         return f'{phase}\n{version_plus_one}\n'.encode() + uri+b'\n'+message
@@ -99,6 +122,22 @@ def main():
         assert success(request_cmd,state(change_doc(BAD,stale),1,3,uri_token)) == b'noop\n'
     assert success(request_cmd,state(change_doc(BAD,9,'file:///other.insi'),1,3,uri_token)) == b'noop\n'
     assert success(request_cmd,state(open_doc(BAD,9),1,3,uri_token)) == b'noop\n'
+    # Request routing consumes only the already-open URI and preserves the
+    # exact request ID, including JSON escapes. Other URI or phase cannot
+    # access retained text, even if the URI looks like a real local path.
+    ident = 'outline-é😀\n'
+    query = symbol_request(URI, ident, ascii_only=True)
+    assert success(request_cmd,state(query,1,3,uri_token)) == b'symbols\n'+raw(ident,True)+b'\n'
+    assert success(request_cmd,state(query,1,3,raw(URI,True))) == b'symbols\n'+raw(ident,True)+b'\n'
+    for message, phase, old, code in (
+        (query,1,b'',-32602), (symbol_request('file:///etc/passwd'),1,uri_token,-32602),
+        (query,0,uri_token,-32601), (query,2,uri_token,-32601),
+        (request('textDocument/documentSymbol',{},29),1,uri_token,-32602),
+        (frame(b'{"jsonrpc":"2.0","method":"textDocument/documentSymbol","id":29,"params":{"textDocument":{"uri":"a","uri":"b"}}}'),1,uri_token,-32602),
+    ):
+        result = success(request_cmd,state(message,phase,3,old))
+        assert result.startswith(b'reply\n') and json.loads(result.split(b'\n',1)[1])['error']['code']==code
+
     close = request('textDocument/didClose',{'textDocument':{'uri':URI}},ascii_only=True)
     clear = {'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':URI,'diagnostics':[]}}
     assert success(request_cmd,state(close,1,3,uri_token)) == b'close\n'+raw(clear)
@@ -132,21 +171,107 @@ def main():
     refusal(diag_cmd,diagnostic(BAD,1,2,b'Insi E6 at byte 19: unknown name\n'))  # UTF-8 interior
     refusal(diag_cmd,diagnostic(BAD,1,2,b'Insi E6 at byte 99999: unknown name\n'))
     refusal(diag_cmd,diagnostic(GOOD,2,0,b'unexpected\n'))
-    print('PASS: exact request/diagnostic worker lifecycle, Unicode URI and versions, bounded malformed refusal, real compiler correction.')
+    def outline(text, ident=29):
+        body=text.encode() if isinstance(text,str) else text
+        return json.loads(success(symbol_cmd,raw(ident)+b'\n'+body))
+
+    # Lexical outline of current module grammar, including exact export and
+    # generic declaration forms. Comments, quoted strings, body-local
+    # lookalikes and unsupported aliases are not declarations.
+    lines = [
+        '// fn commented(n)',
+        'module demo',
+        'export enum  Choice[T,E] // é😀',
+        '    Yes(T)',
+        '    No(E)',
+        '    // trailing comment',
+        'export struct Box[T]',
+        '    value: T // e\u0301😀',
+        'fn plain(n)',
+        '    let msg = "fn hidden(n) // enum Fake"',
+        '    fn nested(n)',
+        '    n // é😀',
+        'type Unsupported',
+        'fn bad_name( // )',
+        'fn bad()',
+        'fn if(n)',
+        'fn ' + 'a'*49 + '(n)',
+        'fn é(n)',
+        'fn no_close(n',
+        'fn invalid_generic[U](n)',
+        'enum Extra junk',
+        'struct Empty // header only 😀',
+        '    // only a comment',
+        'export fn identity[T](value: T) -> T',
+        '    value',
+        'fn final_name(n) // final 😀',
+    ]
+    text = '\r\n'.join(lines[:8])+'\r\n'+'\n'.join(lines[8:20])+'\r'+'\n'.join(lines[20:])
+    expect = [
+        symbol('Choice',10,2,13,4,lines[4]),
+        symbol('Box',23,6,14,7,lines[7]),
+        symbol('plain',12,8,3,11,lines[11]),
+        symbol('Empty',23,21,7,21,lines[21]),
+        symbol('identity',12,23,10,24,lines[24]),
+        symbol('final_name',12,25,3,25,lines[25]),
+    ]
+    assert outline(text,ident)==symbol_result(ident,expect)
+    assert outline('')==symbol_result(29,[])
+    assert outline('// fn hidden(n)\n    "enum Fake"\n')==symbol_result(29,[])
+    assert outline(BAD)==symbol_result(29,[symbol('main',12,0,3,2,'    missing(0)')])
+    assert outline(GOOD)==symbol_result(29,[symbol('main',12,0,3,2,'    0')])
+    typed = [symbol('Shade',10,0,5,1,'    Red'),symbol('Point',23,2,7,3,'    x: int'),
+             symbol('main',12,4,3,5,'    0 // é😀')]
+    assert outline(TYPES)==symbol_result(29,typed)
+    typed_compile=invoke(compile_cmd,TYPES.encode())
+    assert typed_compile.returncode==0 and typed_compile.stdout and not typed_compile.stderr
+    invalid_utf=outline(b'fn good(n)\n    0\n\xff')
+    assert invalid_utf['error']['code']==-32602
+    refusal(symbol_cmd,b'null\nfn main(n)\n    0')
+    refusal(symbol_cmd,b'1\n'+b'x'*32769)
+    # Max-length name, maximal response count and an overflow without a
+    # truncated success or partial frame. Output body stays below 49,152.
+    names=[f'function_{i:03d}'+'x'*36 for i in range(180)]
+    assert all(len(name)==48 for name in names)
+    big=''.join(f'fn {name}(n) // 😀\n    0\n' for name in names)
+    large_id='x'*1022
+    many=success(symbol_cmd,raw(large_id)+b'\n'+big.encode())
+    assert len(many)<49152
+    expected=[symbol(name,12,i*2,3,i*2+1,'    0') for i,name in enumerate(names)]
+    assert json.loads(many)==symbol_result(large_id,expected)
+    overflow=outline(big+'fn extra(n)\n    0\n')
+    assert overflow['error']['code']==-32602 and 'result' not in overflow
+    # Maximum input with many linebreaks, malformed rows and UTF-16
+    # boundaries; no quadratic repeated whole-document scans.
+    dense='\n'*32750+'fn z(n)\n    0'
+    assert len(dense.encode())<=32768
+    assert outline(dense)==symbol_result(29,[symbol('z',12,32750,3,32751,'    0')])
+    widest='fn '+' '*(32768-7)+'z(n)'
+    assert len(widest.encode())==32768
+    assert outline(widest)==symbol_result(29,[symbol('z',12,0,32764,0,widest)])
+    print('PASS: exact request/diagnostic worker lifecycle, bounded Unicode document symbols, grammar forms, range, refusal and real compiler correction.')
     if not runner:
         host = str(Path(__file__).with_name('insi-editor'))
         command=[host,compiler]
-        sequence=b''.join([init,request('initialized',{}),open_doc(BAD,1),change_doc(GOOD,2,ascii_only=True),
-                           change_doc(BAD,1),change_doc(BAD,2),close,shutdown,request('exit')])
+        sequence=b''.join([init,request('initialized',{}),symbol_request(),open_doc(BAD,1),
+                           symbol_request(ident=30),change_doc(GOOD,2,ascii_only=True),
+                           change_doc(BAD,1),change_doc(BAD,2),query,
+                           symbol_request('file:///other.insi',31),close,symbol_request(ident=32),
+                           open_doc(TYPES,0),symbol_request(ident=33),close,shutdown,request('exit')])
         actual=records(success(command,sequence))
-        assert actual == [init_resp,err,fixed,clear,{'jsonrpc':'2.0','id':'done','result':None}]
+        wrong=lambda ident: {'jsonrpc':'2.0','id':ident,'error':{'code':-32602,'message':'Document is not open.'}}
+        typed_clear={'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':URI,'version':0,'diagnostics':[]}}
+        assert actual == [init_resp,wrong(29),err,
+                          symbol_result(30,[symbol('main',12,0,3,2,'    missing(0)')]),fixed,
+                          symbol_result(ident,[symbol('main',12,0,3,2,'    0')]),wrong(31),clear,wrong(32),
+                          typed_clear,symbol_result(33,typed),clear,{'jsonrpc':'2.0','id':'done','result':None}]
         # Invalid header or body cannot produce a partial response.
         refusal(command,b'Content-Len\0gth: 2\r\n\r\n{}')
         refusal(command,b'Content-Length: 99999\r\n\r\n')
         refusal(command,b'Content-Length: 3\r\n\r\n{}')
         refusal(command,b'Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}')
         refusal(command,b'Content-Length: 3\r\n\r\n{\0}')
-        print('PASS: real native stdio session with byte-counted responses, stale-version suppression and close clearing.')
+        print('PASS: real native stdio session with byte-counted responses, retained-buffer symbols, stale-version suppression and close clearing.')
 
 if __name__ == '__main__':
     main()

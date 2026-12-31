@@ -16,9 +16,13 @@ trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 common=("$root/stdlib/native/io.insi" "$root/stdlib/native/utf8.insi" "$root/stdlib/native/utf8_text.insi" "$root/stdlib/native/web.insi" "$root/stdlib/web/views.insi" "$root/stdlib/json/parse.insi" "$root/stdlib/json/query.insi")
-for worker in request diagnostic; do
-    if [[ $worker == request ]]; then module=lsp-frame; else module=lsp-position; fi
-    cat "${common[@]}" "$root/stdlib/editor/$module.insi" "$root/tools/editor/protocol.insi" "$root/tools/editor/$worker.insi" | timeout 30 "$compiler" > "$work/$worker"
+for worker in request diagnostic symbols; do
+    case $worker in
+        request) modules=("$root/stdlib/editor/lsp-frame.insi");;
+        diagnostic) modules=("$root/stdlib/editor/lsp-position.insi");;
+        symbols) modules=();;
+    esac
+    cat "${common[@]}" "${modules[@]}" "$root/tools/editor/protocol.insi" "$root/tools/editor/$worker.insi" | timeout 30 "$compiler" > "$work/$worker"
     chmod 700 "$work/$worker"
 done
 phase=0 version=0 uri=
@@ -71,7 +75,7 @@ while read_header; do
             case $operation in
                 ready) phase=1;;
                 shutdown) phase=2;;
-                close) version=0; uri=;;
+                close) version=0; uri=; rm -f -- "$work/document";;
             esac
             ;;
         check)
@@ -86,6 +90,12 @@ while read_header; do
             { printf '%s\n%s\n%s\n%s\n' "$next" "$next_uri" "$status" "$count"; cat "$work/document" "$work/compiler-stderr"; } | timeout 10 "$work/diagnostic" > "$work/response" || die 'compiler outcome cannot be mapped'
             frame_output
             version=$((next+1)); uri=$next_uri
+            ;;
+        symbols)
+            IFS= read -r ident <&3 || die 'missing symbol request id'
+            [[ -n $ident && -f $work/document ]] || die 'missing retained document'
+            { printf '%s\n' "$ident"; cat "$work/document"; } | timeout 10 "$work/symbols" > "$work/response" || die 'document symbols refused'
+            frame_output
             ;;
         noop) ;;
         exit) exit 0;;

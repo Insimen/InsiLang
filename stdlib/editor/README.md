@@ -6,8 +6,8 @@ implement a language server, JSON-RPC dispatch, diagnostics, editor plugins,
 stream I/O or a JSON parser. To verify the body as JSON, use the existing
 [JSON parser](../json/README.md) separately.
 
-The separate [local editor diagnostics adapter](../../tools/editor/README.md)
-uses these helpers for a single-buffer native stdio lifecycle.
+The separate [local editor adapter](../../tools/editor/README.md) provides
+diagnostics and document symbols and uses these helpers for a single-buffer native stdio lifecycle.
 
 ## API
 
