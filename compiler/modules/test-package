@@ -185,3 +185,5 @@ printf '%b' "${head}source number.insi\nentry app.insi" > project/nonl.package
 cmp app nonl-app
 [[ ! -e none && -z $(find . -name '.insi-modules.*' -print -quit) ]]
 printf '%s\n' 'Local package manifest: native/WASI, reproducibility, validation, and no-clobber passed.'
+
+bash "$root/compiler/modules/test-cache"

@@ -384,12 +384,69 @@ The manifest fits 16 KiB and 64 path rows; the resolver still applies its own
 to replace an existing lock. `--locked` compares the lock against the exact
 manifest bytes, path order, original source snapshots, decoded seed and
 selected build/compiler files (including the WASI generator for that target).
+The launcher executes a private, read-only snapshot of the build driver,
+so a concurrent checkout replacement cannot assign a new driver digest to
+old executing code.
 The lock contains no absolute paths and the same tracked inputs produce
 identical output after moving the package directory. Edits to content, target,
 toolchain inputs, or even manifest formatting require a new lock. Think of
 it as a checksum of selected inputs in a trusted checkout, not a signature
-or a security sandbox. There is no network, installation, registry,
+or a security sandbox. The host driver refuses line breaks in input,
+output, temporary and resolved filesystem paths rather than silently
+normalizing them. A failed or malformed digest also refuses publication.
+There is no network, installation, registry,
 transitive dependency solver, version selection or package publishing.
+### Reuse a successful locked build
+
+The optional local cache avoids repeating dependency planning,
+specialization, resolution and target emission when all locked inputs
+are unchanged. It still verifies the seed and parses the manifest,
+snapshots the toolchain and source bytes, and compares the complete lock
+before considering a hit:
+
+```sh
+mkdir -m 700 .insi-build-cache
+compiler/modules/build --package examples/modules/package/insi.package \
+    --locked insi.lock --cache .insi-build-cache -o first-answer
+compiler/modules/build --package examples/modules/package/insi.package \
+    --locked insi.lock --cache .insi-build-cache -o second-answer
+cmp first-answer second-answer
+```
+
+The second invocation reports a cache hit on standard error. A key is
+the SHA-256 of the entire verified lock, including the target, driver,
+compiler seed, selected recipes, manifest and exact original source
+bytes. Moving the package to another directory preserves the key.
+Changing a tracked input requires a new lock; an outdated lock is
+rejected even if its old entry exists. Native and WASI keys are distinct.
+
+The cache must be an existing directory owned by the caller with mode
+700 and no symlink components. Linux procfs is used to pin that directory
+for the invocation. Entries are read-only directories named
+`v1-<key>`; each stores a program (at most 1 MiB) and a small record
+with its key, byte size and SHA-256. Publication uses a same-directory
+no-clobber rename so concurrent builders cannot expose an incomplete
+entry. A hit verifies a bounded copy of the stored program and publishes
+a separate file, not a link into the cache. Corrupt, writable or linked
+entries fail closed without replacing them or silently rebuilding.
+Existing output paths remain errors.
+
+Use a dedicated cache populated only by your own trusted builds. Keep the
+checkout, output parent, and temporary directory (`TMPDIR`) trusted and
+prefer private directories owned by the caller. The driver is not a
+sandbox for shared or adversarial filesystem parents. The
+digest detects inconsistent or damaged entries; it does not authenticate
+a downloaded artifact, defend against an attacker with your own user
+permissions, or guarantee power-loss durability. Never use a shared or
+untrusted executable cache. No automatic eviction or network is used.
+Delete your unused cache explicitly when no builders are active; an
+abruptly killed process can leave an unreferenced staging directory that
+is never considered a hit. The cache reuses complete successful package
+artifacts, not partially compiled modules; an actual changed package
+must still compile. The [cache conformance test](test-cache) covers
+both targets, changed inputs, corrupt entries, relocation, checkout
+replacement, exact path identity, failed digests, and concurrent publication.
+
 A parser error retains `PKG <code> <line>` plus the manifest location:
 
 | Code | Meaning |
