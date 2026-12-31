@@ -384,6 +384,9 @@ The manifest fits 16 KiB and 64 path rows; the resolver still applies its own
 to replace an existing lock. `--locked` compares the lock against the exact
 manifest bytes, path order, original source snapshots, decoded seed and
 selected build/compiler files (including the WASI generator for that target).
+The launcher executes a private, read-only snapshot of the build driver,
+so a concurrent checkout replacement cannot assign a new driver digest to
+old executing code.
 The lock contains no absolute paths and the same tracked inputs produce
 identical output after moving the package directory. Edits to content, target,
 toolchain inputs, or even manifest formatting require a new lock. Think of
@@ -415,7 +418,8 @@ Changing a tracked input requires a new lock; an outdated lock is
 rejected even if its old entry exists. Native and WASI keys are distinct.
 
 The cache must be an existing directory owned by the caller with mode
-700 and no symlink components. Entries are read-only directories named
+700 and no symlink components. Linux procfs is used to pin that directory
+for the invocation. Entries are read-only directories named
 `v1-<key>`; each stores a program (at most 1 MiB) and a small record
 with its key, byte size and SHA-256. Publication uses a same-directory
 no-clobber rename so concurrent builders cannot expose an incomplete
@@ -434,7 +438,8 @@ abruptly killed process can leave an unreferenced staging directory that
 is never considered a hit. The cache reuses complete successful package
 artifacts, not partially compiled modules; an actual changed package
 must still compile. The [cache conformance test](test-cache) covers
-both targets, changed inputs, corrupt entries, relocation and races.
+both targets, changed inputs, corrupt entries, relocation, checkout
+replacement, and concurrent publication.
 
 A parser error retains `PKG <code> <line>` plus the manifest location:
 

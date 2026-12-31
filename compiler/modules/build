@@ -4,6 +4,47 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
+# The launcher may have been opened before an atomic checkout replacement.
+# It does not run any compiler steps. Re-execute a private driver snapshot
+# instead, so the bytes used by Bash are the exact bytes in the lock. Hashing
+# the original pathname from an already-running interpreter is not sufficient.
+if [[ ${INSI_MODULE_DRIVER_SNAPSHOT-} != "$0" ]]; then
+    driver_origin=$(realpath -e -- "$0")
+    driver_stage=$(mktemp -d -- "${TMPDIR:-/tmp}/.insi-driver.XXXXXXXX")
+    driver_stage=$(cd -- "$driver_stage" && pwd -P)
+    trap 'rm -rf -- "$driver_stage"' EXIT
+    cp -- "$driver_origin" "$driver_stage/build"
+    chmod 400 -- "$driver_stage/build"
+    INSI_MODULE_DRIVER_SNAPSHOT=$driver_stage/build INSI_MODULE_DRIVER_ORIGIN=$driver_origin \
+        exec bash -- "$driver_stage/build" "$@"
+fi
+driver=$0
+driver_stage=$(dirname -- "$driver")
+driver_origin=${INSI_MODULE_DRIVER_ORIGIN-}
+unset INSI_MODULE_DRIVER_SNAPSHOT INSI_MODULE_DRIVER_ORIGIN
+# Only the exact private launcher-created snapshot is eligible to execute.
+[[ $driver == /* && $(basename -- "$driver_stage") == .insi-driver.* &&
+    $(basename -- "$driver") == build && $(realpath -e -- "$driver") == "$driver" && $driver_origin == /* &&
+    ! -L $driver_stage && ! -L $driver &&
+    $(stat -c '%u:%a' -- "$driver_stage") == "$UID:700" &&
+    $(stat -c '%u:%a:%h' -- "$driver") == "$UID:400:1" ]] || {
+    printf '%s\n' 'module build: invalid private driver snapshot' >&2
+    exit 2
+}
+work=
+cache_stage=
+cleanup() {
+    if [[ -n $cache_stage && -d $cache_stage ]]; then
+        chmod u+w -- "$cache_stage" || :
+        rm -rf -- "$cache_stage"
+    fi
+    if [[ -n $work ]]; then rm -rf -- "$work"; fi
+    rm -rf -- "$driver_stage"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 usage() {
     printf '%s\n' 'Usage: build [--target linux-x64|wasi] -o NEW_OUTPUT [--] SOURCE...' \
         '       build --package MANIFEST [--locked LOCK] -o NEW_OUTPUT' \
@@ -47,22 +88,10 @@ fi
 [[ -z $cache || ( -n $package && -n $lock && $write_lock == 0 ) ]] || die 'cache requires a locked package build'
 [[ $(uname -sm) == 'Linux x86_64' ]] || die 'this build driver requires an x86-64 Linux host'
 [[ ! -e $out && ! -L $out ]] || die "output already exists: $out"
-driver=$(realpath -- "$0")
-here=$(dirname -- "$driver")
+here=$(dirname -- "$driver_origin")
 root=$(cd -- "$here/../.." && pwd -P)
 work=$(mktemp -d -- "$(dirname -- "$out")/.insi-modules.XXXXXXXX")
 work=$(cd -- "$work" && pwd -P)
-cache_stage=
-cleanup() {
-    if [[ -n $cache_stage && -d $cache_stage ]]; then
-        chmod u+w -- "$cache_stage" || :
-        rm -rf -- "$cache_stage"
-    fi
-    rm -rf -- "$work"
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 # Verify the decoded executable, not its hexadecimal text. A trusted checkout
 # is still required. Fixed manifest name; never execute a user-supplied seed.
 name=insic-linux-x64

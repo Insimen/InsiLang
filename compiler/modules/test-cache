@@ -8,6 +8,8 @@ build=$root/compiler/modules/build
 work=$(mktemp -d)
 trap 'chmod -R u+rwX -- "$work"; rm -rf -- "$work"' EXIT
 cd -- "$work"
+mkdir -m 700 launcher-tmp
+export TMPDIR="$work/launcher-tmp"
 cp -R "$root/examples/modules/package" project
 cp -R project moved
 mkdir -m 700 cache race-cache nonprivate
@@ -73,6 +75,48 @@ printf '// changed resolver\n' >> other/compiler/modules/modules.insi
 original=$build
 build=$work/other/compiler/modules/build
 reject 'lock does not match' --package "$package" --locked inputs.lock --cache cache -o refused
+# An already-running A must never adopt B's driver digest if a checkout
+# atomically replaces the driver pathname. B deliberately emits a different
+# byte stream, so reusing A for B would be observable on the next build.
+cp "$root/compiler/modules/modules.insi" other/compiler/modules/modules.insi
+sed '/^if (( record )); then/i\if [[ -n ${INSI_CACHE_QA_SWITCH-} ]]; then touch "$INSI_CACHE_QA_SWITCH/ready"; for ((qa=0; qa<1000; qa++)); do [[ -f "$INSI_CACHE_QA_SWITCH/go" ]] \&\& break; sleep .01; done; [[ -f "$INSI_CACHE_QA_SWITCH/go" ]] || exit 3; fi' "$original" > driver-a
+sed '/^\[\[ -s \$work\/program \]\]/i\printf X >> "$work/program"' "$original" > driver-b
+chmod 700 driver-a driver-b
+cp driver-b "$build"
+"$build" --package "$package" --write-lock -o driver-b.lock
+"$build" --package "$package" --locked driver-b.lock -o driver-b-reference
+cp driver-a "$build"
+"$build" --package "$package" --write-lock -o driver-a.lock
+"$build" --package "$package" --locked driver-a.lock -o driver-a-reference
+! cmp -s driver-a-reference driver-b-reference
+mkdir -m 700 swap-cache switch
+INSI_CACHE_QA_SWITCH="$work/switch" "$build" --package "$package" --locked driver-b.lock --cache swap-cache -o refused > swap.stdout 2>swap.log &
+swap_pid=$!
+for ((qa=0; qa<1000; qa++)); do [[ -f switch/ready ]] && break; sleep .01; done
+[[ -f switch/ready ]]
+cp driver-b other/compiler/modules/replacement
+mv -T -- other/compiler/modules/replacement "$build"
+touch switch/go
+rc=0; wait "$swap_pid" || rc=$?
+[[ $rc == 2 && ! -s swap.stdout && ! -e refused && -z $(find swap-cache -mindepth 1 -print -quit) ]]
+grep -Fq 'lock does not match' swap.log
+"$build" --package "$package" --locked driver-b.lock --cache swap-cache -o swapped-cold
+"$build" --package "$package" --locked driver-b.lock --cache swap-cache -o swapped-warm
+cmp driver-b-reference swapped-cold; cmp swapped-cold swapped-warm
+# A's own digest remains valid even after the pathname changes to B.
+cp driver-a "$build"
+rm switch/ready switch/go
+INSI_CACHE_QA_SWITCH="$work/switch" "$build" --package "$package" --locked driver-a.lock --cache swap-cache -o snapshot-a > swap.stdout 2>swap.log &
+swap_pid=$!
+for ((qa=0; qa<1000; qa++)); do [[ -f switch/ready ]] && break; sleep .01; done
+[[ -f switch/ready ]]
+cp driver-b other/compiler/modules/replacement
+mv -T -- other/compiler/modules/replacement "$build"
+touch switch/go
+wait "$swap_pid"
+cmp driver-a-reference snapshot-a
+"$build" --package "$package" --locked driver-b.lock --cache swap-cache -o still-b
+cmp driver-b-reference still-b
 build=$original
 # Two targets have separate cache identities; WASI cached and uncached match.
 sed 's/target linux-x64/target wasi/' "$package" > project/wasi.package
@@ -104,10 +148,10 @@ wait "$b"; rb=$?
 set -e
 [[ $((ra+rb)) == 2 && ( $ra == 0 || $rb == 0 ) ]]
 cmp same uncached
-ln -s same dangling-output
+ln -s missing dangling-output
 rc=0
 "$build" --package "$package" --locked inputs.lock --cache cache -o dangling-output 2>output-link.log || rc=$?
-[[ $rc == 2 && $(readlink dangling-output) == same ]]
+[[ $rc == 2 && $(readlink dangling-output) == missing ]]
 cmp same uncached
 # Corruption/unsafe cache metadata refuses without falling back or producing
 # any output. Each scenario uses a separate COPY of the valid temp entry.
@@ -156,5 +200,5 @@ reject 'not immutable' --package "$package" --locked inputs.lock --cache hard-li
 mkdir -m 700 dir-link
 ln -s "$work/$entry" dir-link/v1-"$key"
 reject 'not private' --package "$package" --locked inputs.lock --cache dir-link -o refused
-[[ ! -e refused && -z $(find . \( -name '.insi-modules.*' -o -name '.stage.*' \) -print -quit) ]]
-printf '%s\n' 'PASS: exact locked native/WASI cache, source/toolchain invalidation, relocation, bounded integrity, no overwrite and concurrent publication.'
+[[ ! -e refused && -z $(find . \( -name '.insi-modules.*' -o -name '.insi-driver.*' -o -name '.stage.*' \) -print -quit) ]]
+printf '%s\n' 'PASS: exact locked native/WASI cache, source/toolchain invalidation, driver snapshots, relocation, bounded integrity, no overwrite and concurrent publication.'
