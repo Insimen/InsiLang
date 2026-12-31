@@ -18,3 +18,11 @@ if [[ -n $runner ]]; then
 else
     python3 -I "$root/stdlib/package/test-semver.py" "$work/check"
 fi
+
+cat "$root/stdlib/native/io.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/constraint-test.insi" | "${compiler[@]}" > "$work/constraint-check"
+chmod 700 "$work/constraint-check"
+if [[ -n $runner ]]; then
+    python3 -I "$root/stdlib/package/test-constraint.py" "$runner" "$work/constraint-check"
+else
+    python3 -I "$root/stdlib/package/test-constraint.py" "$work/constraint-check"
+fi

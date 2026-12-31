@@ -16,13 +16,9 @@ for worker in request diagnostic symbols; do
     case $worker in
         request) modules=("$root/stdlib/editor/lsp-frame.insi");;
         diagnostic) modules=("$root/stdlib/editor/lsp-position.insi");;
-        symbols) modules=();;
+        symbols) modules=("$root/stdlib/editor/lsp-position.insi");;
     esac
-    if [[ $worker == symbols ]]; then
-        cat "${common[@]}" "$root/tools/editor/protocol.insi" "$root/tools/editor/$worker.insi"
-    else
-        cat "${common[@]}" "${modules[@]}" "$root/tools/editor/protocol.insi" "$root/tools/editor/$worker.insi"
-    fi | "${compiler[@]}" > "$work/$worker"
+    cat "${common[@]}" "${modules[@]}" "$root/tools/editor/protocol.insi" "$root/tools/editor/$worker.insi" | "${compiler[@]}" > "$work/$worker"
     chmod 700 "$work/$worker"
 done
 if [[ -n $runner ]]; then

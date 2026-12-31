@@ -23,7 +23,7 @@ below give the source order and point to examples and memory limits.
 | [Parallel computation](compute/README.md) | Range jobs, exact integer aggregates and bounded file processing |
 | [Worker channels](compute/channel.md) and [fan-in](compute/fanin.md) | Bounded signed-word messages, per-producer FIFO and cancellation on Linux x86-64 server |
 | [Browser components](../examples/browser/README.md) | HTTPS URLs, response framing, HTML trees, selectors and navigation |
-| [Semantic versions](package/README.md) | Validate, inspect and order bounded package versions offline |
+| [Semantic versions](package/README.md) | Validate, inspect, order and match bounded package versions offline |
 | [Configuration](config/README.md) | Typed settings backed by input views |
 
 The [sales report](../examples/general/README.md) combines JSON, named
@@ -55,6 +55,7 @@ by your program, then append a single `main`.
 | [Online perceptron training](ai/learning.md) | `ai/learning.insi` |
 | [Fixed-point scientific functions](math/scientific.md) | `math/decay.insi`, `math/scientific.insi` |
 | [Decimal roots and division](math/precision.md) | `native/io.insi`, `math/precision.insi` |
+| [Checked signed ratios and rounding](math/ratio.md) | `math/ratio.insi` |
 
 The [AI examples](../examples/ai/README.md) use `native/io.insi` to print
 their results. The older single-file compiler can bootstrap the modular

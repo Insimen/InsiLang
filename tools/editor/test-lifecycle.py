@@ -50,6 +50,16 @@ def folding_request(uri=URI, ident=39, ascii_only=False):
                    ident, ascii_only)
 
 
+def hover_request(line, col, uri=URI, ident=49, ascii_only=False):
+    return request('textDocument/hover', {'textDocument': {'uri': uri},
+                   'position': position(line,col)},ident,ascii_only)
+
+
+def hover_result(ident, text, line, start, end):
+    return {'jsonrpc':'2.0','id':ident,'result':{'contents':{'kind':'plaintext','value':text},
+            'range':{'start':position(line,start),'end':position(line,end)}}}
+
+
 def fold(first, last):
     return {'startLine': first, 'endLine': last}
 
@@ -112,7 +122,7 @@ def main():
     compile_cmd, request_cmd, diag_cmd, symbol_cmd = runner+[compiler], runner+[req], runner+[diag], runner+[symbols]
     init_resp = {'jsonrpc': '2.0', 'id': 17, 'result': {'capabilities': {
         'positionEncoding': 'utf-16', 'textDocumentSync': {'openClose': True, 'change': 1},
-        'documentSymbolProvider': True, 'foldingRangeProvider': True}}}
+        'documentSymbolProvider': True, 'foldingRangeProvider': True, 'hoverProvider': True}}}
     init = initialization(['utf-8', 'utf-16'])
     def state(message, phase=1, version_plus_one=0, uri=b''):
         return f'{phase}\n{version_plus_one}\n'.encode() + uri+b'\n'+message
@@ -166,6 +176,18 @@ def main():
         result=success(request_cmd,state(message,phase,3,old))
         assert result.startswith(b'reply\n') and json.loads(result.split(b'\n',1)[1])['error']['code']==code
 
+    hover_id='hover-é😀\n'
+    hover_query=hover_request(0,4,ident=hover_id,ascii_only=True)
+    assert success(request_cmd,state(hover_query,1,3,uri_token)) == b'hover\n'+raw(hover_id,True)+b'\n0\n4\n'
+    for message, phase, old, code in (
+        (hover_query,1,b'',-32602), (hover_request(0,4,'file:///not-open.insi'),1,uri_token,-32602),
+        (hover_query,0,uri_token,-32601), (hover_query,2,uri_token,-32601),
+        (hover_request(-1,4),1,uri_token,-32602), (hover_request(0,32769),1,uri_token,-32602),
+        (hover_request(0,4.5),1,uri_token,-32602),
+        (frame(b'{"jsonrpc":"2.0","method":"textDocument/hover","id":49,"params":{"textDocument":{"uri":"a"},"position":{"line":0,"line":1}}}'),1,uri_token,-32602),
+    ):
+        result=success(request_cmd,state(message,phase,3,old))
+        assert result.startswith(b'reply\n') and json.loads(result.split(b'\n',1)[1])['error']['code']==code
     close = request('textDocument/didClose',{'textDocument':{'uri':URI}},ascii_only=True)
     clear = {'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':URI,'diagnostics':[]}}
     assert success(request_cmd,state(close,1,3,uri_token)) == b'close\n'+raw(clear)
@@ -206,6 +228,23 @@ def main():
     def folding(text, ident=39):
         return outline(text,ident,b'folding')
 
+    def hover(text,line,col,ident=49):
+        body=text.encode() if isinstance(text,str) else text
+        return json.loads(success(symbol_cmd,b'hover\n'+raw(ident)+f'\n{line}\n{col}\n'.encode()+body))
+    hover_text='// é😀\r\nexport struct Box[T] // comment\r\n    value: T\nfn main(n)\n    0'
+    assert hover(hover_text,1,14)==hover_result(49,'export struct Box[T] // comment',1,14,17)
+    assert hover(hover_text,3,6)==hover_result(49,'fn main(n)',3,3,7)
+    for line,col in ((0,3),(1,17),(2,4),(3,1),(4,4)):
+        assert hover(hover_text,line,col)==symbol_result(49,None)
+    for line,col in ((0,5),(0,99),(7,0)):
+        assert hover(hover_text,line,col)['error']['code']==-32602
+    assert hover('enum Shade\n    Red',0,7)==hover_result(49,'enum Shade',0,5,10)
+    assert hover('    fn fake(n)\n    0',0,9)==symbol_result(49,None)
+    assert hover('fn invalid\n',0,4)==symbol_result(49,None)
+    assert hover(b'fn good(n)\n\xff',0,4)['error']['code']==-32602
+    long='fn '+(' '*550)+'good(n)'
+    assert hover(long,0,553)==hover_result(49,'good',0,553,557)
+    refusal(symbol_cmd,b'hover\n49\n32769\n0\nfn main(n)')
     # Lexical outline of current module grammar, including exact export and
     # generic declaration forms. Comments, quoted strings, body-local
     # lookalikes and unsupported aliases are not declarations.
@@ -310,38 +349,42 @@ def main():
     assert len(widest.encode())==32768
     assert outline(widest)==symbol_result(29,[symbol('z',12,0,32764,0,widest)])
     assert folding(widest)==symbol_result(39,[])
-    print('PASS: exact request/diagnostic worker lifecycle, bounded Unicode document symbols and folding ranges, grammar forms, range, refusal and real compiler correction.')
+    print('PASS: exact request/diagnostic worker lifecycle, bounded Unicode document symbols, folding ranges and lexical hovers, grammar forms, range, refusal and real compiler correction.')
     if not runner:
         host = str(Path(__file__).with_name('insi-editor'))
         command=[host,compiler]
-        sequence=b''.join([init,request('initialized',{}),symbol_request(),folding_request(),open_doc(BAD,1),
-                           symbol_request(ident=30),folding_request(ident=40),change_doc(GOOD,2,ascii_only=True),
-                           change_doc(BAD,1),change_doc(BAD,2),query,fold_query,
+        sequence=b''.join([init,request('initialized',{}),symbol_request(),folding_request(),hover_request(0,4),open_doc(BAD,1),
+                           symbol_request(ident=30),folding_request(ident=40),hover_request(0,4,ident=50),change_doc(GOOD,2,ascii_only=True),
+                           change_doc(BAD,1),change_doc(BAD,2),query,fold_query,hover_request(0,4,ident=51),
                            # Adopt a shorter document, then discard a stale longer edit.
                            change_doc(SHORT,3),change_doc(BAD,2),folding_request(ident=41),
                            symbol_request('file:///other.insi',31),folding_request('file:///other.insi',42),
-                           close,symbol_request(ident=32),folding_request(ident=43),
+                           close,symbol_request(ident=32),folding_request(ident=43),hover_request(0,4,ident=52),
                            open_doc(TYPES,0),symbol_request(ident=33),folding_request(ident=44),
                            close,shutdown,request('exit')])
         actual=records(success(command,sequence))
         wrong=lambda ident: {'jsonrpc':'2.0','id':ident,'error':{'code':-32602,'message':'Document is not open.'}}
         typed_clear={'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':URI,'version':0,'diagnostics':[]}}
         short_clear={'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':URI,'version':3,'diagnostics':[]}}
-        assert actual == [init_resp,wrong(29),wrong(39),err,
+        assert actual == [init_resp,wrong(29),wrong(39),wrong(49),err,
                           symbol_result(30,[symbol('main',12,0,3,2,'    missing(0)')]),
-                          symbol_result(40,[fold(0,2)]),fixed,
+                          symbol_result(40,[fold(0,2)]),hover_result(50,"fn main(n)",0,3,7),fixed,
                           symbol_result(ident,[symbol('main',12,0,3,2,'    0')]),
-                          symbol_result(folding_id,[fold(0,2)]),short_clear,symbol_result(41,[fold(0,1)]),
-                          wrong(31),wrong(42),clear,wrong(32),wrong(43),typed_clear,
+                          symbol_result(folding_id,[fold(0,2)]),hover_result(51,"fn main(n)",0,3,7),short_clear,symbol_result(41,[fold(0,1)]),
+                          wrong(31),wrong(42),clear,wrong(32),wrong(43),wrong(52),typed_clear,
                           symbol_result(33,typed),symbol_result(44,typed_folds),clear,
                           {'jsonrpc':'2.0','id':'done','result':None}]
+        # A newer accepted declaration must survive a stale full replacement.
+        newer=records(success(command,b''.join([init,open_doc(SHORT,1),change_doc(TYPES,2),
+             change_doc(SHORT,1),hover_request(0,6),close,shutdown,request('exit')])))
+        assert newer[3]==hover_result(49,'enum Shade',0,5,10)
         # Invalid header or body cannot produce a partial response.
         refusal(command,b'Content-Len\0gth: 2\r\n\r\n{}')
         refusal(command,b'Content-Length: 99999\r\n\r\n')
         refusal(command,b'Content-Length: 3\r\n\r\n{}')
         refusal(command,b'Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}')
         refusal(command,b'Content-Length: 3\r\n\r\n{\0}')
-        print('PASS: real native stdio session with byte-counted responses, retained-buffer symbols and folding, stale-version suppression and close clearing.')
+        print('PASS: real native stdio session with byte-counted responses, retained-buffer symbols, folding and hover, stale-version suppression and close clearing.')
 
 if __name__ == '__main__':
     main()

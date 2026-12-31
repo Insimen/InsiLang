@@ -108,6 +108,7 @@ for target in "${targets[@]}"; do
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-csv.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-threshold.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-stream-stats.sh" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-ratio.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/stdlib/package/test.sh" "$work/bundle/$target"; fi
         bash "$root/compiler/tests/test-utc.sh" "$work/bundle/$target"
         bash "$root/compiler/tests/test-cooperative.sh" "$work/bundle/$target"
@@ -161,6 +162,7 @@ for target in "${targets[@]}"; do
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-csv.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-threshold.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-stream-stats.sh" "$runner" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-ratio.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/stdlib/package/test.sh" "$runner" "$work/bundle/$target"; fi
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-utc.sh" "$runner" "$work/bundle/$target"
         INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative.sh" "$runner" "$work/bundle/$target"

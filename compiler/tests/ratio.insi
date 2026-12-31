@@ -1,0 +1,38 @@
+fn ratio_test_call(op,a,b,d,mode,out)
+    if op==0
+        ratio_round(a,d,mode,out)
+    else
+        if op==1
+            ratio_multiply(a,b,d,mode,out)
+        else
+            ratio_rescale(a,d,b,mode,out)
+
+fn ratio_test_init(dummy)
+    let a=put(0,177)
+    let b=put(1,178)
+    let c=put(65535,782)
+    put(65534,911)
+
+fn ratio_test_emit(status,cursor)
+    let p=write_byte(write_int(cursor,status),9)
+    let q=write_byte(write_int(p,get(65535)),9)
+    let end=write_byte(write_int(q,get(65534)),9)
+    let head=write_byte(write_int(end,get(0)),9)
+    write_lf(write_int(head,get(1)))
+
+fn ratio_test_row(input: [byte],i,cursor)
+    let start=i*41
+    let kind=at(input,start)
+    let a=read_i64_le(input,start+1)
+    let b=read_i64_le(input,start+9)
+    let d=read_i64_le(input,start+17)
+    let mode=read_i64_le(input,start+25)
+    let out=read_i64_le(input,start+33)
+    let init=ratio_test_init(0)
+    let status=ratio_test_call(kind,a,b,d,mode,out)
+    ratio_test_emit(status,cursor)
+
+fn main(n)
+    let input=bytes(0,n)
+    for i in 0..n/41 with cursor=0
+        ratio_test_row(input,i,cursor)
