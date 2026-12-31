@@ -117,6 +117,7 @@ for target in "${targets[@]}"; do
         if [[ $(uname -m) == x86_64 ]]; then
             bash "$root/compiler/modules/test-package-arm64"
             bash "$root/compiler/modules/test-package-macos-object"
+            bash "$root/compiler/modules/test-package-windows-x64"
         fi
         if [[ $(uname -m) == x86_64 ]] && command -v python3 >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
             bash "$root/tools/order-summary/test.sh"
