@@ -1,0 +1,40 @@
+// Append after stdlib/native/io.insi. Empty input: 16 MiB of virtual arena.
+// The command writes one 32-bit value at every 4096-byte stride, reads it
+// back, and checks peak RSS is nondecreasing. One-byte input selects 0..16
+// MiB of committed page writes. A 17th or larger MiB is rejected.
+fn touch(pages)
+    for i in 0..pages with count = 0
+        count + touch_page(i)
+
+fn touch_page(i)
+    let value = poke(i * 1024, i + 1)
+    raw(i * 1024) == i + 1
+
+fn main(n)
+    if n > 1
+        fail "Expected at most one MiB count byte."
+    else
+        if n == 0
+            check(16)
+        else
+            check(read(0))
+
+fn check(mib)
+    if mib > 16
+        fail "Page commitment exceeds test bound."
+    else
+        let before = rsskb(0)
+        let invalid = rsskb(-1)
+        let reserved = rsskb(1)
+        let memory = arena(4194304)
+        let mapped = rsskb(0)
+        let pages = mib * 256
+        let visited = touch(pages)
+        report(before,mapped,visited,invalid,reserved,pages)
+
+fn report(before,mapped,visited,invalid,reserved,pages)
+    let after = rsskb(0)
+    if before < 0 || mapped < before || after < mapped || visited != pages || invalid != -1 || reserved != -1
+        fail "Peak RSS contract failed."
+    else
+        write_lf(write_ints(0,[before,mapped,after,visited,invalid,reserved]))

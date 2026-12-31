@@ -117,6 +117,7 @@ changes are visible even if buffered stdout is withheld.
 | Call | Contract |
 | --- | --- |
 | `arena(n)` | Allocate a zero-filled shared region of n FP32 lanes starting at index zero. |
+| `rsskb(0)` | Linux x86-64 server only. Measure this process's peak resident set in KiB; return -1 if unavailable. |
 | `mapf(extra, mode)` | Map FD 3 followed by extra shared zero-filled lanes. Return the file length in lanes. Mode 0 uses private file pages with a copied partial last page. Mode 1 writes through a shared mapping and needs a writable, 4 KiB aligned file. |
 | `fsize(fd)`, `pread(fd, offset, slot, bytes)` | Get the file size in bytes or read exactly the requested bytes into scalar scratch starting at slot. The offset is measured in bytes. |
 | `dump(fd, start, count)` | Write a contiguous range of lanes, handling short writes. Check exit status and discard partial output after failure. |
@@ -154,6 +155,53 @@ server profiles do not supply these four primitives.
 Nested teams are rejected. Never fork after initializing the GPU driver.
 Do not resize a file while it is mapped. External faults such as truncation,
 disk exhaustion or the OS killing a process can interrupt a program.
+
+## Native process memory
+
+The Linux x86-64 **server** compiler exposes `rsskb(0)`. It queries the
+kernel's `getrusage(RUSAGE_SELF)` interface directly using a private 144-byte
+stack buffer and reads its signed 64-bit `ru_maxrss` field. It returns the
+kernel-reported high-water resident set in KiB (1,024 bytes), including zero
+if the kernel reports zero. Every nonzero reserved argument returns -1
+without a query; a failing kernel call or negative reading also returns -1.
+The caller must handle this value before converting units or computing a
+percentage.
+
+This is actual process RSS accounting, not allocated virtual bytes, current
+RSS, WASM linear memory, GPU memory, or a sum over child workers. It can
+include accounting inherited across process execution and shared resident
+pages; RSS is not uniquely owned physical memory. Kernel accounting can
+lag individual touches, and the peak can increase after a reading. The
+measurement is read-only and does not accept a process ID; it opens no file,
+touches no application arena, and grants no measurement of other processes.
+
+Portable Linux x86-64, all ARM64 targets, Windows, macOS, iOS, Android and
+WASI do not provide this primitive. On those targets an unresolved call
+is a compile-time unknown-name error, not a zero-valued measurement.
+Use the native server compiler built from the current source above;
+frozen bootstrap seeds do not contain this primitive.
+
+To exercise bounded touched pages, using the current Linux x86-64 server
+compiler:
+
+```sh
+cat stdlib/native/io.insi compiler/server/tests/rss-self.insi |
+    "$server" > "$work/rss-self"
+chmod 700 "$work/rss-self"
+"$work/rss-self" </dev/null
+printf '\001' | "$work/rss-self"
+printf '\000' | "$work/rss-self"
+```
+
+Each line reports peak before mapping, peak after reserving a 16 MiB
+virtual arena, peak after touching the selected MiB count, verified page
+stride writes, and two invalid-argument results. The default touches
+16 MiB; a one-byte stdin value in 0..16 selects fewer writes. The test
+checks monotonic readings, readback and refusal; no fixed RSS value is
+required because the host determines accounting. A host-side check may
+compare the final reading to the process's peak at exit from `wait4`;
+the later value can be greater, and must not be treated as a simultaneous
+measurement.
 
 ## Checks
 
