@@ -164,6 +164,10 @@ checks the full fixed file set, rejects non-regular files, symbolic/hard links,
 empty or oversized artifacts (at most 1 MiB each), and verifies every
 artifact's exact hash and size plus the original `SHA256SUMS`. Missing,
 additional, tampered, ambiguous or differently ordered entries fail closed.
+Both the supplied and resolved path names must contain no CR/LF bytes;
+path resolution reads NUL-delimited names so trailing newlines cannot
+silently refer to a different sibling. Directory-name output is bounded
+to one more than the expected entry count before comparison.
 
 A successful verification publishes a **new private snapshot directory**
 (mode 700, files mode 600) using same-filesystem no-clobber publication. It
@@ -194,6 +198,7 @@ This uses clearly labeled synthetic artifact bytes and disposable Ed25519
 test keys in private temporary directories, removed on exit. It exercises
 an authentic manifest and wrong key/commit, altered bytes, malformed but
 cryptographically valid signed text, path substitutions, missing and
-additional files, special/linked files, safe output replacement, and
+additional files, special/linked files, CR/LF path and sibling substitution
+refusals, bounded directory enumeration, safe output replacement, and
 concurrent publication. It does not access maintainer signing material or
 create/publish a real signed release.

@@ -99,6 +99,27 @@ copy; rm bad/RELEASE-MANIFEST; ln -s ../signed/RELEASE-MANIFEST bad/RELEASE-MANI
 copy; truncate -s 1048577 bad/insic.exe; reject verify bad qa-public.pem refused
 copy; : > bad/insic.exe; reject verify bad qa-public.pem refused
 ln -s signed link-bundle; reject verify link-bundle qa-public.pem refused
+# Paths ending in LF must never be silently redirected to their sibling.
+# Also reject CR/LF in the resolved target of a safe-looking symlink.
+cp -R signed $'signed\n'
+reject verify $'signed\n' qa-public.pem refused
+cp qa-public.pem $'qa-public.pem\n'
+reject verify signed $'qa-public.pem\n' refused
+reject verify $'signed\r' qa-public.pem refused
+rc=0; verify signed qa-public.pem $'newline-output\n' > refused.stdout 2> refused.stderr || rc=$?
+[[ $rc == 2 && ! -s refused.stdout && ! -e newline-output && ! -e $'newline-output\n' ]]
+mkdir parent $'parent\n'
+ln -s $'parent\n' parent-link
+rc=0; verify signed qa-public.pem parent-link/out > refused.stdout 2> refused.stderr || rc=$?
+[[ $rc == 2 && ! -s refused.stdout && ! -e parent/out && ! -e $'parent\n/out' ]]
+cp qa-public.pem $'parent\n/key.pem'
+reject verify signed parent-link/key.pem refused
+# The number of directory entries captured/sorted is bounded even for
+# an excessive untrusted directory. Refusal must still return status 2.
+copy
+for ((i=0; i<512; i++)); do touch "bad/extra-$i"; done
+reject verify bad qa-public.pem refused
+
 # Manifest generation itself refuses modified plain inputs and extra names.
 cp -R plain bad-plain
 printf changed >> bad-plain/insic.exe
@@ -141,4 +162,4 @@ touch pinned-go
 wait "$pid"
 diff -r verified pinned
 [[ -z $(find . -name '.insi-signed.*' -print -quit) ]]
-printf 'PASS: signed release canonical manifest, exact bytes, private snapshots, %s adversarial refusals, four no-overwrite/parent refusals and concurrent publication.\n' "$rejects"
+printf 'PASS: signed release canonical manifest, exact bytes, private snapshots, %s adversarial refusals, six no-overwrite/parent/path refusals and concurrent publication.\n' "$rejects"

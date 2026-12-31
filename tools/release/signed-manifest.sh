@@ -23,6 +23,17 @@ while (($#)); do
     esac
     shift 2
 done
+single_line_path() {
+    [[ $1 != *$'\n'* && $1 != *$'\r'* ]] || die 'CR/LF in path is not supported'
+}
+# Bash command substitution strips trailing LF. NUL-delimited reads retain
+# the complete realpath result, including bytes which must cause refusal.
+exact_realpath() {
+    local option=$1 original=$2
+    IFS= read -r -d '' resolved < <(realpath "$option" -z -- "$original") || die 'cannot resolve path'
+    single_line_path "$resolved"
+}
+for supplied in "$bundle" "$key" "$out"; do single_line_path "$supplied"; done
 [[ $commit =~ ^[0-9a-f]{40}$ && -n $bundle ]] || die 'expected exact lowercase 40-hex commit and bundle directory'
 [[ $(uname -s) == Linux ]] || die 'Linux host required'
 if [[ $mode == verify ]]; then
@@ -44,8 +55,9 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 # Pin the actual input directory rather than re-traversing its pathname.
-path=$(realpath -s -- "$bundle") || die 'invalid bundle path'
-[[ -d $path && $(realpath -e -- "$bundle") == "$path" ]] || die 'bundle must name an existing directory without symlink traversal'
+exact_realpath -s "$bundle"; path=$resolved
+exact_realpath -e "$bundle"
+[[ -d $path && $resolved == "$path" ]] || die 'bundle must name an existing directory without symlink traversal'
 pushd -- "$path" >/dev/null
 exec {bundle_fd}<.
 popd >/dev/null
@@ -53,7 +65,13 @@ input=/proc/$$/fd/$bundle_fd
 [[ -d $input ]] || die 'cannot pin input directory'
 printf '%s\0' "${names[@]}" | sort -z > "$work/expected-files"
 check_names() {
-    find -H "$input" -mindepth 1 -maxdepth 1 -printf '%f\0' | sort -z > "$work/actual-files"
+    # At most the expected count plus one names reach disk or sorting.
+    # If head closes early, find may exit via SIGPIPE; fail closed.
+    if ! find -H "$input" -mindepth 1 -maxdepth 1 -printf '%f\0' |
+        head -z -n "$((${#names[@]}+1))" |
+        sort -z > "$work/actual-files"; then
+        die 'cannot enumerate exact bundle entries'
+    fi
     cmp -s "$work/actual-files" "$work/expected-files" || die 'missing or unexpected bundle entry'
 }
 check_names
@@ -76,6 +94,8 @@ snapshot() {
 if [[ $mode == verify ]]; then
     # Authenticate the exact bytes first; do not interpret an unverified
     # manifest. The supplied key is external, not a key from the bundle.
+    exact_realpath -e "$key"
+    # Keep the original file admission checks (no final symlink).
     snapshot "$key" "$work/public.pem" 4096
     openssl pkey -pubin -in "$work/public.pem" -outform DER -out "$work/public.der" 2>/dev/null ||
         die 'invalid trusted public key'
@@ -119,7 +139,7 @@ cmp -s "$work/canonical" "$work/manifest" || die 'signed manifest differs from e
 # original paths remain safe. Pin the caller's trusted output parent.
 parent=$(dirname -- "$out"); base=$(basename -- "$out")
 [[ $base != . && $base != .. && $base != / ]] || die 'invalid output name'
-parent=$(realpath -e -- "$parent") || die 'missing output parent'
+exact_realpath -e "$parent"; parent=$resolved
 [[ -d $parent ]] || die 'output parent must be a directory'
 pushd -- "$parent" >/dev/null
 exec {out_fd}<.
