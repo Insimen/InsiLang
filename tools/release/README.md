@@ -96,3 +96,109 @@ independent temporary roots, compares all eight files and checks failure
 paths without touching a previous bundle.
 
 See [getting started](../../docs/getting-started.md) for application builds.
+
+## Offline signed release verification
+
+The plain reproducible bundle above remains unchanged. For a separately
+authorized distribution workflow, `signed-manifest.sh` adds an optional
+Ed25519-authenticated identity that binds the exact source commit, profile,
+filename, byte size and SHA-256 of every artifact.
+
+This command does **not** create signing keys, sign, install, execute compiler
+artifacts, publish releases, contact a service or fetch certificates. It
+requires Linux, Bash, GNU coreutils and an existing OpenSSL 3.x installation.
+
+### Prepare an unsigned manifest
+
+Run `check.sh` first and record the exact source commit independently.
+The original plain directory must contain precisely the eight expected files.
+Generate a separate canonical manifest outside that directory:
+
+```sh
+bash tools/release/signed-manifest.sh manifest \
+  --commit <40-lowercase-hex-source-commit> \
+  --bundle ./insi-verified > ./RELEASE-MANIFEST
+```
+
+This checks the plain checksum manifest against bounded snapshots and derives
+canonical signed text from the actual seven artifact files. Generation is
+not signing or proof of origin. After the separately authorized signing
+process approves those exact bytes, its detached **raw 64-byte Ed25519**
+signature must be named `RELEASE-MANIFEST.sig`. The signed bundle has exactly
+ten files: the original seven artifacts, the original `SHA256SUMS`,
+`RELEASE-MANIFEST` and `RELEASE-MANIFEST.sig`. No public key belongs in the
+bundle.
+
+The canonical UTF-8/ASCII format is LF-terminated text, fixed ordering
+(`LC_ALL=C` artifact filename order) and decimal sizes without leading zeros:
+
+```text
+INSILANG-RELEASE 1
+commit <40 lowercase hex digits>
+profile portable
+artifact <64 lowercase hex digits> <size in bytes> <fixed filename>
+...
+```
+
+The verifier reconstructs this complete byte string from the requested
+commit and bounded artifact snapshots. It does not parse untrusted manifest
+paths, sizes or hash tokens. All noncanonical text is rejected, even if signed.
+
+### Verify a received bundle
+
+Obtain the expected commit and the trusted signer's **single canonical
+Ed25519 SPKI PEM public key** independently through an already authenticated
+channel. Never trust a public key or expected commit supplied only alongside
+the bundle being verified. No secret signing material is needed.
+
+```sh
+bash tools/release/signed-manifest.sh verify \
+  --commit <expected-40-lowercase-hex-commit> \
+  --bundle ./received-signed-bundle \
+  --key /path/to/independently-trusted-ed25519-public.pem \
+  --out ./insi-authenticated
+```
+
+The command verifies the detached signature over the exact manifest snapshot,
+checks the full fixed file set, rejects non-regular files, symbolic/hard links,
+empty or oversized artifacts (at most 1 MiB each), and verifies every
+artifact's exact hash and size plus the original `SHA256SUMS`. Missing,
+additional, tampered, ambiguous or differently ordered entries fail closed.
+Both the supplied and resolved path names must contain no CR/LF bytes;
+path resolution reads NUL-delimited names so trailing newlines cannot
+silently refer to a different sibling. Directory-name output is bounded
+to one more than the expected entry count before comparison.
+
+A successful verification publishes a **new private snapshot directory**
+(mode 700, files mode 600) using same-filesystem no-clobber publication. It
+never uses the incoming bundle as the verified execution path and never
+replaces a previous destination. The output parent must be owned by the
+caller, non-group/world-writable and trusted. Use the verified snapshot, not
+the received files. Files intentionally remain nonexecutable until a
+separate, explicit install or execution decision. The input directory is
+pinned for the invocation; if input contents change after a bounded copy,
+only the authenticated copied bytes can reach the output.
+
+A signature authenticates bytes and the asserted commit only against the
+externally trusted key. It does not establish key authority, revocation,
+time of signing, source-to-binary reproducibility, transparency-log
+inclusion, or production safety. Do not use a key from an untrusted bundle;
+select the expected commit from your authorized release policy rather than
+accepting old releases automatically. This is not protection from an
+attacker who controls the verifier, host toolchain, signing key, or your
+own account. The command does not promise power-loss durability.
+
+### Direct signed-format QA
+
+```sh
+bash tools/release/test-signed-manifest.sh
+```
+
+This uses clearly labeled synthetic artifact bytes and disposable Ed25519
+test keys in private temporary directories, removed on exit. It exercises
+an authentic manifest and wrong key/commit, altered bytes, malformed but
+cryptographically valid signed text, path substitutions, missing and
+additional files, special/linked files, CR/LF path and sibling substitution
+refusals, bounded directory enumeration, safe output replacement, and
+concurrent publication. It does not access maintainer signing material or
+create/publish a real signed release.
