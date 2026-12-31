@@ -4,8 +4,8 @@ InsiLang native compiler. One process compiles one source buffer.
 Slots 0..9 hold input size, cursor, code size, symbol end, relocation end,
 entry address, parameter count, bound names, extension count and result type.
 Names/kinds 16..38 and 48..70; scoped flag 71, borrowed origin 87; local ownership/provenance states 88..110; current expression provenance 111.
-Target kernel slots 72..86; slot 124 encodes twice the first argument position plus two, with a low delimiter bit for a nonescaping scalar observation; functions start at 128.
-Function records 128..1663, buckets 1664..1919, result-kind plus 64 times the scoped origin parameter index plus 1024 times the scoped declaration flag at slot+2560, links at slot+2561.
+Target kernel slots 72..86; slot 124 encodes twice the first argument position plus two, with a low delimiter bit for a nonescaping scalar observation; slot 125 is the active owned-vector return declaration flag; functions start at 128.
+Function records 128..1663, buckets 1664..1919, result-kind plus 64 times the scoped origin parameter index plus 1024 times the scoped declaration flag plus 2048 times the verified owned-vector result flag at slot+2560, links at slot+2561.
 Extension records 1920..2047; kinds and links end at 4222.
 Enum count 4299, 32 records of 32 words at 4300..5323.
 Payload flags 5324..5355, member kinds plus one 5356..6315.
@@ -58,7 +58,7 @@ scalar pointers. Checked scalar I/O and scratch slots are not purity claims.
 Local metadata states: 0 ordinary immutable value (unproven origin),
 1 caller-rooted reference, 2 fresh unaliased integer vector eligible for
 transfer, 3 consumed binding. State 2 is assigned only by direct array or
-vector-loop initialization or a checked move. Every ordinary variable use
+vector-loop initialization, a checked move, or a direct call to a verified owned-vector function. Every ordinary variable use
 clears state 2 conservatively, except a bare local as the first argument of
 checked scalar `len` or `at`. The marker is consumed on owned-local load and reset
 at the end of each call; nested index expressions cannot inherit it.
@@ -73,6 +73,17 @@ exclusive sibling restores precisely these states. No runtime state or
 extra copy is emitted; alternatives have no continuation join. The
 transfer uses no runtime copy or deallocation.
 The hidden scope mark and caller-origin checks remain independent.
+
+Owned-vector return contracts are contextual suffixes, checked on every
+successful terminal expression before ownership is consumed by its load.
+A direct fresh literal, fresh vector loop, bare state-2 local or direct call
+to a previously verified function is sufficient. The function metadata
+bit 2048 is published only after the complete function body is checked
+(including each terminal alternative). Recursion and forward calls cannot
+bootstrap this proof. The scoped capability is exactly bit 1024, never
+inferred from the owned flag. A bare local proof cannot be established by
+a postfix projection or by grouping. No expression provenance in slot 111
+is created by the owned contract, and no individual release is introduced.
 
 
 ## WASI arithmetic facts
