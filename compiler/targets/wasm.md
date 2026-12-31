@@ -142,6 +142,44 @@ publishing buffered output. Unwritten output and newly grown scratch
 memory remain zero-filled. Large programs may still require all 33 pages.
 Host overhead and call stack limits depend on the engine.
 
+### Measure linear memory from InsiLang
+
+`mempg(0)` returns the number of currently allocated 64 KiB WebAssembly
+linear-memory pages as an InsiLang integer. It emits the WebAssembly
+`memory.size` instruction directly; it needs no additional import or host
+callback and does not grow memory. The single scalar argument follows the
+language's call syntax: it is evaluated once, then discarded. Use zero
+when no input expression is needed.
+
+```insi
+fn main(n)
+    let pages=mempg(0)
+    let used=send(0,pages)
+    1
+```
+
+This example writes the page count as one byte (the portable maximum is
+33). In a normal report, multiply the result by 65,536 for the size in
+bytes. In the current runtime, memory can grow but cannot shrink: a
+measurement is therefore a high-water mark through that instruction.
+It is not necessarily the final high-water mark after the output drain,
+and is not physical RAM, native process RSS, host engine memory, stack
+usage, or the number of live arena bytes. A later scoped allocation may
+reclaim its arena cursor without reducing the number of pages.
+
+The intrinsic is available only in the current WASI compiler. Native
+compilers do not implement it and reject calls to an undefined
+`mempg` as an unknown name. The module resolver recognizes the name
+for WASI use; a native module still fails at compiler verification.
+Previously built WASI compilers do not recognize the new intrinsic.
+
+The [guest-side conformance program](../tests/wasm-memory-pages.insi)
+checks empty and maximum-size input, sparse output, scratch, a scoped
+arena peak and the argument evaluation order. It returns short byte
+sequences recording each measurement. The independently inspected host
+test below is still necessary for growth during output drain, exact
+initial memory, partial I/O, interrupted calls and over-reported counts.
+
 Run `node compiler/tests/test-wasm-memory.cjs PATH_TO_VERIFIED_WASM_COMPILER`
 to verify initial and high-water pages, full-capacity sparse output, scratch
 and arena boundaries, literal integrity, partial and interrupted I/O,

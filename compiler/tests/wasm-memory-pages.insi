@@ -1,0 +1,70 @@
+// WASI guest-only measurement tests. The host cannot forge these opcodes.
+// Record the committed pages after each intentional growth stage, and
+// return only the small recorded prefix so the output drain needs no growth.
+fn record(index, observed, expected)
+    if observed==expected
+        send(index,observed)
+    else
+        fail "unexpected linear pages"
+
+fn large(n)
+    let values=for i in 0..256
+        i
+    at(values,255)
+
+fn small(n)
+    let values=for i in 0..64
+        i
+    at(values,63)
+
+fn arena_peak(n) -> int scoped
+    let total=for i in 0..191 with sum=0
+        sum+large(i)
+    let last=small(n)
+    if total==191*255 && last==63
+        mempg(0)
+    else
+        fail "bad arena values"
+
+fn arena_stage(n)
+    let inside=arena_peak(n)
+    let a=record(3,inside,33)
+    // The scoped function reclaimed the arena cursor, not linear memory.
+    let b=record(4,mempg(0),33)
+    5
+
+fn scratch_stage(n,stage)
+    // The argument is evaluated before the memory-size instruction.
+    let measured=mempg(put(65535,get(65535)+73))
+    let result=record(2,measured,27)
+    if get(65535)==73
+        if stage==2
+            3
+        else
+            arena_stage(n)
+    else
+        fail "argument not evaluated"
+
+fn output_stage(n,stage)
+    let sparse=send(1048575,255)
+    let result=record(1,mempg(0),17+(n==65536))
+    if stage==1
+        2
+    else
+        scratch_stage(n,stage)
+
+fn measure(n,stage)
+    let result=record(0,mempg(0),1+(n==65536))
+    if stage==0
+        1
+    else
+        output_stage(n,stage)
+
+fn main(n)
+    if n==0 || n==65536
+        measure(n,3)
+    else
+        if n==1 && read(0)<=3
+            measure(n,read(0))
+        else
+            fail "bad measurement fixture"
