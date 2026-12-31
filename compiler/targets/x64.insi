@@ -165,11 +165,45 @@ fn adjacent_binary(op)
     // Like the ordinary stack form, preserve signed overflow refusal.
     jump_on(128)
 
-fn binary(op)
-    if adjacent_arithmetic(op)
-        adjacent_binary(op)
+// The exact existing literal and push markers prove the right
+// operand is an immutable MOV EAX immediate, not a computed value.
+fn literal_divisor(op)
+    if get(12)==get(2) && get(82)==get(2)-5
+        let d=get(13)
+        d*(d>=3)*(d<128)
     else
-        ordinary_binary(op)
+        0
+
+// A positive divisor in the admitted range cannot be zero or -1.
+// Preserve the old left operand push, pop and signed IDIV semantics.
+// Only the redundant guards and literal materialization are replaced.
+fn literal_divide(op,d)
+    let back=put(2,get(2)-5)
+    let clear=put(12,0)
+    let pushed=put(82,0)
+    let pair=put(84,0)
+    let pop=byte(88)
+    let reg=byte(185)
+    let divisor=emit(d,4)
+    let extend=two(72,153)
+    let quotient=three(72,247,249)
+    if op==37
+        three(72,137,208)
+    else
+        get(2)
+
+fn binary(op)
+    if get(118)==1 && ((op==47)+(op==37))
+        let d=literal_divisor(op)
+        if d
+            literal_divide(op,d)
+        else
+            ordinary_binary(op)
+    else
+        if adjacent_arithmetic(op)
+            adjacent_binary(op)
+        else
+            ordinary_binary(op)
 
 fn ordinary_binary(op)
     if op == 43

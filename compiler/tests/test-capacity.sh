@@ -165,3 +165,34 @@ for mode in "${!pair_expected[@]}"; do
         run "$work/inline-pair" | cmp - <(printf '%s' "${pair_expected[$mode]}")
 done
 printf '%s\n' 'PASS: adjacent computed and immutable scalar arguments, nested and effectful fallback.'
+
+# Signed division/remainder with literal divisors 3..127. Expected bytes
+# are independent signed-integer results, not the output of either compiler.
+cat "$root/stdlib/native/"{io,binary}.insi "$here/x64-positive-literal-division.insi" | "${compile[@]}" > "$work/literal-division"
+gzip -dc "$here/x64-positive-literal-division-input.bin.gz" > "$work/literal-input"
+gzip -dc "$here/x64-positive-literal-division-output.bin.gz" > "$work/literal-expected"
+test "$(wc -c < "$work/literal-input")" -eq 256
+test "$(wc -c < "$work/literal-expected")" -eq 64000
+run "$work/literal-division" < "$work/literal-input" | cmp - "$work/literal-expected"
+cat "$root/stdlib/native/"{io,binary}.insi "$here/x64-positive-literal-division-guards.insi" | "${compile[@]}" > "$work/literal-guards"
+literal_bytes() {
+    local hex=$1 escaped
+    escaped=$(printf '%s' "$hex" | sed 's/../\\x&/g')
+    printf '%b' "$escaped"
+}
+literal_cases=0; literal_refused=0
+while IFS=$'\t' read -r input expected_status expected_output; do
+    test "${#input}" -eq 34
+    literal_cases=$((literal_cases+1))
+    rc=0
+    literal_bytes "$input" | run "$work/literal-guards" > "$work/literal-actual" 2> "$work/literal-error" || rc=$?
+    test "$rc" -eq "$expected_status"
+    if [[ $expected_status == 0 ]]; then
+        literal_bytes "$expected_output" | cmp - "$work/literal-actual"
+    else
+        test ! -s "$work/literal-actual"
+        literal_refused=$((literal_refused+1))
+    fi
+done < "$here/x64-positive-literal-division-guards.cases"
+test "$literal_cases" -eq 30; test "$literal_refused" -eq 9
+printf '%s\n' 'PASS: 8000 independent signed literal quotient/remainder results; 30 checked evaluation cases (9 refusals).'
