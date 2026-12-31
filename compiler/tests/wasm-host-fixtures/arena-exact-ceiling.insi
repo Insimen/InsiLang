@@ -1,0 +1,16 @@
+fn large(n)
+    let a=for i in 0..256
+        i
+    at(a,255)
+fn small(n)
+    let a=for i in 0..64
+        i
+    at(a,63)
+fn fill(n)
+    for i in 0..191 with r=0
+        r+large(i)
+fn main(n)
+    let x=fill(n)
+    let y=small(n)
+    let a=send(0,y)
+    1

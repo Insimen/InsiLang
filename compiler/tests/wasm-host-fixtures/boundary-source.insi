@@ -1,0 +1,74 @@
+// Generate the original repetitive declarations exactly, without storing
+// hundreds of duplicate function bodies or delegating generation to the host.
+fn byte(pos,b)
+    let a=send(pos,b)
+    pos+1
+
+fn nl(pos)
+    byte(pos,10)
+
+fn crlf(pos)
+    nl(byte(pos,13))
+
+fn digits(pos,n)
+    if n<10
+        byte(pos,48+n)
+    else
+        byte(digits(pos,n/10),48+n%10)
+
+fn literal(pos)
+    let a=for i in 0..96 with cursor=pos
+        byte(cursor,90)
+    a
+
+fn literal_function(pos,i)
+    let p=digits(copy8(pos,"fn p"),i)
+    let q=nl(copy8(p,"(n)"))
+    let r=byte(copy8(q,"    copy8(0,"),34)
+    nl(copy8(byte(literal(r),34),")"))
+
+fn packed(n)
+    let p=for i in 0..400 with cursor=0
+        literal_function(cursor,i)
+    let q=nl(copy8(p,"fn main(n)"))
+    let r=nl(copy8(q,"    let x=p399(n)"))
+    nl(copy8(r,"    copy8(x,bytes(0,n))"))
+
+fn declaration(pos,i)
+    let p=digits(copy8(pos,"fn f"),i)
+    let q=crlf(copy8(p,"(n)"))
+    crlf(copy8(q,"    n"))
+
+fn string(pos,s: [byte])
+    byte(copy8(byte(pos,34),s),34)
+
+fn body_a(pos)
+    let p=crlf(copy8(pos,"fn main(n)"))
+    let q=crlf(copy8(string(copy8(p,"    let a=find8("),"ABC"),",0,3,66)"))
+    let r=crlf(copy8(string(copy8(q,"    let b=span8("),"ABC"),",0,3,65,90)"))
+    let s=string(copy8(r,"    let c=same8("),"a")
+    let t=crlf(copy8(string(copy8(s,","),"A"),",1)"))
+    crlf(copy8(string(copy8(t,"    let d=sum8("),"A"),")"))
+
+fn body_b(pos)
+    let p=crlf(copy8(pos,"    let e=f0(f510(a+b+c+d))"))
+    let q=crlf(copy8(p,"    let z=send(0,e)"))
+    crlf(copy8(string(copy8(q,"    copy8(1,"),"!"),")"))
+
+fn maximum(n)
+    let start=crlf(copy8(0,"// fn not_a_declaration"))
+    let p=for i in 0..511 with cursor=start
+        declaration(cursor,i)
+    body_b(body_a(p))
+
+fn main(n)
+    if n==1
+        if read(0)==0
+            packed(n)
+        else
+            if read(0)==1
+                maximum(n)
+            else
+                fail "bad fixture selector"
+    else
+        fail "bad fixture selector"

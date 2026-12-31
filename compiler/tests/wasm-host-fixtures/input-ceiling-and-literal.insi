@@ -1,0 +1,3 @@
+fn main(n)
+    let a=send(0,read(n-1))
+    copy8(1,"!")

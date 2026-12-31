@@ -1,0 +1,4 @@
+fn main(n)
+    let a=send(1048575,255)
+    let b=send(0,65)
+    1048576

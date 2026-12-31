@@ -1,0 +1,3 @@
+fn main(n)
+    let a=put(read(0)+65535,10)
+    1

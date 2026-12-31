@@ -1,0 +1,3 @@
+fn main(n)
+    let a=send(1048576,65)
+    1

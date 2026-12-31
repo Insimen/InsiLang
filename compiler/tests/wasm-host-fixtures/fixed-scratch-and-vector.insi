@@ -1,0 +1,6 @@
+fn main(n)
+    let a=put(65535,73)
+    let v=[4,5,6]
+    let b=send(0,get(65535))
+    let c=send(1,at(v,2))
+    2

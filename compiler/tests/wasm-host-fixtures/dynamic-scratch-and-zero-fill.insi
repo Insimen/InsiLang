@@ -1,0 +1,6 @@
+fn main(n)
+    let i=65534+read(0)
+    let a=put(i,77)
+    let b=send(0,get(i))
+    let c=send(1,get(i-1))
+    2
