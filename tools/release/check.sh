@@ -110,6 +110,7 @@ for target in "${targets[@]}"; do
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-stream-stats.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-ratio.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-topk.sh" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-quantile.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/tools/dependency-impact/test.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/examples/web/cart/test.sh" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-timer.sh" "$work/bundle/$target"; fi
@@ -168,6 +169,7 @@ for target in "${targets[@]}"; do
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-stream-stats.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-ratio.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-topk.sh" "$runner" "$work/bundle/$target"; fi
+        if command -v python3 >/dev/null 2>&1; then bash "$root/compiler/tests/test-quantile.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/tools/dependency-impact/test.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then bash "$root/examples/web/cart/test.sh" "$runner" "$work/bundle/$target"; fi
         if command -v python3 >/dev/null 2>&1; then INSI_TEST_WASI_BATCH="${INSI_TEST_WASI_BATCH:-1}" bash "$root/compiler/tests/test-cooperative-timer.sh" "$runner" "$work/bundle/$target"; fi
