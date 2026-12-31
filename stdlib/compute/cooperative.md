@@ -58,7 +58,9 @@ The state numbers are 1 ready, 2 running, 3 blocked, 4 sleeping,
 5 completed, and 6 cancelled. Free rows (state 0) do not have valid
 tokens. Cancellation does not interrupt executing code: the caller can
 cancel a running task only after regaining control from its step.
-Terminal tasks remain visible until explicitly reaped.
+Terminal tasks remain visible until explicitly reaped. For signed results
+published at completion, one-shot consumption and unread-result protection,
+use the optional [task result mailbox](cooperative-results.md).
 
 Each dispatch scans from the row after the previous selected task and
 wraps around. If a task remains ready, it is selected within one full
