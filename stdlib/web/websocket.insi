@@ -1,0 +1,241 @@
+// Bounded RFC 6455 framing; no HTTP upgrade, networking, or extensions.
+// No allocation, mutable scalar scratch, or unchecked payload access.
+fn ws_length(meta)
+    meta / 1024
+
+fn ws_header(meta)
+    meta / 64 - 16 * (meta / 1024)
+
+fn ws_opcode(meta)
+    meta / 4 - 16 * (meta / 64)
+
+fn ws_fin(meta)
+    meta / 2 - 2 * (meta / 4)
+
+fn ws_masked(meta)
+    meta - 2 * (meta / 2)
+
+fn ws_result(available,cap,length,prefix,opcode,fin,masked)
+    let header = prefix + 4 * masked
+    if (opcode==8)*(length==1)
+        -2
+    else
+        if length > cap
+            -3
+        else
+            if (available < header) + (available-header < length)
+                -1
+            else
+                length*1024+header*64+opcode*4+fin*2+masked
+
+fn ws_length127(data: [byte],start,available,cap,opcode,fin,masked)
+    if available < 10
+        -1
+    else
+        if at(data,start+2) >= 128
+            -2
+        else
+            // Five high bytes suffice to detect lengths exceeding 2^24.
+            // Never construct the full unsigned 64-bit wire length.
+            let high = at(data,start+2)+at(data,start+3)+at(data,start+4)+at(data,start+5)+at(data,start+6)
+            if high
+                -3
+            else
+                let length = at(data,start+7)*65536+at(data,start+8)*256+at(data,start+9)
+                if length < 65536
+                    -2
+                else
+                    ws_result(available,cap,length,10,opcode,fin,masked)
+
+fn ws_length126(data: [byte],start,available,cap,opcode,fin,masked)
+    if available < 4
+        -1
+    else
+        let length = at(data,start+2)*256+at(data,start+3)
+        if length < 126
+            -2
+        else
+            ws_result(available,cap,length,4,opcode,fin,masked)
+
+fn ws_prefix(data: [byte],start,available,cap,masked)
+    let first = at(data,start)
+    let second = at(data,start+1)
+    let fin = first/128
+    let rsv = first/16-8*fin
+    let opcode = first-16*(first/16)
+    let wiremask = second/128
+    let short = second-128*wiremask
+    if rsv+(opcode>2)*(opcode<8)+(opcode>10)+(wiremask!=masked)+(opcode>=8)*((fin!=1)+(short>125))
+        -2
+    else
+        if short < 126
+            ws_result(available,cap,short,2,opcode,fin,masked)
+        else
+            if short == 126
+                ws_length126(data,start,available,cap,opcode,fin,masked)
+            else
+                ws_length127(data,start,available,cap,opcode,fin,masked)
+
+// Return positive packed metadata, -1 incomplete, -2 invalid protocol or
+// caller arguments, -3 configured payload-length limit. The caller must
+// retain incomplete bytes and retry with a suitably bounded immutable view.
+fn ws_frame(data: [byte],start,cap,masked)
+    let size = len(data)
+    if (start<0)+(start>size)+(cap<0)+(cap>65536)+(masked<0)+(masked>1)
+        -2
+    else
+        let available = size-start
+        if available < 2
+            -1
+        else
+            ws_prefix(data,start,available,cap,masked)
+
+// Arithmetic XOR of two unsigned bytes. Depth is at most eight; unlike a
+// generated lookup table, this needs no scalar scratch or heap allocation.
+fn ws_xor(a,b)
+    if a+b==0
+        0
+    else
+        let sum = a+b
+        sum-2*(sum/2)+2*ws_xor(a/2,b/2)
+
+// Only call internally after structural validation, with a proven index.
+fn ws_payload_known(data: [byte],start,header,masked,index)
+    let value = at(data,start+header+index)
+    if masked
+        let lane = index-4*(index/4)
+        ws_xor(value,at(data,start+header-4+lane))
+    else
+        value
+
+// Public reader revalidates supplied metadata against the immutable bytes.
+// Caller-provided metadata is not a capability and cannot bypass checks.
+fn ws_payload_byte(data: [byte],start,meta,index)
+    let length = ws_length(meta)
+    let masked = ws_masked(meta)
+    if (meta<0)+(index<0)+(index>=length)
+        fail "Invalid WebSocket payload index."
+    else
+        if ws_frame(data,start,length,masked)!=meta
+            fail "Invalid WebSocket metadata."
+        else
+            ws_payload_known(data,start,ws_header(meta),masked,index)
+
+// Validate UTF-8 without copying decoded payload bytes. Keep the state
+// encoding of native/utf8.insi across each bounded scan block.
+fn ws_utf8_scan(data: [byte],start,header,masked,index,count,initial)
+    if initial<0
+        -1
+    else
+        if count<=256
+            for i in 0..count with state=initial
+                utf8_step(state,ws_payload_known(data,start,header,masked,index+i))
+        else
+            let half=count/2
+            let middle=ws_utf8_scan(data,start,header,masked,index,half,initial)
+            ws_utf8_scan(data,start,header,masked,index+half,count-half,middle)
+
+fn ws_close_code(code)
+    (code>=1000)*(code<=1003)+(code>=1007)*(code<=1014)+(code>=3000)*(code<=4999)
+
+fn ws_close_valid(data: [byte],start,meta)
+    let length=ws_length(meta)
+    let header=ws_header(meta)
+    let masked=ws_masked(meta)
+    if length==0
+        1
+    else
+        if length<2
+            0
+        else
+            let code=256*ws_payload_known(data,start,header,masked,0)+ws_payload_known(data,start,header,masked,1)
+            if ws_close_code(code)==0
+                0
+            else
+                let state=ws_utf8_scan(data,start,header,masked,2,length-2,0)
+                (state>=0)*(state==8*(state/8))
+
+// Fragment state: total*32+mode*8+UTF8-tag; 0 means idle, mode 1=text,
+// 2=binary; tag 0..7 copied from native UTF-8 state. No text allocated.
+fn ws_message_tag(state)
+    state-8*(state/8)
+
+fn ws_message_mode(state)
+    state/8-4*(state/32)
+
+fn ws_message_total(state)
+    state/32
+
+fn ws_message_valid(state)
+    let mode=ws_message_mode(state)
+    let tag=ws_message_tag(state)
+    let total=ws_message_total(state)
+    if state==0
+        1
+    else
+        (state>0)*(total<=65536)*((mode==1)+(mode==2)*(tag==0))*((tag==0)+(total>0)*(tag>0))
+
+fn ws_message_finish(total,mode,tag,fin)
+    if fin
+        if tag==0
+            0
+        else
+            -2
+    else
+        total*32+mode*8+tag
+
+fn ws_message_text(data: [byte],start,meta,total,tag)
+    let state=ws_utf8_scan(data,start,ws_header(meta),ws_masked(meta),0,ws_length(meta),tag)
+    if state<0
+        -2
+    else
+        ws_message_finish(total,1,ws_message_tag(state),ws_fin(meta))
+
+fn ws_message_data(data: [byte],start,meta,mode,total,tag,cap)
+    let next=total+ws_length(meta)
+    if next>cap
+        -3
+    else
+        if mode==1
+            ws_message_text(data,start,meta,next,tag)
+        else
+            ws_message_finish(next,2,0,ws_fin(meta))
+
+fn ws_message_step(data: [byte],start,meta,state,cap)
+    let op=ws_opcode(meta)
+    let mode=ws_message_mode(state)
+    if op>=8
+        // Ping/pong and valid close do not change the fragmented state.
+        if op==8
+            if ws_close_valid(data,start,meta)
+                state
+            else
+                -2
+        else
+            state
+    else
+        if op==0
+            if mode==0
+                -2
+            else
+                ws_message_data(data,start,meta,mode,ws_message_total(state),ws_message_tag(state),cap)
+        else
+            if mode
+                -2
+            else
+                ws_message_data(data,start,meta,op,0,0,cap)
+
+// Pass the last successful state, initially 0, and the aggregate data
+// message byte cap (0..65536). Control frames do not count against it.
+// Return new state >=0, -2 invalid protocol/state/meta/UTF8, -3 cap.
+fn ws_message(data: [byte],start,meta,state,cap)
+    if (meta<0)+(cap<0)+(cap>65536)+(ws_message_valid(state)==0)
+        -2
+    else
+        if ws_frame(data,start,ws_length(meta),ws_masked(meta))!=meta
+            -2
+        else
+            if ws_message_total(state)>cap
+                -3
+            else
+                ws_message_step(data,start,meta,state,cap)

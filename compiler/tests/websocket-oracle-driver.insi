@@ -1,0 +1,42 @@
+// Batch independent conformance cases. Input is two-byte case count, then
+// role, cap (u24), start (u24), byte count (u24), and immutable frame bytes.
+fn oracle_u24(pos)
+    read(pos)*65536+read(pos+1)*256+read(pos+2)
+
+fn oracle_samples(data: [byte],start,meta,pos)
+    let length=ws_length(meta)
+    if length==0
+        let sep=send(pos,32)
+        write_lf(write_int(pos+1,0))
+    else
+        let first=ws_payload_byte(data,start,meta,0)
+        let last=ws_payload_byte(data,start,meta,length-1)
+        let sep=send(pos,32)
+        let first_output=write_int(pos+1,first)
+        let sep2=send(first_output,32)
+        write_lf(write_int(first_output+1,last))
+
+fn oracle_case(pos)
+    let role=read(pos)
+    let cap=oracle_u24(pos+1)
+    let start=oracle_u24(pos+4)
+    let count=oracle_u24(pos+7)
+    let data=bytes(pos+10,count)
+    let meta=ws_frame(data,start,cap,role)
+    let output=write_int(get(0),meta)
+    if meta>0
+        let end=oracle_samples(data,start,meta,output)
+        pos+10+count+0*put(0,end)
+    else
+        let end=write_lf(output)
+        pos+10+count+0*put(0,end)
+
+fn main(n)
+    let count=read(0)*256+read(1)
+    let cursor=put(0,0)
+    let parsed=for i in 0..count with pos=2
+        oracle_case(pos)
+    if parsed!=n
+        fail "Invalid oracle batch."
+    else
+        get(0)
