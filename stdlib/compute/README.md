@@ -64,6 +64,12 @@ as [the byte scanner](buffer.insi) does.
 - The portable backend rejects a multi-worker request. To schedule
   parallel portable analytics, use the [rank protocol](../../examples/compute/README.md#parallel-jobs-on-portable-targets).
 
+## Cooperative task scheduling
+
+For a portable single-dispatcher ready queue and explicit task state
+transitions, use [cooperative scheduling](cooperative.md). It is separate
+from OS worker parallelism and does not provide preemptive execution.
+
 ## Worker communication
 
 A Linux x86-64 server team can use [bounded worker channels](channel.md)

@@ -1,0 +1,31 @@
+// Setup a retired-generation boundary through direct test-only slots.
+fn co_set_occupied(base,index)
+    let row=base+5+3*index
+    let generation=put(row,1)
+    put(row+1,1)
+
+fn co_generation_guard(base)
+    let started=coop_init(base,256)
+    let rows=for i in 0..255 with ignored=0
+        co_set_occupied(base,i)
+    let last=put(base+5+3*255,36028797018963966)
+    let token=coop_spawn(base)
+    let state=coop_state(base,token)
+    let cancelled=coop_cancel(base,token)
+    let reaped=coop_reap(base,token)
+    let stale=coop_state(base,token)
+    let full=coop_spawn(base)
+    (started==1)*(token==9223372036854775807)*(state==1)*(cancelled==1)*(reaped==1)*(stale==-1)*(full==0)
+
+fn main(n)
+    let guard=put(64762,12345)
+    let lower=coop_init(-1,1)
+    let upper=coop_init(64764,256)
+    let a=coop_init(64762,0)
+    let b=coop_init(64762,257)
+    let generation=co_generation_guard(64763)
+    let reinit=coop_init(64763,1)
+    if (lower==-1)*(upper==-1)*(a==-1)*(b==-1)*generation*(reinit==-1)*(get(64762)==12345)
+        write_byte(0,65)
+    else
+        fail "Cooperative guard failed."
