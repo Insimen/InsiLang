@@ -47,12 +47,18 @@ fn cap_read(name: [byte], label: [byte], fd, slot, capacity)
         if fd < 3 || fd > 2147483647 || slot < 0 || slot >= 65536 || capacity < 0 || capacity > 65536 || capacity > (65536 - slot) * 8
             fail "Invalid file capability bounds."
         else
+            // Preserve the caller-specific oversize diagnostic. fsize is
+            // metadata only; it grants no read. fcsize must admit the
+            // descriptor and confirm the same bounded size before pread.
             let size = fsize(fd)
             if size < 0 || size > capacity
                 fail "File capability exceeds its byte limit."
             else
-                let loaded = pread(fd, 0, slot, size)
-                if fsize(fd) == size
-                    size
-                else
+                if fcsize(fd) != size
                     fail "File capability changed size."
+                else
+                    let loaded = pread(fd, 0, slot, size)
+                    if fcsize(fd) == size
+                        size
+                    else
+                        fail "File capability changed size."
