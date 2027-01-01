@@ -1,0 +1,30 @@
+// Resolve exact version-key offsets for every index in a fixed explicit DAG.
+// Include graph-domains.insi and its dependencies first.
+fn pgr_pick(catalog: [byte],widths: [int],dependencies: [int],clauses: [byte],index)
+    let start=for i in 0..index with pos=0
+        pos+at(widths,i)
+    let domain=slice(catalog,start,at(widths,index))
+    let state=pgs_walk(domain,dependencies,index,clauses,0,0,0)
+    if state==0
+        fail "Package domain has no matching version."
+    else
+        if state%2
+            fail "Greatest matching version has ambiguous exact keys."
+        else
+            start+state/2-1
+
+// Fully validate the graph, every clause, and every domain before producing
+// any result. A failure cannot return a partial offset vector.
+fn package_graph_resolved_offsets(catalog: [byte],widths: [int],dependencies: [int],order: [int],clauses: [byte]) -> [int] owned
+    let graph=dependency_impact_mask(dependencies,order,0)
+    if len(widths)!=len(dependencies) || len(catalog)>16512 || len(clauses)>33536
+        fail "Invalid package selection plan."
+    else
+        let validated=pgs_scan(slice(catalog,0,0),clauses,dependencies,0,1)
+        let checked=for index in 0..len(widths) with state=0
+            pgd_validate(catalog,widths,index,state)
+        if checked/129!=len(catalog)
+            fail "Invalid package selection plan."
+        else
+            for index in 0..len(widths)
+                pgr_pick(catalog,widths,dependencies,clauses,index)

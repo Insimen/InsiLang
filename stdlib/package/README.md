@@ -346,3 +346,25 @@ it is not a version-dependent graph resolver or backtracking solver.
 It does not fetch, install or run packages, verify an artifact digest, or
 authorize a lock. A zero mask cannot authorize a build. Use the existing
 strict selector for exact keys and independently verify artifact identity.
+
+## Resolve exact version-key offsets for a fixed graph
+
+Include `graph-resolve.insi` after `graph-domains.insi` and its dependencies.
+`package_graph_resolved_offsets(catalog, widths, dependencies, order, clauses)`
+returns an owned integer vector, one absolute byte offset into the original
+catalog for each manifest index. It uses the graph, width, aggregate row and
+byte, and clause bounds of the diagnostics API. Each offset points at the
+first byte of a unique greatest exact matching key. Identical duplicate
+rows keep the first offset; a distinct tied greatest key or a domain with
+no match fails. The failure on fully valid input is reported in manifest
+order. All graph data, clauses and domain rows are validated before any
+result is returned, including rows after an earlier unresolved domain.
+The result occupies at most sixteen integer elements and cannot contain
+partially resolved keys on failure. Retain the original catalog to use its
+offsets, and independently verify each artifact's origin and digest.
+
+This is deterministic selection for the supplied fixed graph, not
+version-dependent discovery, a backtracking solver, artifact validation
+or lock authorization. It does not write a lock, modify a package,
+access files or the network, or install or execute anything. Runtime
+resource checks still apply.

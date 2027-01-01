@@ -37,7 +37,7 @@ replay() {
         if [[ $kind == reject ]]; then
             # The strict selector/plan fixtures record exact refusal stderr;
             # legacy fixtures keep their original empty-stdout contract.
-            if [[ $suite == select-unique || $suite == select-intersection || $suite == selection-plan || $suite == graph-select || $suite == graph-domains ]]; then
+            if [[ $suite == select-unique || $suite == select-intersection || $suite == selection-plan || $suite == graph-select || $suite == graph-domains || $suite == graph-resolve ]]; then
                 if [[ $status != 2 || -s $work/actual ]] || ! cmp -s "$work/stderr" "$work/expected"; then
                     printf '%s\n' "$suite: invalid fixture $line failed exact refusal check (status $status)" >&2
                     return 1
@@ -54,7 +54,7 @@ replay() {
             fi
             refused=$((refused + 1))
         else
-            if [[ $status -ne 0 || ( ( $suite == select-unique || $suite == select-intersection || $suite == selection-plan || $suite == graph-select || $suite == graph-domains ) && -s $work/stderr ) ]] || ! cmp -s "$work/actual" "$work/expected"; then
+            if [[ $status -ne 0 || ( ( $suite == select-unique || $suite == select-intersection || $suite == selection-plan || $suite == graph-select || $suite == graph-domains || $suite == graph-resolve ) && -s $work/stderr ) ]] || ! cmp -s "$work/actual" "$work/expected"; then
                 printf '%s\n' "$suite: fixture $line does not match reference bytes (status $status)" >&2
                 return 1
             fi
@@ -107,3 +107,8 @@ replay graph-select "$work/graph-select-check" 'Graph candidate selection' 14 0 
 cat "$root/stdlib/native/io.insi" "$root/stdlib/native/binary.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/impact.insi" "$root/stdlib/package/selection-plan.insi" "$root/stdlib/package/graph-select.insi" "$root/stdlib/package/graph-domains.insi" "$root/stdlib/package/graph-domains-test.insi" | "${compiler[@]}" > "$work/graph-domains-check"
 chmod 700 "$work/graph-domains-check"
 replay graph-domains "$work/graph-domains-check" 'Graph candidate domain diagnostics' 125 0 26
+
+
+cat "$root/stdlib/native/io.insi" "$root/stdlib/native/binary.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/impact.insi" "$root/stdlib/package/selection-plan.insi" "$root/stdlib/package/graph-select.insi" "$root/stdlib/package/graph-domains.insi" "$root/stdlib/package/graph-resolve.insi" "$root/stdlib/package/graph-resolve-test.insi" | "${compiler[@]}" > "$work/graph-resolve-check"
+chmod 700 "$work/graph-resolve-check"
+replay graph-resolve "$work/graph-resolve-check" 'Fixed graph exact key resolution' 16 0 27
