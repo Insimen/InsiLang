@@ -311,3 +311,38 @@ or heap operations. It scans at most 32 candidates against the bounded graph.
 This is an offline single-index selection primitive for an explicit graph,
 not a version-dependent dependency graph solver: it cannot discover changing
 edges, solve backtracking, fetch, authorize, install or run packages.
+
+## Diagnose all candidate domains of a fixed graph
+
+Include `graph-domains.insi` after `graph-select.insi` and its dependencies.
+`package_graph_domain_diagnostics(catalog, widths, dependencies, order, clauses)`
+checks every manifest index against its incoming direct constraints.
+The immutable catalog concatenates one LF-terminated candidate list per
+index, in manifest order. The immutable integer view `widths` specifies
+each list's byte length including LF characters; zero denotes an empty
+domain. Each domain is limited to 32 rows and 4,128 bytes. This aggregate
+API also admits at most 128 rows and 16,512 bytes overall.
+The canonical graph and edge clauses retain the 16-module, 64-edge and
+33,536-byte clause limits.
+
+The low 16 bits of the result identify domains with no matching version.
+The next 16 bits identify domains with distinct exact keys tied for
+greatest matching precedence. These masks are disjoint, and zero means
+all domains have one unique greatest matching key. Identical repetitions
+are one exact key; a higher matching key clears an earlier lower tie.
+Unlike the strict single-index selector, this diagnostics API can report
+multiple ambiguous domains together. It never chooses an ambiguous key.
+
+Malformed graph/order retains the existing diagnostic. Invalid widths,
+row counts, version syntax or edge clauses fail with
+`Invalid package selection plan.` All domain rows and clauses validate
+before diagnostics are returned, even when an earlier domain has no match
+or an ambiguous key. The operation uses immutable views, bounded scalar
+state and no scratch/output writes, retained allocation, file or network
+access. Normal runtime resource checks still apply.
+
+This utility diagnoses independently constrained domains of a fixed graph;
+it is not a version-dependent graph resolver or backtracking solver.
+It does not fetch, install or run packages, verify an artifact digest, or
+authorize a lock. A zero mask cannot authorize a build. Use the existing
+strict selector for exact keys and independently verify artifact identity.
