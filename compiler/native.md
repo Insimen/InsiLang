@@ -683,6 +683,15 @@ subtract or multiply instructions instead of an intermediate stack push.
 All operations retain the signed overflow guard; no call, branch, or
 side-effecting expression is crossed by this local rewrite.
 
+On portable Linux x64, an exactly adjacent integer literal divisor
+from 3 through 127 allows a shorter signed division or remainder
+sequence. This divisor is neither zero nor minus one. The original
+left operand is evaluated once and popped normally; signed division
+retains truncation towards zero, including the minimum signed dividend.
+The emitted instruction sequence is shorter than the ordinary checked
+path and adds neither a stack temporary nor runtime allocation. Other
+divisors keep the original checked path.
+
 R12 holds input size. R13 marks a stack floor 1 MiB below the initial
 entry thunk's stack pointer. R14D starts at 67,108,864, decrements on
 each generated function entry and rejects zero. R15 advances through

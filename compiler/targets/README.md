@@ -22,8 +22,8 @@ compares complete objects before the system linker adds its own metadata.
 
 | Output | Current bytes | Platform test coverage across revisions |
 | --- | ---: | --- |
-| Linux x86-64 ELF | 61,443 | Two native rebuilds and [benchmarks](../performance.md) |
-| [Windows x64 PE32+](windows.md) | 70,656 | Windows Server 2025 console, language, library and binary I/O checks |
+| Linux x86-64 ELF | 61,569 | Two native rebuilds and [benchmarks](../performance.md) |
+| [Windows x64 PE32+](windows.md) | 71,168 | Windows Server 2025 console, language, library and binary I/O checks |
 | [Linux and Android ARM64 CLI](arm64.md) | 73,204 | Two native Linux ARM64 rebuilds, language and library checks |
 | [Android ARM64 shared library](arm64.md) | 74,164 | Two native rebuilds through the Linux ARM64 loader |
 | [macOS ARM64 object](apple.md) | 75,440 | macOS 15 on Apple Silicon, language, library and binary I/O checks |
