@@ -431,6 +431,113 @@ fn es_completion(id: [byte], data: [byte], line, col)
             ec_prefix_step(data,i,first)
         ec_select(id,data,line,col,offset,prefix)
 
+// Read-only lexical text highlights. The token must start with ASCII
+// identifier characters, be complete and outside line comments/literals.
+// This deliberately does not infer binding, scope or semantic references.
+// Scratch 49..56 is disjoint from outline/completion state:
+// quote/comment state, UTF-16 position, query offset, selected start+1,
+// selected length, writer cursor, count, overflow.
+fn eh_reserved(name: [byte])
+    es_reserved(name)+same8(name,"int",0)+same8(name,"byte",0)+same8(name,"bool",0)+same8(name,"text",0)+same8(name,"move",0)+same8(name,"borrow",0)+same8(name,"from",0)+same8(name,"owned",0)+same8(name,"export",0)+same8(name,"module",0)+same8(name,"use",0)+same8(name,"match",0)
+
+fn eh_emit(position,count)
+    if get(55)==180
+        put(56,1)
+    else
+        let line = lsp_position_line(position)
+        let col = lsp_position_column(position)
+        let a = write_byte(es_comma(get(54),get(55)),123)
+        let b = es_range(ed_key(a,"range"),line,col,line,col+count)
+        let c = write_bytes(ed_next_key(b,"kind"),"1}")
+        let next = put(54,c)
+        put(55,get(55)+1)
+
+fn eh_match_token(data: [byte],i,count,position,mode)
+    if mode==0
+        if get(51)>=i && get(51)<i+count
+            let a = put(52,i+1)
+            put(53,count)
+        else
+            0
+    else
+        if count==get(53)
+            if same8(slice(data,i,count),slice(data,get(52)-1,count),0)
+                eh_emit(position,count)
+            else
+                0
+        else
+            0
+
+fn eh_token(data: [byte],i,position,mode)
+    let end = es_name_end(data,i,len(data))
+    let count = end-i
+    if count>0 && count<=48 && es_word(es_char(data,end))==0 && es_char(data,end)<128
+        if eh_reserved(slice(data,i,count))
+            0
+        else
+            eh_match_token(data,i,count,position,mode)
+    else
+        0
+
+fn eh_code(data: [byte],i,position,mode,c)
+    if c==34 || c==39
+        put(49,c)
+    else
+        if c==47 && es_char(data,i+1)==47
+            put(49,47)
+        else
+            if es_head(c)>0 && es_word(es_char(data,i-1))==0 && es_char(data,i-1)<128
+                eh_token(data,i,position,mode)
+            else
+                0
+
+fn eh_step(data: [byte],i,mode)
+    let position = get(50)
+    let next = put(50,lsp_position_next(data,i,position))
+    let c = at(data,i)
+    if c==10 || c==13
+        put(49,0)
+    else
+        let state = get(49)
+        if state==0
+            eh_code(data,i,position,mode,c)
+        else
+            if state!=47 && c==state
+                put(49,0)
+            else
+                0
+
+fn eh_walk(data: [byte],mode)
+    let a = put(49,0)
+    let b = put(50,0)
+    for i in 0..len(data) with s=0
+        eh_step(data,i,mode)
+
+fn eh_highlight(id: [byte],data: [byte],line,col)
+    let offset = lsp_utf16_offset(data,line,col)
+    if offset<0
+        es_error(id,"Position is outside a UTF-16 character boundary.")
+    else
+        let a = put(51,offset)
+        let b = put(52,0)
+        let c = put(53,0)
+        let scanned = eh_walk(data,0)
+        if get(52)==0
+            ec_empty(id)
+        else
+            eh_results(id,data)
+
+fn eh_results(id: [byte],data: [byte])
+    let a = write_byte(ed_next_key(ed_response(0,id),"result"),91)
+    let b = put(54,a)
+    let c = put(55,0)
+    let d = put(56,0)
+    let scanned = eh_walk(data,1)
+    if get(56)
+        es_error(id,"Document highlight count exceeds local limit.")
+    else
+        write_bytes(get(54),"]}")
+
 fn es_host_position(record: [byte], id: [byte], start, mode)
     let a = ed_line(record,start)
     let b = ed_line(record,a+1)
@@ -443,12 +550,15 @@ fn es_host_position(record: [byte], id: [byte], start, mode)
         if mode==4
             es_completion(id,data,line,col)
         else
-            es_hover(id,data,line,col)
+            if mode==5
+                eh_highlight(id,data,line,col)
+            else
+                es_hover(id,data,line,col)
 
 fn main(n)
     let record = bytes(0,n)
     let mode_end = ed_line(record,0)
-    let mode = same8(bytes(0,mode_end),"symbols",0) + 2*same8(bytes(0,mode_end),"folding",0) + 3*same8(bytes(0,mode_end),"hover",0) + 4*same8(bytes(0,mode_end),"completion",0)
+    let mode = same8(bytes(0,mode_end),"symbols",0) + 2*same8(bytes(0,mode_end),"folding",0) + 3*same8(bytes(0,mode_end),"hover",0) + 4*same8(bytes(0,mode_end),"completion",0) + 5*same8(bytes(0,mode_end),"highlight",0)
     let id_first = mode_end+1
     let id_end = ed_line(record,id_first)
     let id_node = json_parse(id_first,id_end-id_first,0,16)

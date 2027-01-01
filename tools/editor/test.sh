@@ -106,9 +106,9 @@ replay() {
     done < "$fixtures"
     [[ $batches -eq $total && $ok -eq $admitted && $rejected -eq $refused ]]
 }
-replay "$root/tools/editor/worker-fixtures.records" workers 131 113 18
-printf '%s\n' 'PASS: exact request/diagnostic worker lifecycle, bounded Unicode document symbols, folding ranges, lexical hovers and bounded completion, grammar forms, range, refusal and real compiler correction.'
+replay "$root/tools/editor/worker-fixtures.records" workers 155 137 18
+printf '%s\n' 'PASS: exact request/diagnostic worker lifecycle, bounded Unicode document symbols, folding ranges, lexical hovers, bounded completion and text highlights, grammar forms, range, refusal and real compiler correction.'
 if [[ -z $runner ]]; then
-    replay "$root/tools/editor/stdio-fixtures.records" stdio 8 3 5
-    printf '%s\n' 'PASS: real native stdio session with byte-counted responses, retained-buffer symbols, folding, hover and completion, stale-version suppression and close clearing.'
+    replay "$root/tools/editor/stdio-fixtures.records" stdio 9 4 5
+    printf '%s\n' 'PASS: real native stdio session with byte-counted responses, retained-buffer symbols, folding, hover, completion and highlights, stale-version suppression and close clearing.'
 fi

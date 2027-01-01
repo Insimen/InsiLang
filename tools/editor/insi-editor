@@ -91,7 +91,7 @@ while read_header; do
             frame_output
             version=$((next+1)); uri=$next_uri
             ;;
-        hover|completion)
+        hover|completion|highlight)
             IFS= read -r ident <&3 && IFS= read -r hover_line <&3 && IFS= read -r hover_col <&3 || die 'missing position request record'
             [[ -n $ident && $hover_line =~ ^[0-9]{1,5}$ && $hover_col =~ ^[0-9]{1,5}$ && -f $work/document ]] || die 'invalid retained position record'
             { printf '%s\n%s\n%s\n%s\n' "$operation" "$ident" "$hover_line" "$hover_col"; cat "$work/document"; } | timeout 10 "$work/symbols" > "$work/response" || die 'document position query refused'
