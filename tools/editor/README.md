@@ -1,4 +1,4 @@
-# Local editor diagnostics, symbols, folding, hover and completion
+# Local editor diagnostics, symbols, folding, hover, completion and highlights
 
 `insi-editor` is a deliberately small, local stdio adapter for a trusted
 portable InsiLang compiler. It accepts Language Server Protocol (LSP)
@@ -6,7 +6,7 @@ messages from one editor connection and publishes direct compiler
 syntax/name/type diagnostics for **one open document**, using full-text
 changes. It also returns a read-only lexical declaration outline and
 line-only folding ranges, lexical declaration hovers and bounded
-completion of same-document declaration names for that same buffer. It
+completion of same-document declaration names and lexical text highlights for that same buffer. It
 does not require or start a network service. This is not a complete
 language server or a published editor extension.
 
@@ -34,7 +34,7 @@ The adapter advertises default UTF-16 positions, full-text synchronization
 (`openClose: true`, `change: 1`), `documentSymbolProvider: true` and
 `foldingRangeProvider: true`, `hoverProvider: true` and an empty
 `completionProvider` options object (manual invocation, no trigger
-characters or resolve provider). It accepts a client that offers UTF-16
+characters or resolve provider), and `documentHighlightProvider: true`. It accepts a client that offers UTF-16
 or omits the optional encoding list; an explicit list without UTF-16 is
 rejected. The supported lifecycle is:
 
@@ -49,6 +49,7 @@ rejected. The supported lifecycle is:
   buffer and returns only lexical declaration-name information;
 * `textDocument/completion` accepts a UTF-16 cursor in that buffer and
   returns exact-prefix lexical declaration-name completion items;
+* `textDocument/documentHighlight` returns bounded lexical text highlights at a UTF-16 position in the retained document;
 * `textDocument/didClose` clears diagnostics and releases the current
   buffer; a subsequent open starts a new version history;
 * `shutdown` responds with `null`, followed by `exit`.
@@ -135,6 +136,23 @@ rather than a partial list. Client range-limit hints do not change this
 fixed local bound. Wrong or closed URIs return a parameter error, and
 stale document notifications cannot change the returned ranges. Folding
 does not invoke the compiler, discover files, or maintain another index.
+
+## Lexical document highlights
+
+`textDocument/documentHighlight` returns source-order LSP
+DocumentHighlight records of kind Text (1) for complete, case-sensitive
+ASCII identifier spellings matching the token under the cursor. This is a
+local lexical feature, **not** semantic reference lookup, scope resolution,
+rename support or a cross-document index. The position must be inside the
+token, not at its exclusive end. Tokens touching non-ASCII identifier bytes,
+numeric-leading words, overlong identifiers and reserved/common grammar
+keywords are not highlighted. Quoted text and line comments are excluded;
+single-line malformed quotes recover at the next line. UTF-8 and UTF-16
+boundaries follow the existing position mapper. Empty or non-token
+positions return an empty list. More than 180 matching tokens returns a
+bounded parameter error rather than a partial list. The current buffer is
+scanned linearly with two passes; no compiler invocation, filesystem
+operation, persistent index, or new worker is introduced.
 
 ## Lexical declaration hover
 
@@ -234,7 +252,7 @@ frame body, 32,768-byte encoded JSON source-text content (before decoding),
 1,024-byte raw URI/ID string tokens, signed 32-bit request integer IDs,
 nonnegative signed 32-bit document versions, 4,096 JSON scratch slots,
 at most 4,096 bytes of compiler diagnostics, and at most 180 recognized
-declarations per outline or eligible completion query. The trusted
+declarations per outline or eligible completion query, and at most 180 matching lexical highlights. The trusted
 compiler is invoked with a 10-second wall-clock limit per document. Inputs exceeding
 the local limits fail rather than being silently truncated. The child
 workers still use the compiler's ordinary portable memory bounds. This is
@@ -260,13 +278,13 @@ rather than compared across platforms and is never executed. The invalid
 compile must reproduce the exact diagnostic cursor, and the diagnostic
 worker must map it to the exact independently verified UTF-16 position.
 
-Both native and WASI replay 131 worker/compiler invocations (113 success,
+Both native and WASI replay 155 worker/compiler invocations (137 success,
 18 refusal) with exact inputs, statuses, stderr and worker output bytes.
-The native Linux launcher also executes eight real stdio transcripts
-(three successful sessions and five explicit refusals). These preserve
+The native Linux launcher also executes nine real stdio transcripts
+(four successful sessions and five explicit refusals). These preserve
 initialization, versioned error publication, correction, stale/equal
 version suppression, close, shutdown, malformed input refusals, retained
-symbols, folding, hover, completion, Unicode bounds and byte-counted
+symbols, folding, hover, completion, lexical highlights, Unicode bounds and byte-counted
 response frames. The original independent semantic assertions validated
 the snapshots before they were frozen; native and WASI worker bytes were
 verified identical.
