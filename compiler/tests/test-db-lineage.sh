@@ -4,9 +4,14 @@
 set -euo pipefail
 export LC_ALL=C
 umask 077
-[[ $# == 1 && -f $1 && -x $1 ]] || { printf 'usage: test-db-lineage.sh CATALOG\n' >&2; exit 2; }
+[[ ( $# == 1 || $# == 2 ) && -f $1 && -x $1 ]] || { printf 'usage: test-db-lineage.sh CATALOG [LINEAGE]\n' >&2; exit 2; }
 catalog=$1
 case "$catalog" in /*) ;; *) catalog="$PWD/$catalog";; esac
+lineage=${2:-}
+if [[ -n $lineage ]]; then
+    [[ -f $lineage && -x $lineage ]] || exit 2
+    case "$lineage" in /*) ;; *) lineage="$PWD/$lineage";; esac
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
@@ -83,3 +88,80 @@ grep -Fx 'Catalog parent commit mismatch.' reason
 reject compact damaged
 cmp damaged damaged-before
 printf '%s\n' 'PASS: stale equal-length delta, valid restart, 12 torn-write boundaries, known-good recovery, parent checksum refusal.'
+
+
+# Optional new native read-only audit. Preserve the old catalog checks above.
+if [[ -n $lineage ]]; then
+    le_word() {
+        local hex i
+        printf -v hex '%016x' "$1"
+        for ((i=14;i>=0;i-=2)); do printf '%b' "\\x${hex:i:2}"; done
+    }
+    printf 'untouched output descriptor\000\377' > canary
+    cp canary canary-original
+    checks=0
+    lineage_check() {
+        local expected_status=$1 file=$2 size=$3 limit=$4 expected=$5 status=0
+        cp "$file" lineage-original
+        { le_word "$size"; le_word "$limit"; } |
+            "$lineage" 3<"$file" 4<>canary >lineage-output 2>lineage-error || status=$?
+        test "$status" = "$expected_status"
+        if [[ $status == 0 ]]; then
+            printf '%s\n' "$expected" | cmp - lineage-output
+            test ! -s lineage-error
+        else
+            printf '%s\n' "$expected" | cmp - lineage-error
+            test ! -s lineage-output
+        fi
+        cmp "$file" lineage-original
+        cmp canary canary-original
+        checks=$((checks+1))
+    }
+    lineage_check 0 base 64 1 0
+    lineage_check 0 compact2 "$good" 1 2
+    lineage_check 0 current "$total" 2 2
+    lineage_check 2 current "$total" 1 'Catalog history limit exhausted.'
+    for limit in 0 -1 4097 -9223372036854775808 9223372036854775807; do
+        lineage_check 2 current "$total" "$limit" 'Invalid catalog history limit.'
+    done
+    for size in 0 63 -1 "$((total+8))" "$((total-1))" 9223372036854775807; do
+        lineage_check 2 current "$size" 2 'Invalid catalog file size.'
+    done
+    # A third append on the original chain leaves commit 1 more than one
+    # record behind the head. Old reachable validation deliberately passes.
+    printf 'edit 2\nput 2 order:k 4\nnext\nend\n' | "$catalog" 3<second >history-delta
+    cat second history-delta >history
+    history_size=$(wc -c <history | tr -d ' ')
+    first_size=$(wc -c <first | tr -d ' ')
+    lineage_check 0 history "$history_size" 4 0
+    lineage_check 2 history "$history_size" 3 'Catalog history limit exhausted.'
+    cp history old-damaged
+    printf '\377' | dd of=old-damaged bs=1 seek=$((first_size-1)) conv=notrunc 2>/dev/null
+    printf 'head\n' | "$catalog" 3<old-damaged | grep -Fx "3 1 $history_size"
+    printf 'check\n' | "$catalog" 3<old-damaged | grep -Fx "3 1 $history_size"
+    lineage_check 2 old-damaged "$history_size" 4 'Catalog history commit mismatch.'
+    # A recorded intact boundary may precede an interrupted append.
+    for cut in 1 32 "$payload" "$((delta-64))" "$((delta-1))"; do
+        { cat compact2; head -c "$cut" valid-delta; } >history-torn
+        torn_size=$(wc -c <history-torn | tr -d ' ')
+        lineage_check 0 history-torn "$good" 1 2
+        if (( torn_size % 8 )); then
+            lineage_check 2 history-torn "$torn_size" 2 'Invalid catalog file size.'
+        else
+            lineage_check 2 history-torn "$torn_size" 2 'Invalid catalog commit record.'
+        fi
+    done
+    # Real maximum-size chain: use the ordinary transaction command, not
+    # fabricated trailers. Each append is only to this private fixture.
+    cp history deep-history
+    for ((epoch=3;epoch<4096;epoch++)); do
+        printf 'edit %d\nput %d order:k 4\nnext\nend\n' "$epoch" "$epoch" |
+            "$catalog" 3<deep-history >history-delta
+        cat history-delta >>deep-history
+        if (( epoch == 4094 )); then maximum_size=$(wc -c <deep-history | tr -d ' '); fi
+    done
+    deep_size=$(wc -c <deep-history | tr -d ' ')
+    lineage_check 0 deep-history "$maximum_size" 4096 0
+    lineage_check 2 deep-history "$deep_size" 4096 'Catalog history limit exhausted.'
+    printf '%s\n' "PASS: $checks bounded read-only catalog history checks, old metadata, known boundary and exact depth."
+fi

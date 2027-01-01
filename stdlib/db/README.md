@@ -163,3 +163,23 @@ its parent. Scalar slots 769–993 are reserved for catalog traversal,
 including the immediate-parent trailer. The check does not recursively
 validate obsolete historical commits; `catalog_scan` validates the
 reachable records.
+
+### Optional bounded history audit
+
+Include [lineage.insi](lineage.insi) after the store and catalog libraries.
+On the native server file adapter, `catalog_verify_lineage(size,maximum)`
+validates the complete IDP1 trailer chain from an explicit known boundary
+back to its compact root or initial generation zero. The maximum is the
+number of trailers including the head (1–4096). The function returns the
+root generation. Invalid head/ancestor, mismatched predecessor revision,
+invalid bounds or insufficient record budget fails before returning any
+result. It reads inherited FD 3 and uses only the reserved parent-trailer
+scratch slots 986–993, without writing or modifying a selected transaction.
+
+The caller must provision a stable read-only file descriptor under its
+storage lock. This optional audit checks historical trailer metadata, not
+all obsolete payloads, artifact identity, authenticity, or durable fsync.
+It does not discover unknown commit boundaries, repair files, or authorize
+a publication. Use `catalog_scan` separately to verify all reachable data,
+and the existing independently recorded known-good boundary for restoration.
+The actual native regression gate covers Linux x86-64.
