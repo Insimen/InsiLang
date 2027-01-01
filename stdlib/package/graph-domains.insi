@@ -1,0 +1,53 @@
+// Diagnose all candidate domains of an explicit fixed dependency graph.
+// Include graph-select.insi and its dependencies first.
+fn pgd_rows(domain: [byte],pos,count)
+    if pos==len(domain)
+        count
+    else
+        if count>=32
+            fail "Invalid package selection plan."
+        else
+            let end=psp_end(domain,pos,128)
+            if semver_valid(slice(domain,pos,end-pos))==0
+                fail "Invalid package selection plan."
+            else
+                pgd_rows(domain,end+1,count+1)
+
+// State combines the byte cursor and aggregate number of candidate rows.
+// Validate the complete catalog before running any domain selection.
+fn pgd_validate(catalog: [byte],widths: [int],index,state)
+    let pos=state/129
+    let width=at(widths,index)
+    if width<0 || width>4128 || width>len(catalog)-pos
+        fail "Invalid package selection plan."
+    else
+        let rows=pgd_rows(slice(catalog,pos,width),0,0)
+        let count=state%129+rows
+        if count>128
+            fail "Invalid package selection plan."
+        else
+            (pos+width)*129+count
+
+fn pgd_diagnose(catalog: [byte],widths: [int],dependencies: [int],clauses: [byte],index,state)
+    let start=for i in 0..index with pos=0
+        pos+at(widths,i)
+    let domain=slice(catalog,start,at(widths,index))
+    let chosen=pgs_walk(domain,dependencies,index,clauses,0,0,0)
+    let bit=impact_bit(index)
+    state+(chosen==0)*bit+(chosen%2)*bit*65536
+
+// Low mask: no matching key; next mask: ambiguous greatest key.
+// Invalid input fails; this diagnostic does not authorize any lock.
+fn package_graph_domain_diagnostics(catalog: [byte],widths: [int],dependencies: [int],order: [int],clauses: [byte])
+    let graph=dependency_impact_mask(dependencies,order,0)
+    if len(widths)!=len(dependencies) || len(catalog)>16512 || len(clauses)>33536
+        fail "Invalid package selection plan."
+    else
+        let validated=pgs_scan(slice(catalog,0,0),clauses,dependencies,0,1)
+        let checked=for index in 0..len(widths) with state=0
+            pgd_validate(catalog,widths,index,state)
+        if checked/129!=len(catalog)
+            fail "Invalid package selection plan."
+        else
+            for index in 0..len(widths) with state=0
+                pgd_diagnose(catalog,widths,dependencies,clauses,index,state)

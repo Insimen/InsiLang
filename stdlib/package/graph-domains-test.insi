@@ -1,0 +1,42 @@
+// Graph/order/width counts, LE i64 arrays, LE u16 catalog length,
+// concatenated catalog and edge-constraint bytes.
+fn pgd_fixture(data: [byte],count,orders,width_count,offset)
+    let dependencies=for i in 0..count
+        read_i64_le(data,3+8*i)
+    let order=for i in 0..orders
+        read_i64_le(data,3+8*(count+i))
+    let widths=for i in 0..width_count
+        read_i64_le(data,3+8*(count+orders+i))
+    let size=read_u16_le(data,offset)
+    if size>len(data)-offset-2
+        fail "Invalid graph domains fixture."
+    else
+        let catalog=slice(data,offset+2,size)
+        let clauses=slice(data,offset+2+size,len(data)-offset-2-size)
+        let a=put(0,1234567)
+        let b=put(65535,9876543)
+        let result=package_graph_domain_diagnostics(catalog,widths,dependencies,order,clauses)
+        if get(0)!=a || get(65535)!=b
+            fail "Graph domain state changed."
+        else
+            write_lf(write_int(write_lf(write_int(0,result%65536)),result/65536))
+
+fn main(n)
+    if n<5
+        fail "Invalid graph domains fixture."
+    else
+        let data=bytes(0,n)
+        let count=at(data,0)
+        let orders=at(data,1)
+        let widths=at(data,2)
+        let offset=3+8*(count+orders+widths)
+        if count>17 || orders>17 || widths>17 || offset>n-2
+            fail "Invalid graph domains fixture."
+        else
+            if count==0 || orders==0
+                fail "Expected one to sixteen package modules and a complete order."
+            else
+                if widths==0
+                    fail "Invalid package selection plan."
+                else
+                    pgd_fixture(data,count,orders,widths,offset)
