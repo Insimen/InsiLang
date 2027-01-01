@@ -1,0 +1,130 @@
+// Offline final HTTP/1.1 API response prefix framing (no transport).
+// Include views.insi and response-frame.insi first. Strict explicit length,
+// 204/304 bodyless, 205 explicit zero length. Preserve all existing APIs.
+fn ar_prefix_byte(data: [byte],start,i)
+    let c=at(data,start+i)
+    if i<9
+        c==at("HTTP/1.1 ",i)
+    else
+        if i==9
+            (c>=50)*(c<=53)
+        else
+            if i<12
+                (c>=48)*(c<=57)
+            else
+                c==32
+
+fn ar_prefix(data: [byte],start,end)
+    for i in 0..hr_min(end-start,13) with ok=1
+        ok*ar_prefix_byte(data,start,i)
+
+// The base fixed/EOF framer's positive metadata occupies less than 50
+// bits; appending ten status bits fits in a signed i64.
+fn ar_pack(meta,status)
+    if meta<0
+        meta
+    else
+        meta*1024+status
+
+fn ar_body(data: [byte],origin,start,cap,context,state)
+    let status=context/4
+    let eof=context%4/2
+    let size=state/8-1
+    let header=start-origin
+    if status==204
+        if size>=0
+            -2
+        else
+            ar_pack(hr_meta(header,header,0,1),status)
+    else
+        if status==304
+            // Content-Length, when present, describes the representation,
+            // not a wire body. Current header size limits still apply.
+            ar_pack(hr_meta(header,header,0,1),status)
+        else
+            if size<0 || (status==205 && size!=0)
+                -2
+            else
+                ar_pack(hr_body(data,origin,start,cap,eof,state),status)
+
+// The low two context bits carry the existing line-cap/EOF flags.
+fn ar_fields(data: [byte],origin,start,end,context,state,count,cap)
+    let stop=hr_line(data,start,end,context%4)
+    if stop<0
+        stop
+    else
+        if stop==start
+            ar_body(data,origin,stop+2,cap,context,state)
+        else
+            if count>=64
+                -3
+            else
+                let next=hr_header(data,start,stop,state)
+                if next<0
+                    next
+                else
+                    ar_fields(data,origin,stop+2,end,context,next,count+1,cap)
+
+fn ar_begin(data: [byte],start,cap,eof)
+    let available=len(data)-start
+    let line_cap=hr_min(cap,1024)
+    let header_cap=hr_min(cap,8192)
+    let line_end=start+hr_min(available,line_cap)
+    let head_end=start+hr_min(available,header_cap)
+    if ar_prefix(data,start,line_end)==0
+        -2
+    else
+        let stop=hr_line(data,start,line_end,2*eof+(available>=line_cap))
+        if stop<0
+            stop
+        else
+            if stop-start<13
+                -2
+            else
+                let status=(at(data,start+9)-48)*100+(at(data,start+10)-48)*10+at(data,start+11)-48
+                let context=status*4+2*eof+(available>=header_cap)
+                ar_fields(data,start,stop+2,head_end,context,0,0,cap)
+
+fn http_api_response_frame(data: [byte],start,cap,eof)
+    if start<0 || start>len(data) || cap<1 || cap>65536 || eof<0 || eof>1
+        -2
+    else
+        ar_begin(data,start,cap,eof)
+
+fn ar_meta_valid(meta)
+    if meta<=0
+        0
+    else
+        let status=meta%1024
+        let frame=meta/1024
+        if status<200 || status>599 || http_frame_mode(frame)!=1
+            0
+        else
+            if (status==204)+(status==205)+(status==304)
+                http_frame_length(frame)==0
+            else
+                1
+
+fn http_api_frame_status(meta)
+    if ar_meta_valid(meta)
+        meta%1024
+    else
+        -1
+
+fn http_api_frame_wire(meta)
+    if ar_meta_valid(meta)
+        http_frame_wire(meta/1024)
+    else
+        -1
+
+fn http_api_frame_body(meta)
+    if ar_meta_valid(meta)
+        http_frame_body(meta/1024)
+    else
+        -1
+
+fn http_api_frame_length(meta)
+    if ar_meta_valid(meta)
+        http_frame_length(meta/1024)
+    else
+        -1

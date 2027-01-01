@@ -1,0 +1,8 @@
+// A separate driver admits the entire 65,536-byte wire input.
+fn main(n)
+    let meta=http_api_response_frame(bytes(0,n),0,65536,0)
+    let a=write_byte(write_int(0,meta),124)
+    let b=write_byte(write_int(a,http_api_frame_status(meta)),124)
+    let c=write_byte(write_int(b,http_api_frame_wire(meta)),124)
+    let d=write_byte(write_int(c,http_api_frame_body(meta)),124)
+    write_lf(write_int(d,http_api_frame_length(meta)))
