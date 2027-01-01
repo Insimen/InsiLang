@@ -1,0 +1,70 @@
+fn anchor(n)
+    n
+fn choose(a,b)
+    if a<b
+        b+a*2
+    else
+        b+a*3
+fn fold0(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold1(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold2(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold3(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold4(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold5(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold6(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold7(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold8(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold9(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold10(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold11(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold12(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold13(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold14(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold15(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold16(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn fold17(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+
+fn main(n)
+    let a=fold0(0,3,5)
+    let b=fold17(0,3,5)
+    if a==17 && b==17
+        let output=send(0,65)
+        1
+    else
+        fail "Fold ledger mismatch."

@@ -22,8 +22,8 @@ compares complete objects before the system linker adds its own metadata.
 
 | Output | Current bytes | Platform test coverage across revisions |
 | --- | ---: | --- |
-| Linux x86-64 ELF | 64,160 | Two native rebuilds and [benchmarks](../performance.md) |
-| [Windows x64 PE32+](windows.md) | 71,680 | Windows Server 2025 console, language, library and binary I/O checks |
+| Linux x86-64 ELF | 69,361 | Two native rebuilds and [benchmarks](../performance.md) |
+| [Windows x64 PE32+](windows.md) | 77,312 | Windows Server 2025 console, language, library and binary I/O checks |
 | [Linux and Android ARM64 CLI](arm64.md) | 73,284 | Two native Linux ARM64 rebuilds, language and library checks |
 | [Android ARM64 shared library](arm64.md) | 74,244 | Two native rebuilds through the Linux ARM64 loader |
 | [macOS ARM64 object](apple.md) | 75,520 | macOS 15 on Apple Silicon, language, library and binary I/O checks |
@@ -95,7 +95,7 @@ compiler/build-source insic-ios.o "$work/insic" > "$work/ios.insi"
 ```
 
 The packer bounds each source file and assembled unit to 65,536 bytes.
-The current WASI compiler unit is 62,413 packed bytes; its raw source
+The current WASI compiler unit is 59,920 packed bytes; its raw source
 is 85,152 bytes and cannot be passed directly to the portable compiler.
 Raw application inputs keep their original limits. Packing preserves the
 code generator behavior; the WASI backend now grows memory on demand.
@@ -163,3 +163,17 @@ instructions and supply their own startup and container format. Native
 views and call frames are internal to each target. Exchange byte buffers
 at an external interface. The compiler and programs are bounded and do
 not provide an OS sandbox.
+
+## Checked scalar-fold lowering (portable Linux x64)
+
+The compiler may recognize an already checked immutable input-byte fold whose
+body is one admitted two-scalar recurrence. It retains the normal parser,
+unsigned range and input checks, logical call budget, signed arithmetic
+checks and stack-floor semantics. A fast loop runs only after a sufficient
+range and virtual-stack preflight; otherwise a checked continuation preserves
+refusal order. At most 17 cold continuations are recorded; ordinary loops
+remain the fallback for other traces. Hot code retains the original fold
+footprint, and cold continuations are appended after regular functions. If
+the existing output budget cannot hold the tail, the compiler restores
+checked register loops in place, with padding preserving ordinary function
+locations. The portable source and output admission limits are unchanged.

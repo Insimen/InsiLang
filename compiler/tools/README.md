@@ -63,10 +63,12 @@ Packing preserves declarations and requires no runtime support in the
 resulting executable. Tests compare complete host and generated target
 binaries against the original packer whenever its output fits.
 The shortener is exclusive to trusted compiler bootstrap modules. It maps 439
-selected internal identifier spellings to distinct three-character aliases:
-`Q` followed by the two uppercase base36 digits of the fixed dictionary index.
-It rejects raw input identifiers in that exact three-character namespace and
-also the historical `QZ` prefix; the old four-character spellings are not
+selected internal identifier spellings to distinct aliases. The 97 fixed
+two-character entries use `Q0` through `QY`, `Qa` through `Qz`, and
+`Z0` through `ZZ`. The remaining entries retain `Q` followed by two uppercase
+base36 digits of their dictionary index.
+It rejects raw input identifiers in these exact two- and three-character
+namespaces and also the historical `QZ` prefix; the old four-character spellings are not
 accepted as raw input. All other word tokens, quoted bytes and comments are
 preserved. This reservation is internal to source assembly, not program
 syntax or the portable compiler's ordinary identifier namespace. It rejects overlong words and unterminated
@@ -78,8 +80,8 @@ wide native-host generator from the verified frozen bootstrap.
 An explicit `--wide` option increases only the aggregate limit to 1 MiB;
 compile that output with the [native stage-zero cross-compiler](../server/README.md),
 not a portable seed.
-The final wide-server source sizes are 75,226 bytes for Linux x64, 62,627
-bytes for ARM64 and 74,134 bytes for Windows x64 at this revision; these
+The final wide-server source sizes are 79,153 bytes for Linux x64, 62,002
+bytes for ARM64 and 78,178 bytes for Windows x64 at this revision; these
 change as source evolves. The packed portable compiler sources remain below
 65,536 bytes on all seven targets, without changing the admitted source
 limit for user programs.

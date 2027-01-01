@@ -6,6 +6,7 @@ fn target_offset(n)
     n
 
 fn finish(size, entry)
+    let end=fr_tail(size)
     if get(127)
         // Optional initial entry shim. Save initial RSP in reserved input
         // padding, then jump to the unchanged stdin/runtime entry at 256.
@@ -14,25 +15,16 @@ fn finish(size, entry)
         let linked=target(next-4,256)
         let head=elf(get(2))
         let runtime=startup(entry)
-        let redirect=word(24,4194304+size)
+        let redirect=word(24,4194304+end)
         get(2)
     else
-        let head = elf(size)
+        let head = elf(end)
         let runtime = startup(entry)
-        size
+        end
 
 // Pair-only immutable scalar register replay after the existing guard.
 fn pair_arg(code)
     520-code
-
-fn pair_has(expr,which,part)
-    let code=sel_pick(expr,part)
-    (which==part)+(which!=part)*(code>=513)*(code<=514)
-
-fn pair_ok(expr,which)
-    let op=expr/1024%64
-    let more=expr/67108864%64
-    pair_has(expr,which,1)*((op==0)+(op!=0)*pair_has(expr,which,2))*((more==0)+(more!=0)*pair_has(expr,which,3))
 
 fn pair_mov(dst,src)
     three(72+4*(dst>=8)+(src>=8),139,192+8*(dst%8)+src%8)

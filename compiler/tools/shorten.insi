@@ -1,6 +1,6 @@
 // Internal server bootstrap identifiers only. Each fixed alias is injective.
-// Internal source only: reject the historic QZ prefix and exact Q + two
-// uppercase base36 digits, the new three-character alias namespace.
+// Internal source only: reserve exact Q + one or two uppercase base36
+// digits and the historic QZ prefix; no ordinary source namespace change.
 // No syntax, keyword, builtin, numeric literal, quoted byte or comment changes.
 fn word(c)
     c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
@@ -113,18 +113,61 @@ fn reserved_alias(t: [byte])
         if at(t,1)==90
             1
         else
-            if len(t)==3
-                alias_digit_byte(at(t,1))*alias_digit_byte(at(t,2))
+            if len(t)==2
+                alias_digit_byte(at(t,1)) || at(t,1)>=97 && at(t,1)<=122
             else
-                0
+                if len(t)==3
+                    alias_digit_byte(at(t,1))*alias_digit_byte(at(t,2))
+                else
+                    0
     else
-        0
+        if len(t)==2 && at(t,0)==90
+            alias_digit_byte(at(t,1))
+        else
+            0
+
+// Exact secondary internal dictionary; 1..35 map to Q0..QY.
+// Other existing dictionary indices retain the original three bytes.
+fn short_alias(id)
+    let part0 = 1*(id==360) + 2*(id==361) + 3*(id==363) + 4*(id==10) + 5*(id==6) + 6*(id==12) + 7*(id==16)
+    let part1 = 8*(id==13) + 9*(id==31) + 10*(id==365) + 11*(id==369) + 12*(id==20) + 13*(id==8) + 14*(id==30)
+    let part2 = 15*(id==362) + 16*(id==4) + 17*(id==384) + 18*(id==364) + 19*(id==371) + 20*(id==385) + 21*(id==38)
+    let part3 = 22*(id==372) + 23*(id==373) + 24*(id==14) + 25*(id==80) + 26*(id==133) + 27*(id==18) + 28*(id==407)
+    let part4 = 29*(id==1) + 30*(id==24) + 31*(id==95) + 32*(id==37) + 33*(id==52) + 34*(id==98) + 35*(id==15)
+    part0 + part1 + part2 + part3 + part4 + short_more(id)
+
+// Existing whitelist IDs only: 36..61 Q[a-z], 62..97 Z[0-9A-Z].
+fn short_more(id)
+    let p0 = 36*(id==368) + 37*(id==382) + 38*(id==426) + 39*(id==150) + 40*(id==44) + 41*(id==23) + 42*(id==377)
+    let p1 = 43*(id==404) + 44*(id==19) + 45*(id==41) + 46*(id==25) + 47*(id==22) + 48*(id==367) + 49*(id==199)
+    let p2 = 50*(id==226) + 51*(id==219) + 52*(id==378) + 53*(id==81) + 54*(id==45) + 55*(id==36) + 56*(id==142)
+    let p3 = 57*(id==21) + 58*(id==403) + 59*(id==64) + 60*(id==394) + 61*(id==202) + 62*(id==17) + 63*(id==415)
+    let p4 = 64*(id==134) + 65*(id==83) + 66*(id==42) + 67*(id==26) + 68*(id==413) + 69*(id==399) + 70*(id==366)
+    let p5 = 71*(id==235) + 72*(id==203) + 73*(id==39) + 74*(id==402) + 75*(id==370) + 76*(id==201) + 77*(id==70)
+    let p6 = 78*(id==61) + 79*(id==43) + 80*(id==388) + 81*(id==434) + 82*(id==439) + 83*(id==135) + 84*(id==57)
+    let p7 = 85*(id==56) + 86*(id==53) + 87*(id==40) + 88*(id==62) + 89*(id==35) + 90*(id==401) + 91*(id==396)
+    let p8 = 92*(id==387) + 93*(id==71) + 94*(id==420) + 95*(id==223) + 96*(id==392) + 97*(id==391)
+    p0 + p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8
+
+fn short_digit(n)
+    if n<=35
+        alias_digit(n-1)
+    else
+        if n<=61
+            97+n-36
+        else
+            alias_digit(n-62)
 
 fn emit_alias(id,out)
-    let a=send(out,81)
-    let b=send(out+1,alias_digit(id/36))
-    let c=send(out+2,alias_digit(id%36))
-    out+3
+    let short=short_alias(id)
+    let a=send(out,81+9*(short>61))
+    if short
+        let b=send(out+1,short_digit(short))
+        out+2
+    else
+        let b=send(out+1,alias_digit(id/36))
+        let c=send(out+2,alias_digit(id%36))
+        out+3
 
 fn replace_word(data: [byte], i, out)
     let end = token_end(data,i,64)

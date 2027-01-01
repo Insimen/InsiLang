@@ -1,0 +1,18 @@
+fn anchor(n)
+    n
+fn choose(a,b)
+    if a<b
+        b+a*2
+    else
+        b+a*3
+fn fold_read(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+fn main(n)
+    let result=fold_read(0,n,0)
+    let c=argc(0)
+    if result==3 && c==2 && arglen(1)==1 && argchr(1,0)==90
+        let a=send(0,65)
+        1
+    else
+        fail "Fold argv mismatch."

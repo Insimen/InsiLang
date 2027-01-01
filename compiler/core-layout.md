@@ -12,6 +12,10 @@ Payload flags 5324..5355, member kinds plus one 5356..6315.
 Struct count 6316, 28 records of 19 words at 6317..6848.
 The projected WASI frontend uses slots 115..117 for the scalar magnitude and exact literal flag/value, 119 for the one-operation proof, 120..123 for input-base immediate relocation sites, and 6849..6871 for immutable local bounds. These are untouched in native targets.
 Call fixups use 6900..47999; WASI literal spans remain 48000..65535.
+Portable Linux x64 uses 48000..48012 for scalar-fold recognition and
+48013..48099 for its bounded cold-loop ledger: count, at most 17 five-word
+records, and tail byte budget. The selector records begin at 48100. These
+backend-specific slots are not WASI literal spans.
 Chunk whitespace/comments for bounded recursion.
 Keywords packed exactly; identifiers compare full spelling.
 Buckets 1664..1919; kind/link +2560/+2561.

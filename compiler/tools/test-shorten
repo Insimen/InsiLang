@@ -10,7 +10,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 "$ic" < "$root/compiler/tools/shorten.insi" > "$work/shorten"
 chmod 700 "$work/shorten"
-# Every entry must have a distinct spelling and expected three-character alias.
+# Every entry must have a distinct spelling and expected exact two- or three-character alias.
 grep -Eo '[0-9]+ \* same8\(t,"[A-Za-z_][A-Za-z0-9_]*",0\)' "$root/compiler/tools/shorten.insi" |
     sed -E 's/^([0-9]+) \* same8\(t,"([^"]+)",0\)$/\1 \2/' > "$work/table"
 awk '
@@ -19,7 +19,9 @@ awk '
 ' "$work/table"
 awk '{print $2}' "$work/table" > "$work/words"
 awk 'function digit(n) {return substr("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",n+1,1)}
-    {printf "Q%s%s\n",digit(int($1/36)),digit($1%36)}' "$work/table" > "$work/aliases"
+    BEGIN {n=split("360 361 363 10 6 12 16 13 31 365 369 20 8 30 362 4 384 364 371 385 38 372 373 14 80 133 18 407 1 24 95 37 52 98 15",ids," "); for(i=1;i<=n;i++) short[ids[i]]=i-1}
+    BEGIN {n=split("368 382 426 150 44 23 377 404 19 41 25 22 367 199 226 219 378 81 45 36 142 21 403 64 394 202 17 415 134 83 42 26 413 399 366 235 203 39 402 370 201 70 61 43 388 434 439 135 57 56 53 40 62 35 401 396 387 71 420 223 392 391",extra," "); for(i=1;i<=n;i++) more[extra[i]]=i-1}
+    {if ($1 in short) printf "Q%s\n",digit(short[$1]); else if ($1 in more) {if(more[$1]<26) printf "Q%s\n",substr("abcdefghijklmnopqrstuvwxyz",more[$1]+1,1); else printf "Z%s\n",digit(more[$1]-26)} else printf "Q%s%s\n",digit(int($1/36)),digit($1%36)}' "$work/table" > "$work/aliases"
 test "$(sort -u "$work/aliases" | wc -l)" -eq "$(wc -l < "$work/words")"
 "$work/shorten" < "$work/words" | cmp - "$work/aliases"
 cat > "$work/source" <<'INSI'
@@ -34,11 +36,11 @@ fn main(n)
     out + 1
 INSI
 cat > "$work/expected" <<'INSI'
-fn Q01(Q0C)
-    Q0C + 1
+fn QS(Q5)
+    Q5 + 1
 fn main(n)
-    let Q0C = Q01(4)
-    let values = Q0C + 60 // QZ12 x64_bytes value
+    let Q5 = QS(4)
+    let values = Q5 + 60 // QZ12 x64_bytes value
     let text = "value QZ12 x64_bytes"
     let out = copy8(0,text)
     let written = send(out,values)
@@ -50,7 +52,7 @@ INSI
 chmod 700 "$work/raw"
 "$work/raw" </dev/null | cmp - <(printf 'value QZ12 x64_bytesA')
 sed 's/$/\r/' "$work/source" | "$work/shorten" | cmp - <(sed 's/$/\r/' "$work/expected")
-printf '0xDEADBEEF 12345 x64_bytesX value2 value' | "$work/shorten" | cmp - <(printf '0xDEADBEEF 12345 x64_bytesX value2 Q0C')
+printf '0xDEADBEEF 12345 x64_bytesX value2 value' | "$work/shorten" | cmp - <(printf '0xDEADBEEF 12345 x64_bytesX value2 Q5')
 # The extended dictionary must reserve both historical and new alias names
 # and match complete identifiers only. Unicode bytes in quoted/comment text are opaque.
 cat > "$work/extension" <<'INSI'
@@ -102,11 +104,39 @@ reject 'let Q9Z=2\n' 'reserved bootstrap alias'
 # Four-character internal names now shorten as well, while exact words,
 # their longer relatives and program syntax remain distinguishable.
 printf 'kind code four slot found kind2 code_name fourier else byte int bool\n' | "$work/shorten" |
-    cmp - <(printf 'QA0 QA1 QA2 QA3 QC7 kind2 code_name fourier else byte int bool\n')
+    cmp - <(printf 'Q0 Q1 QE Q2 ZK kind2 code_name fourier else byte int bool\n')
 reject 'let QA0=1\n' 'reserved bootstrap alias'
 reject 'let QC7=1\n' 'reserved bootstrap alias'
-printf 'Qaa Q01suffix Q0 Q_1 Q01x "Q01 Q6Z" // Q01 Q6Z\n' | "$work/shorten" |
-    cmp - <(printf 'Qaa Q01suffix Q0 Q_1 Q01x "Q01 Q6Z" // Q01 Q6Z\n')
+for suffix in 0 1 2 3 4 5 6 7 8 9 A B C D E F G H I J K L M N O P Q R S T U V W X Y; do
+    reject "let Q${suffix}=2\n" 'reserved bootstrap alias'
+done
+for suffix in {a..z}; do
+    reject "let Q${suffix}=2\n" 'reserved bootstrap alias'
+done
+for suffix in {0..9} {A..Z}; do
+    reject "let Z${suffix}=2\n" 'reserved bootstrap alias'
+done
+printf '"Qa Qz Z0 ZZ value" // Qa Qz Z0 ZZ value\n' | "$work/shorten" | cmp - <(printf '"Qa Qz Z0 ZZ value" // Qa Qz Z0 ZZ value\n')
+printf 'Qaa Qz_more Z0more ZZtail Z_a qa value' | "$work/shorten" | cmp - <(printf 'Qaa Qz_more Z0more ZZtail Z_a qa Q5')
+printf '"Q0 QY value" // Q0 QY value\n' | "$work/shorten" | cmp - <(printf '"Q0 QY value" // Q0 QY value\n')
+printf 'Q0suffix QYx Q_A qa value' | "$work/shorten" | cmp - <(printf 'Q0suffix QYx Q_A qa Q5')
+# Reservation belongs only to the bootstrap shortener, never user syntax.
+cat > "$work/ordinary" <<'INSI'
+fn main(n)
+    let Q0=65
+    let QY=1
+    let Qa=1
+    let Qz=1
+    let Z0=1
+    let ZZ=1
+    let a=send(0,Q0+QY+Qa+Qz+Z0+ZZ-5)
+    1
+INSI
+"$ic" < "$work/ordinary" > "$work/ordinary-bin"
+chmod 700 "$work/ordinary-bin"
+"$work/ordinary-bin" </dev/null | cmp - <(printf A)
+printf 'Qaa Q01suffix Q0x Q_1 Q01x "Q01 Q6Z" // Q01 Q6Z\n' | "$work/shorten" |
+    cmp - <(printf 'Qaa Q01suffix Q0x Q_1 Q01x "Q01 Q6Z" // Q01 Q6Z\n')
 printf '%s\n' '"value \ literal Q01" // value \ Q6Z' | "$work/shorten" |
     cmp - <(printf '%s\n' '"value \ literal Q01" // value \ Q6Z')
 # Full admitted input, no output expansion. Quoted/comment bytes unchanged.

@@ -154,6 +154,28 @@ if [[ -z $runner && $(uname -s) == Linux && $(uname -m) == x86_64 ]]; then
     printf '\252\250' | run "$work/inline-stack" > "$work/stack-rejected" 2> "$work/stack-error" || rc=$?
     test "$rc" -eq 2 && test ! -s "$work/stack-rejected"
     printf '%s\n' 'PASS: exact Linux x64 logical call and stack floor boundaries.'
+    # Generic checked byte fold, bounded cold ledger, actual argv entry and
+    # exact logical-call / stack-floor boundaries through the optimized path.
+    for suffix in '' -fuel -stack -argv -ledger; do
+        "${compile[@]}" < "$here/x64-fold-cold${suffix}.insi" > "$work/fold${suffix}"
+        chmod 700 "$work/fold${suffix}"
+    done
+    printf '\001\002\003' | run "$work/fold" | cmp - <(printf A)
+    printf '\001\002\003' | run "$work/fold-ledger" | cmp - <(printf A)
+    printf '\001' | "$work/fold-argv" Z | cmp - <(printf A)
+    for payload in '' '\001\002'; do
+        rc=0; printf '%b' "$payload" | run "$work/fold" > "$work/fold-rejected" 2> "$work/fold-error" || rc=$?
+        test "$rc" -eq 2 && test ! -s "$work/fold-rejected"
+    done
+    { printf '\003\377\373\376'; head -c 65532 /dev/zero; } | run "$work/fold-fuel" | cmp - <(printf AB)
+    rc=0
+    { printf '\003\377\373\377'; head -c 65532 /dev/zero; } | run "$work/fold-fuel" > "$work/fold-rejected" 2> "$work/fold-error" || rc=$?
+    test "$rc" -eq 2 && test ! -s "$work/fold-rejected"
+    printf '\000\252\246' | run "$work/fold-stack" | cmp - <(printf AB)
+    rc=0
+    printf '\000\252\247' | run "$work/fold-stack" > "$work/fold-rejected" 2> "$work/fold-error" || rc=$?
+    test "$rc" -eq 2 && test ! -s "$work/fold-rejected"
+    printf '%s\n' 'PASS: checked byte folds, cold ledger, argv and exact fold call/stack boundaries.'
 fi
 
 # Adjacent computed/immutable pairs and ordinary fallbacks use identical

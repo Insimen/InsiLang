@@ -1,0 +1,19 @@
+fn anchor(n)
+    n
+fn leaf(a,b)
+    if a<b
+        b+a*1
+    else
+        b+a*2
+fn depth(n)
+    if n==0
+        for i in 0..1 with s=0
+            leaf(read(i),s)
+    else
+        depth(n-1)
+fn main(n)
+    let buffered=send(0,65)
+    let count=read(1)*256+read(2)
+    let checked=depth(count)
+    let written=send(1,66+checked)
+    2

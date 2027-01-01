@@ -36,6 +36,7 @@ fn track_push(code,end)
         end
 
 fn push_value(kind)
+    let proof=fr_push(0)
     if get(2) == get(12)
         let clear = put(12,0)
         let code = get(13)
@@ -155,6 +156,7 @@ fn adjacent_right(op,code)
             four(72,3+40*(op==45),69,code-256)
 
 fn adjacent_binary(op)
+    let proof=fr_bad(0)
     let left=get(83)
     let right=get(13)
     let back=put(2,get(82)-1-(left>=0)-(left>=128))
@@ -178,6 +180,7 @@ fn literal_divisor(op)
 // Preserve the old left operand push, pop and signed IDIV semantics.
 // Only the redundant guards and literal materialization are replaced.
 fn literal_divide(op,d)
+    let proof=fr_bad(0)
     let back=put(2,get(2)-5)
     let clear=put(12,0)
     let pushed=put(82,0)
@@ -326,7 +329,12 @@ fn read_arg(n)
 // Same unsigned R12 input-length guard and byte load as portable read.
 // No user-function fuel was charged by the old runtime helper.
 fn checked_read(n)
+    let proof=fr_read(0)
     let arg=read_arg(n)
+    let end=fr_readreg(0)
+    fr_endread(end)
+
+fn fr_readreg(n)
     let check=three(76,57,224)
     let valid=jump_on(131)
     let load=three(15,182,128)
@@ -664,10 +672,10 @@ fn vector_width(extended)
 
 fn loop_start(base, fold)
     if fold
-        loop_top(byte(80))
+        fr_start(base,fold,loop_top(byte(80)))
     else
         let vector = vector_initial(get(2))
-        loop_top(byte(80))
+        fr_start(base,fold,loop_top(byte(80)))
 
 fn loop_top(top)
     let load = four(72, 139, 68, 36)
@@ -679,6 +687,19 @@ fn loop_top(top)
     top
 
 fn loop_end(base, accumulator, top)
+    if get(48007)==top && get(48006)!=0 && get(118)==1
+        let record=get(48011)
+        let ready=fr_ready(base,accumulator,top,record)
+        let clear=put(48006,0)
+        let off=put(48007,0)
+        if ready
+            fr_emit(top,record)
+        else
+            fr_oldloop(accumulator,top)
+    else
+        fr_oldloop(accumulator,top)
+
+fn fr_oldloop(accumulator,top)
     let site = top + 12
     let updated = update_loop(accumulator)
     let inc = four(72, 255, 68, 36)
@@ -991,6 +1012,7 @@ fn sel_pick(expr,which)
             expr/4294967296%1024
 
 fn sel_emit(a,b,cmp,yes,no,which)
+    let proof=fr_bad(0)
     // Retain the original physical function prologue and its stack/fuel
     // checks. The original pure body has no calls or escaping fixups.
     let back=put(2,get(48001))
@@ -1097,6 +1119,7 @@ fn sel_stack_inline(record,count)
     sel_inline_done(0)
 
 fn sel_pair_inline(record,code)
+    let proof=fr_pair(record,code)
     // Both pushes are exact adjacent bytes. The first value remains in
     // RAX; the second is an immutable immediate/local frame read.
     let back=put(2,get(2)-3-(code>=128))
@@ -1109,7 +1132,8 @@ fn sel_pair_inline(record,code)
     let clean=put(12,0)
     let pushed=put(82,0)
     let result=sel_pair_direct(record)
-    sel_inline_done(0)
+    let done=sel_inline_done(0)
+    fr_mark(record)
 
 fn sel_inline_body(record)
     sel_lower(get(record+1),get(record+2),get(record+3),get(record+4),get(record+5),get(record+6))
@@ -1120,3 +1144,191 @@ fn sel_inline_done(n)
     let done=put(82,0)
     let pair=put(84,0)
     0
+
+fn pair_has(expr,which,part)
+    let code=sel_pick(expr,part)
+    (which==part)+(which!=part)*(code>=513)*(code<=514)
+
+fn pair_ok(expr,which)
+    let op=expr/1024%64
+    let more=expr/67108864%64
+    pair_has(expr,which,1)*((op==0)+(op!=0)*pair_has(expr,which,2))*((more==0)+(more!=0)*pair_has(expr,which,3))
+
+
+// Exact complete portable fold capture. The normal parser/emitter runs
+// first; any unrecognized or stale trace retains its original bytes.
+fn fr_bad(n)
+    if get(118)==1 && get(48006)!=0
+        put(48006,-1)
+    else
+        0
+
+fn fr_start(base,fold,top)
+    if get(118)==1
+        if get(48006)!=0
+            let off=fr_bad(0)
+            top
+        else
+            if fold && top>=601 && top<=65000 && base>get(6) && base<=get(6)+13
+                let code=256+8*(get(6)-base)
+                let a=put(48007,top)
+                let b=put(48008,code)
+                let c=put(48009,code-16)
+                let d=put(48010,get(4))
+                let e=put(48006,1)
+                top
+            else
+                top
+    else
+        top
+
+// Guard every possible fused argument rewind while a trace is armed.
+fn fr_push(n)
+    if get(48006)>0 && get(118)==1
+        let top=get(48007)
+        let pos=get(2)
+        let fused=(get(12)==pos)
+        let hit=(get(48006)==1)*(pos==top+20)*fused*(get(13)==get(48008))
+        let value=(get(48006)==2)*(pos==top+36)*(1-fused)
+        let acc=(get(48006)==2)*(pos==top+41)*fused*(get(13)==get(48009))
+        if hit+value+acc
+            1
+        else
+            fr_bad(0)
+    else
+        0
+
+fn fr_read(n)
+    if get(48006)==1 && get(2)==get(48007)+19 && get(82)==get(2) && get(83)==get(48008)
+        put(48006,2)
+    else
+        fr_bad(0)
+
+fn fr_endread(end)
+    if get(48006)==2 && end!=get(48007)+36
+        let off=fr_bad(0)
+        end
+    else
+        end
+
+fn fr_pair(record,code)
+    if get(48006)==2 && get(2)==get(48007)+40 && code==get(48009) && pair_ok(get(record+4),get(record+6))
+        put(48006,3)
+    else
+        fr_bad(0)
+
+fn fr_mark(record)
+    if get(48006)==3
+        let a=put(48011,record)
+        let b=put(48012,get(2))
+        let c=put(48006,4)
+        0
+    else
+        0
+
+fn fr_ready(base,fold,top,record)
+    if get(48013)<17 && get(48006)==4 && fold && get(2)==get(48012) && get(2)>top+40 && get(4)==get(48010) && get(7)==base+2
+        let code=256+8*(get(6)-base)
+        if code==get(48008) && record>=48100 && record<48100+7*get(48004) && (record-48100)%7==0 && get(record)>128
+            pair_ok(get(record+4),get(record+6))
+        else
+            0
+    else
+        0
+
+fn fr_emit(top,record)
+    let back=put(2,top)
+    let clear=put(12,0)
+    let pushed=put(82,0)
+    let pair=put(84,0)
+    // Keep all three original stack slots; only the admitted body may
+    // carry the index and accumulator in caller-save R11 and R10.
+    let expect=get(48012)+19
+    let load=fr_load(0)
+    fr_version(top,record,expect)
+
+fn fr_load(n)
+    x64_bytes([76,139,92,36,16,76,139,20,36])
+
+fn fr_version(top,record,expect)
+    // Version only the admitted immutable fold. Preflight is not a
+    // failure edge: uncertain ranges or stack space use the checked loop.
+    let r=x64_bytes([76,59,100,36,8,15,130])
+    let h=emit(0,4)
+    let f=x64_bytes([72,141,68,36,232,76,57,232,15,130])
+    let h2=emit(0,4)
+    let v=fr_loop(get(2),record,1)
+    let b=require(get(2)==expect,9)
+    fr_note(top,r,f,record)
+
+fn fr_note(top,r,f,record)
+    let n=get(48013)
+    let p=48014+n*5
+    let a=put(p,top)
+    let b=put(p+1,r)
+    let c=put(p+2,f)
+    let d=put(p+3,get(2))
+    let e=put(p+4,record)
+    let w=put(48099,get(48099)+get(2)-top-6)
+    let k=put(48013,n+1)
+    get(2)
+
+fn fr_tail(size)
+    if size+get(48099)<=1048544
+        for i in 0..get(48013) with s=size
+            fr_cold(48014+i*5)
+    else
+        let v=for i in 0..get(48013) with s=size
+            fr_restore(48014+i*5)
+        put(2,size)
+
+fn fr_cold(p)
+    let top=get(2)
+    let a=target(get(p+1),top)
+    let b=target(get(p+2),top)
+    let c=fr_loop(top,get(p+4),0)
+    let j=byte(233)
+    emit(get(p+3)-j-4,4)
+
+fn fr_restore(p)
+    let a=put(2,get(p))
+    let b=fr_load(0)
+    let c=fr_loop(get(2),get(p+4),0)
+    let d=two(144,144)
+    require(get(2)==get(p+3),9)
+
+fn fr_loop(head,record,f)
+    let cmp=four(76,59,92,36)
+    let upper=byte(8)
+    let site=two(15,131)
+    let h=emit(0,4)
+    let body=fr_body(record,f)
+    let saved=three(73,137,194)
+    let inc=three(73,255,195)
+    let back=byte(233)
+    let repeat=emit(head-back-4,4)
+    let end=target(site,get(2))
+    let returned=three(73,139,194)
+    four(72,131,196,24)
+
+fn fr_body(record,f)
+    let addr=three(73,139,195)
+    let v=fr_v(f)
+    let first=three(72,137,199)
+    let second=three(76,137,214)
+    let c=fr_c(f)
+    let active=put(48005,-2)
+    let result=sel_pair_direct(record)
+    sel_inline_done(0)
+
+fn fr_v(f)
+    if f
+        x64_bytes([15,182,128,0,0,96,0])
+    else
+        fr_readreg(0)
+
+fn fr_c(f)
+    if f
+        call_limit(0)
+    else
+        sel_guard(24)
