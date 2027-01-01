@@ -1,0 +1,81 @@
+// Optional immutable unique field lookup in one complete final API response.
+// Include views.insi, response-frame.insi and api-response-frame.insi.
+// No I/O, payload interpretation, allocation, output or scratch writes.
+
+fn ah_pack(offset,length)
+    1+offset*16384+length
+
+fn ah_span_valid(meta)
+    if meta<=0
+        0
+    else
+        let raw=meta-1
+        let offset=raw/16384
+        let length=raw%16384
+        (offset>=17)*(offset<8192)*(length<=8192-offset)
+
+fn http_api_header_value_offset(meta)
+    if ah_span_valid(meta)
+        (meta-1)/16384
+    else
+        -1
+
+fn http_api_header_value_length(meta)
+    if ah_span_valid(meta)
+        (meta-1)%16384
+    else
+        -1
+
+// The complete original frame has already been independently admitted.
+// Only its status line and header block are scanned; never body or suffix.
+fn ah_field(data: [byte],origin,start,end,name: [byte],found)
+    let colon=find8(data,start,end,58)
+    if colon==start || colon==end
+        -2
+    else
+        if ascii_equal(slice(data,start,colon-start),name)==0
+            found
+        else
+            if found>0
+                -4
+            else
+                let first=hr_trim(data,colon+1,end,0)
+                let stop=hr_trim(data,first,end,1)
+                ah_pack(first-origin,stop-first)
+
+fn ah_scan(data: [byte],origin,start,end,name: [byte],found)
+    let stop=hr_line(data,start,end,0)
+    if stop<0
+        -2
+    else
+        if stop==start
+            found
+        else
+            let next=ah_field(data,origin,start,stop,name,found)
+            if next<0
+                next
+            else
+                ah_scan(data,origin,stop+2,end,name,next)
+
+fn ah_lookup_complete(data: [byte],start,meta,name: [byte])
+    let end=start+http_api_frame_body(meta)
+    let stop=hr_line(data,start,end,0)
+    if stop<0
+        -2
+    else
+        ah_scan(data,start,stop+2,end,name,0)
+
+// Positive span, zero absent, -4 duplicate, otherwise framing -1/-2/-3.
+// Query is a 1..256-byte ASCII field token (case-insensitive).
+fn http_api_header_lookup(data: [byte],start,cap,eof,name: [byte])
+    if len(name)>256
+        -3
+    else
+        if len(name)==0 || hr_bad_name(name,0,len(name))
+            -2
+        else
+            let meta=http_api_response_frame(data,start,cap,eof)
+            if meta<0
+                meta
+            else
+                ah_lookup_complete(data,start,meta,name)
