@@ -156,3 +156,40 @@ while IFS='|' read -r index kind count input output extra; do
 done < "$here/api-response-frame-fixtures.cases"
 [[ $transcripts == 100 && $observations == 342 ]]
 printf '%s\n' "PASS: $observations exact API final response observations in $transcripts transcripts."
+
+# Pure bounded GET request serialization, with synthetic offline byte
+# round-trip through the existing request parser. No socket or authority.
+cat "$root/stdlib/native/"{io,binary}.insi "$root/stdlib/web/"{views,api-get-request}.insi "$here/api-get-request-driver.insi" | "${compiler[@]}" > "$work/api-get-request-driver"
+cat "$root/stdlib/native/io.insi" "$root/stdlib/web/"{views,request}.insi "$here/api-get-request-roundtrip.insi" | "${compiler[@]}" > "$work/api-get-request-roundtrip"
+chmod 700 "$work/api-get-request-driver" "$work/api-get-request-roundtrip"
+cases=0 roundtrips=0 last=0
+while IFS='|' read -r index kind input output extra; do
+    [[ -z $extra && $index == "$((cases+1))" && ( $kind == D || $kind == R || $kind == L ) ]]
+    decode_field "$input" > "$work/input"
+    decode_field "$output" > "$work/expected-out"
+    rc=0
+    run "$work/api-get-request-driver" < "$work/input" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+    if [[ $rc != 0 || -s $work/actual-err ]]; then
+        printf '%s\n' "API GET fixture $index failed: status $rc." >&2
+        exit 1
+    fi
+    if [[ $kind == L ]]; then
+        size=$(wc -c < "$work/expected-out")
+        [[ $size -ge 1 && $size -le 4096 ]]
+        { head -c "$((1048576-size))" /dev/zero; cat "$work/expected-out"; } > "$work/expected-last"
+        cmp "$work/expected-last" "$work/actual-out"
+        last=$((last+1))
+    else
+        cmp "$work/expected-out" "$work/actual-out"
+    fi
+    if [[ $kind == R ]]; then
+        rc=0
+        run "$work/api-get-request-roundtrip" < "$work/actual-out" > "$work/roundtrip-out" 2> "$work/roundtrip-err" || rc=$?
+        [[ $rc == 0 && ! -s $work/roundtrip-err ]]
+        cmp "$work/roundtrip-out" <(printf A)
+        roundtrips=$((roundtrips+1))
+    fi
+    cases=$((cases+1))
+done < "$here/api-get-request-fixtures.cases"
+[[ $cases == 100 && $roundtrips == 18 && $last == 1 ]]
+printf '%s\n' "PASS: $cases exact API GET serialization/refusal cases, $roundtrips offline parser round trips and $last last-byte output boundary."

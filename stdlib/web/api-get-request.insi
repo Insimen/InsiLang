@@ -1,0 +1,144 @@
+// Pure offline bounded GET serialization. Include native/io.insi and
+// views.insi; caller supplies immutable authority and origin-form target.
+// No socket, credentials, redirects, custom fields, body or routing.
+fn ag_letter(c)
+    let lower=view_lower(c)
+    (lower>=97)*(lower<=122)
+
+fn ag_digit(c)
+    (c>=48)*(c<=57)
+
+fn ag_host_step(host: [byte],i,run)
+    if run<0
+        -1
+    else
+        let c=at(host,i)
+        if c==46
+            if run<1
+                -1
+            else
+                if at(host,i-1)==45
+                    -1
+                else
+                    0
+        else
+            if run>=63
+                -1
+            else
+                if ag_letter(c)+ag_digit(c)+(c==45)*(run>0)
+                    run+1
+                else
+                    -1
+
+fn ag_host_valid(host: [byte])
+    if len(host)==0 || len(host)>253
+        0
+    else
+        let run=for i in 0..len(host) with count=0
+            ag_host_step(host,i,count)
+        (run>0)*(at(host,len(host)-1)!=45)
+
+fn ag_port_valid(port: [byte])
+    if len(port)<1 || len(port)>5
+        0
+    else
+        if at(port,0)==48
+            0
+        else
+            decimal_up_to(port,65535)>0
+
+fn ag_authority_valid(authority: [byte])
+    let colon=find8(authority,0,len(authority),58)
+    if ag_host_valid(slice(authority,0,colon))==0
+        0
+    else
+        if colon==len(authority)
+            1
+        else
+            ag_port_valid(slice(authority,colon+1,len(authority)-colon-1))
+
+fn ag_hex(c)
+    let lower=view_lower(c)
+    if ag_digit(c)
+        c-48
+    else
+        if lower>=97 && lower<=102
+            lower-87
+        else
+            -1
+
+fn ag_escape_valid(target: [byte],i)
+    if i>len(target)-3
+        0
+    else
+        let high=ag_hex(at(target,i+1))
+        let low=ag_hex(at(target,i+2))
+        if high<0 || low<0
+            0
+        else
+            let decoded=high*16+low
+            (decoded>=32)*(decoded!=127)*(decoded!=92)
+
+fn ag_target_byte(target: [byte],i)
+    let c=at(target,i)
+    if c==37
+        ag_escape_valid(target,i)
+    else
+        let symbols="-._~!$&'()*+,;=:@/?"
+        ag_letter(c)+ag_digit(c)+(find8(symbols,0,len(symbols),c)<len(symbols))
+
+fn ag_target_valid(target: [byte])
+    if len(target)==0
+        0
+    else
+        if at(target,0)!=47
+            0
+        else
+            if len(target)>1 && at(target,1)==47
+                0
+            else
+                for i in 0..len(target) with ok=1
+                    ok*ag_target_byte(target,i)
+
+fn ag_request_length(authority: [byte],target: [byte])
+    len("GET ")+len(target)+len(" HTTP/1.1")+len("Host: ")+len(authority)+len("Accept: application/json")+len("Connection: close")+10
+
+// Positive exact wire length; -2 invalid arguments/syntax, -3 resource
+// limit. Validate both fields before considering the supplied wire cap.
+fn http_api_get_size(authority: [byte],target: [byte],cap)
+    if cap<1 || cap>4096
+        -2
+    else
+        if len(authority)>259 || len(target)>2048
+            -3
+        else
+            if ag_authority_valid(authority)*ag_target_valid(target)==0
+                -2
+            else
+                let size=ag_request_length(authority,target)
+                if size>cap
+                    -3
+                else
+                    size
+
+fn ag_crlf(index)
+    write_lf(write_byte(index,13))
+
+// Positive next output index. Every argument, syntax and capacity check
+// precedes the first output write. No scratch or retained state.
+fn http_api_write_get(authority: [byte],target: [byte],index,cap)
+    if index<0 || index>1048576
+        -2
+    else
+        let size=http_api_get_size(authority,target,cap)
+        if size<0
+            size
+        else
+            if size>1048576-index
+                -3
+            else
+                let line=ag_crlf(copy8(copy8(copy8(index,"GET "),target)," HTTP/1.1"))
+                let host=ag_crlf(copy8(copy8(line,"Host: "),authority))
+                let accept=ag_crlf(copy8(host,"Accept: application/json"))
+                let close=ag_crlf(copy8(accept,"Connection: close"))
+                ag_crlf(close)

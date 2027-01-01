@@ -1,0 +1,7 @@
+// Offline only: feed exact emitted bytes into the existing HTTP parser.
+fn main(n)
+    let status=http_parse(n)
+    if status==200 && get(65520)==1 && get(65527)==1 && len(http_body(n))==0
+        write_byte(0,65)
+    else
+        fail "Generated GET did not round-trip."

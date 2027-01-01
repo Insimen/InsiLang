@@ -6,7 +6,9 @@ shares the HTTP framing and bounded buffers described here. The separate
 invalid and complete fixed-length or clean-EOF HTTP responses without copying
 or modifying input, output or scalar workspace. The optional [API final response
 framer](api-response-frame.md) recognizes final success and error statuses
-with bounded explicit-length and no-content response rules. The [HTTPS
+with bounded explicit-length and no-content response rules. The separate [bounded API GET
+request writer](api-get-request.md) serializes immutable caller-supplied
+request bytes without transport or credentials. The [HTTPS
 example](../../examples/service/README.md) combines those helpers with a persistent
 transactional document store.
 
