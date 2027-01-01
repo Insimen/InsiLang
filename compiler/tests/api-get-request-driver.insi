@@ -1,0 +1,70 @@
+// Fixture: opcode byte, signed BE cap/index, BE u16 authority byte count,
+// then authority and target bytes. Outputs are exact wire or refusal.
+fn ag_probe(authority: [byte],target: [byte],cap,index,op)
+    let size=http_api_get_size(authority,target,cap)
+    if op==0
+        let end=http_api_write_get(authority,target,0,cap)
+        if end!=size
+            fail "API GET size mismatch."
+        else
+            if end<0
+                write_lf(write_int(0,end))
+            else
+                end
+    else
+        if op==1
+            let end=http_api_write_get(authority,target,index,cap)
+            if end>=0
+                fail "API GET expected refusal."
+            else
+                write_lf(write_int(0,end))
+        else
+            if op==2
+                if size<0
+                    fail "API GET expected size."
+                else
+                    let prefix=copy8(0,"GUARD")
+                    let suffix=copy8(prefix+size,"TAIL")
+                    let end=http_api_write_get(authority,target,prefix,cap)
+                    if end!=prefix+size
+                        fail "API GET output offset mismatch."
+                    else
+                        suffix
+            else
+                if op==3
+                    // All admissible requests are shorter than 2,400 bytes.
+                    let guard=for i in 0..2400 with next=0
+                        write_byte(next,90)
+                    let end=http_api_write_get(authority,target,0,cap)
+                    if end>=0 || end!=size
+                        fail "API GET expected atomic refusal."
+                    else
+                        write_lf(write_int(guard,end))
+                else
+                    if op==4
+                        let end=http_api_write_get(authority,target,index,cap)
+                        if size<0 || end!=1048576 || end!=index+size
+                            fail "API GET last-byte output mismatch."
+                        else
+                            end
+                    else
+                        fail "Unknown API GET fixture opcode."
+
+fn main(n)
+    if n<19
+        fail "Missing API GET fixture arguments."
+    else
+        let all=bytes(0,n)
+        let cap=read_i64_be(all,1)
+        let index=read_i64_be(all,9)
+        let width=read_u16_be(all,17)
+        if width>n-19
+            fail "Invalid API GET fixture width."
+        else
+            let a=put(0,1234567)
+            let b=put(65535,9876543)
+            let result=ag_probe(slice(all,19,width),slice(all,19+width,n-19-width),cap,index,at(all,0))
+            if get(0)!=a || get(65535)!=b
+                fail "API GET scratch changed."
+            else
+                result
