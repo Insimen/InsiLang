@@ -4,7 +4,9 @@ Use [REST](rest.md) for typed resources, conditional writes, and authorization. 
 shares the HTTP framing and bounded buffers described here. The separate
 [immutable response prefix framer](response-frame.md) distinguishes incomplete,
 invalid and complete fixed-length or clean-EOF HTTP responses without copying
-or modifying input, output or scalar workspace. The [HTTPS
+or modifying input, output or scalar workspace. The optional [API final response
+framer](api-response-frame.md) recognizes final success and error statuses
+with bounded explicit-length and no-content response rules. The [HTTPS
 example](../../examples/service/README.md) combines those helpers with a persistent
 transactional document store.
 

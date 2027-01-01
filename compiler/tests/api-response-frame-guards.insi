@@ -1,0 +1,26 @@
+// Input: exactly HTTP/1.1 404 Missing CRLF Content-Length: 3 CRLF CRLF abcnext.
+fn ar_guard_frame(n)
+    let data=bytes(0,n)
+    let meta=http_api_response_frame(data,0,65536,0)
+    let header=43
+    let wire=header+3
+    (http_api_frame_status(meta)==404)*(http_api_frame_wire(meta)==wire)*(http_api_frame_body(meta)==header)*(http_api_frame_length(meta)==3)*(http_response_frame(data,0,65536,0)==-2)*(http_api_response_frame(slice(data,0,wire-1),0,65536,0)==-1)*(http_api_response_frame(slice(data,0,wire-1),0,65536,1)==-2)*(http_api_response_frame(data,0,wire-1,0)==-3)
+
+fn ar_guard_state(n)
+    let saved=for i in 0..256 with done=0
+        put(i,12345+i)
+    let host=put(999,123456789)
+    let decoder=put(6003,65535)
+    let request=put(65535,987654321)
+    let first=ar_guard_frame(n)
+    let second=ar_guard_frame(n)
+    let bad=for i in 0..256 with count=0
+        count+(get(i)!=12345+i)
+    first*second*(bad==0)*(get(999)==host)*(get(6003)==decoder)*(get(65535)==request)*(http_api_frame_wire(-1)==-1)*(http_api_frame_status(2)==-1)*(http_api_frame_length(9223372036854775807)==-1)*(http_api_frame_status(hr_meta(46,43,3,1)*1024+204)==-1)*(http_api_frame_status(hr_meta(46,43,3,1)*1024+304)==-1)*(http_api_frame_status(hr_meta(46,43,3,1)*1024+100)==-1)
+
+fn main(n)
+    let sent=send(0,65)
+    if ar_guard_state(n)
+        1
+    else
+        fail "API response framing state guard failed."
