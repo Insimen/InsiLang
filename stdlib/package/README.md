@@ -286,3 +286,28 @@ order (the offset naturally describes the supplied list). A unique
 version key does not prove artifact identity: a lock still requires an
 independently verified artifact digest. The selector does not fetch,
 resolve a package graph, install, or run any package.
+
+## Select against a dependency graph
+
+Include `graph-select.insi` after `semver.insi`, `constraint.insi`,
+`impact.insi` and `selection-plan.insi`.
+`package_graph_select_offset(candidates, dependencies, order, clauses, target)`
+returns the byte offset of the unique greatest exact candidate key satisfying
+all incoming direct constraints on the specified manifest index. Returns -1
+for no match. `package_graph_selected` returns the borrowed exact key, or an
+empty view when no candidate matches. A package with no incoming edges
+has no constraint restriction. Distinct exact keys tied at the greatest
+matching precedence fail; identical rows keep the first offset.
+
+The graph and clause ordering use the selection-plan contract, including
+the 16-module and 64-edge limits. The target must be a valid manifest index.
+The candidates use the 32-row, 4,128-byte selector contract. Every clause,
+including those for other targets, is validated even with an empty candidate
+list. Every candidate is validated even after a match or ambiguous maximum.
+Invalid plans and ambiguous exact keys fail rather than returning no match.
+
+The selector uses only borrowed views, bounded scalar state and no scratch
+or heap operations. It scans at most 32 candidates against the bounded graph.
+This is an offline single-index selection primitive for an explicit graph,
+not a version-dependent dependency graph solver: it cannot discover changing
+edges, solve backtracking, fetch, authorize, install or run packages.

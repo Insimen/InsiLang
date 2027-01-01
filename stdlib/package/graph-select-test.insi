@@ -1,0 +1,39 @@
+// Inert input: graph/order counts, target byte, LE i64 graph/order arrays,
+// LE u16 candidate-list bytes, then candidate and edge-constraint LF lists.
+fn pgs_test(data: [byte],count,orders,offset,target)
+    let dependencies=for i in 0..count
+        read_i64_le(data,3+8*i)
+    let order=for i in 0..orders
+        read_i64_le(data,3+8*(count+i))
+    let width=read_u16_le(data,offset)
+    if width>len(data)-offset-2
+        fail "Invalid graph selector fixture."
+    else
+        let candidates=slice(data,offset+2,width)
+        let clauses=slice(data,offset+2+width,len(data)-offset-2-width)
+        let a=put(0,1234567)
+        let b=put(65535,9876543)
+        let selected=package_graph_select_offset(candidates,dependencies,order,clauses,target)
+        let key=package_graph_selected(candidates,dependencies,order,clauses,target)
+        let second=package_graph_select_offset(candidates,dependencies,order,clauses,target)
+        if selected!=second || get(0)!=a || get(65535)!=b
+            fail "Graph selection state changed."
+        else
+            write_lf(write_bytes(write_lf(write_int(0,selected)),key))
+
+fn main(n)
+    if n<5
+        fail "Invalid graph selector fixture."
+    else
+        let data=bytes(0,n)
+        let count=at(data,0)
+        let orders=at(data,1)
+        let target=at(data,2)
+        let offset=3+8*(count+orders)
+        if count>17 || orders>17 || offset>n-2
+            fail "Invalid graph selector fixture."
+        else
+            if count==0 || orders==0
+                fail "Expected one to sixteen package modules and a complete order."
+            else
+                pgs_test(data,count,orders,offset,target)
