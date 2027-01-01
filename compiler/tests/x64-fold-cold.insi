@@ -1,0 +1,22 @@
+// Checked input-byte fold: fast, empty and checked fallback paths.
+fn anchor(n)
+    n
+fn choose(a,b)
+    if a<b
+        b+a*2
+    else
+        b+a*3
+
+fn fold_read(lo,hi,seed)
+    for i in lo..hi with s=seed
+        choose(read(i),s)
+
+fn main(n)
+    let a=fold_read(0,3,5)
+    let b=fold_read(0,3,0)
+    let c=fold_read(4,4,-9223372036854775808)
+    if a==17 && b==13 && c==-9223372036854775808
+        let sent=send(0,65)
+        1
+    else
+        fail "Fold replay mismatch."
