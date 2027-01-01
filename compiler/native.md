@@ -821,3 +821,12 @@ Nonadjacent or differently produced arguments keep the ordinary stack
 path. The pair is admissible only while both its exact end marker and
 the ordinary last-push marker match the output cursor. Any rewind that
 invalidates the ordinary marker therefore invalidates the pair as well.
+
+Within that verified pair-inline path, a checked scalar tree in which
+every nonselected used operand is one of the original immutable parameters
+can use the parameter registers directly. Signed comparisons select the
+same literal or parameter through a conditional move; arithmetic keeps
+source precedence, operand order and every signed overflow guard. This
+avoids temporary arithmetic pushes and pops without changing the logical
+call charge, entry stack bound or checked argument evaluation. More general
+trees and all unsupported forms keep their existing emitted path.

@@ -20,3 +20,110 @@ fn finish(size, entry)
         let head = elf(size)
         let runtime = startup(entry)
         size
+
+// Pair-only immutable scalar register replay after the existing guard.
+fn pair_arg(code)
+    520-code
+
+fn pair_has(expr,which,part)
+    let code=sel_pick(expr,part)
+    (which==part)+(which!=part)*(code>=513)*(code<=514)
+
+fn pair_ok(expr,which)
+    let op=expr/1024%64
+    let more=expr/67108864%64
+    pair_has(expr,which,1)*((op==0)+(op!=0)*pair_has(expr,which,2))*((more==0)+(more!=0)*pair_has(expr,which,3))
+
+fn pair_mov(dst,src)
+    three(72+4*(dst>=8)+(src>=8),139,192+8*(dst%8)+src%8)
+
+fn pair_imm(dst,v)
+    if v>=0
+        if dst>=8
+            let head=two(65,184+dst%8)
+            emit(v,4)
+        else
+            let head=byte(184+dst)
+            emit(v,4)
+    else
+        let head=three(72+(dst>=8),199,192+dst%8)
+        emit(v,4)
+
+fn pair_atom(dst,code)
+    if code<=512
+        pair_imm(dst,code-257)
+    else
+        pair_mov(dst,pair_arg(code))
+
+fn pair_left(code)
+    if code<=512
+        let loaded=pair_atom(2,code)
+        2
+    else
+        pair_arg(code)
+
+fn pair_cmp(a,b)
+    let ar=pair_left(a)
+    if b>512
+        three(72,57,192+8*pair_arg(b)+ar)
+    else
+        let v=b-257
+        if v>=-128 && v<=127
+            four(72,131,248+ar,v+256*(v<0))
+        else
+            let head=three(72,129,248+ar)
+            emit(v,4)
+
+fn pair_reg(expr,which,part)
+    if which==part
+        8
+    else
+        pair_arg(sel_pick(expr,part))
+
+fn pair_op(op,src)
+    let rex=72+(src>=8)
+    let modrm=192+src%8
+    if op==42
+        let head=four(rex,15,175,modrm)
+        jump_on(128)
+    else
+        let head=three(rex,3+40*(op==45),modrm)
+        jump_on(128)
+
+fn pair_math(expr,which)
+    let op=expr/1024%64
+    let more=expr/67108864%64
+    let a=pair_reg(expr,which,1)
+    if more==42 && op!=42
+        let saved=pair_mov(2,a)
+        let left=pair_mov(0,pair_reg(expr,which,2))
+        let inner=pair_op(more,pair_reg(expr,which,3))
+        if op==43
+            pair_op(op,2)
+        else
+            let sub=three(72,41,194)
+            let guard=jump_on(128)
+            pair_mov(0,2)
+    else
+        let left=pair_mov(0,a)
+        if op
+            let first=pair_op(op,pair_reg(expr,which,2))
+            if more
+                pair_op(more,pair_reg(expr,which,3))
+            else
+                first
+        else
+            left
+
+fn sel_pair_direct(record)
+    let yes=get(record+4)
+    let no=get(record+5)
+    let which=get(record+6)
+    if pair_ok(yes,which)
+        let cmp=pair_cmp(get(record+1),get(record+2))
+        let y=pair_atom(9,sel_pick(yes,which))
+        let n=pair_atom(8,sel_pick(no,which))
+        let selected=four(77,15,condition_code(get(record+3))-80,193)
+        pair_math(yes,which)
+    else
+        sel_inline_body(record)

@@ -162,3 +162,6 @@ fn finish(size, entry)
     let output = pe_output(rva)
     let primitives = pe_primitives(entry)
     raw + 512
+
+fn sel_pair_direct(record)
+    sel_inline_body(record)

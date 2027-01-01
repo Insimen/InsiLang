@@ -445,3 +445,6 @@ fn origin(n)
     let compact = bf_dot(0)
     let random = random_init(0)
     win_io(0)
+
+fn sel_pair_direct(record)
+    sel_inline_body(record)
