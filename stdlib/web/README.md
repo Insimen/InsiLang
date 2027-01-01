@@ -8,7 +8,9 @@ or modifying input, output or scalar workspace. The optional [API final response
 framer](api-response-frame.md) recognizes final success and error statuses
 with bounded explicit-length and no-content response rules. The separate [bounded API GET
 request writer](api-get-request.md) serializes immutable caller-supplied
-request bytes without transport or credentials. The [HTTPS
+request bytes without transport or credentials. An optional [exact GET policy
+matcher](api-get-policy.md) compares supplied immutable bounds and context;
+it is not a transport authorization or grant issuer. The [HTTPS
 example](../../examples/service/README.md) combines those helpers with a persistent
 transactional document store.
 

@@ -193,3 +193,23 @@ while IFS='|' read -r index kind input output extra; do
 done < "$here/api-get-request-fixtures.cases"
 [[ $cases == 100 && $roundtrips == 18 && $last == 1 ]]
 printf '%s\n' "PASS: $cases exact API GET serialization/refusal cases, $roundtrips offline parser round trips and $last last-byte output boundary."
+
+# Pure exact-request policy matching, synthetic contexts only; no transport.
+cat "$root/stdlib/native/io.insi" "$root/stdlib/native/binary.insi" \
+    "$root/stdlib/web/views.insi" "$root/stdlib/web/api-get-request.insi" \
+    "$root/stdlib/web/api-get-policy.insi" "$here/api-get-policy-driver.insi" \
+    | "${compiler[@]}" > "$work/api-get-policy-driver"
+chmod 700 "$work/api-get-policy-driver"
+cases=0
+while IFS='|' read -r index input output extra; do
+    [[ -z $extra && $index == "$((cases+1))" ]]
+    decode_field "$input" > "$work/input"
+    decode_field "$output" > "$work/expected-out"
+    rc=0
+    run "$work/api-get-policy-driver" < "$work/input" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+    [[ $rc == 0 && ! -s $work/actual-err ]]
+    cmp "$work/expected-out" "$work/actual-out"
+    cases=$((cases+1))
+done < "$here/api-get-policy-fixtures.cases"
+[[ $cases == 144 ]]
+printf '%s\n' "PASS: $cases immutable GET policy-match/refusal cases; no transport."
