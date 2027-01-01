@@ -1,0 +1,95 @@
+// Select a version key for one manifest index from explicit candidates.
+// Include semver.insi, constraint.insi, impact.insi, selection-plan.insi.
+// All edge constraints follow the same positional contract as selection-plan.
+// State = (edge row cursor * 65 + edge count) * 2 + match.
+fn pgs_constraint_match(candidate: [byte],constraint: [byte],dependency,target,validate)
+    if validate
+        if semver_constraint_valid(constraint)==0
+            fail "Invalid package selection plan."
+        else
+            1
+    else
+        if dependency==target
+            semver_satisfies(candidate,constraint)
+        else
+            1
+
+fn pgs_edge(candidate: [byte],clauses: [byte],mask,dependency,target,state,validate)
+    if impact_contains(mask,impact_bit(dependency))==0
+        state
+    else
+        let cursor=state/2/65
+        let count=state/2%65
+        if count>=64
+            fail "Invalid package selection plan."
+        else
+            let end=psp_end(clauses,cursor,523)
+            let constraint=slice(clauses,cursor,end-cursor)
+            let matched=pgs_constraint_match(candidate,constraint,dependency,target,validate)
+            ((end+1)*65+count+1)*2+state%2*matched
+
+fn pgs_edges(candidate: [byte],clauses: [byte],dependencies: [int],target,dependent,state,validate)
+    let mask=at(dependencies,dependent)
+    for dependency in 0..len(dependencies) with next=state
+        pgs_edge(candidate,clauses,mask,dependency,target,next,validate)
+
+fn pgs_scan(candidate: [byte],clauses: [byte],dependencies: [int],target,validate)
+    let state=for dependent in 0..len(dependencies) with next=1
+        pgs_edges(candidate,clauses,dependencies,target,dependent,next,validate)
+    if state/2/65!=len(clauses)
+        fail "Invalid package selection plan."
+    else
+        state%2
+
+// State stores chosen byte offset plus one and a low ambiguity bit.
+fn pgs_choose(candidates: [byte],pos,end,state,dependencies: [int],target,clauses: [byte])
+    let candidate=slice(candidates,pos,end-pos)
+    if semver_valid(candidate)==0
+        fail "Invalid package selection plan."
+    else
+        if pgs_scan(candidate,clauses,dependencies,target,0)==0
+            state
+        else
+            let best=state/2-1
+            if best<0
+                2*(pos+1)
+            else
+                let previous=slice(candidates,best,psp_end(candidates,best,128)-best)
+                let comparison=semver_compare(candidate,previous)
+                if comparison>0
+                    2*(pos+1)
+                else
+                    if comparison==0 && same8(candidate,previous,0)==0
+                        2*(best+1)+1
+                    else
+                        state
+
+fn pgs_walk(candidates: [byte],dependencies: [int],target,clauses: [byte],pos,count,state)
+    if pos==len(candidates)
+        state
+    else
+        if count>=32
+            fail "Invalid package selection plan."
+        else
+            let end=psp_end(candidates,pos,128)
+            let chosen=pgs_choose(candidates,pos,end,state,dependencies,target,clauses)
+            pgs_walk(candidates,dependencies,target,clauses,end+1,count+1,chosen)
+
+fn package_graph_select_offset(candidates: [byte],dependencies: [int],order: [int],clauses: [byte],target)
+    let graph=dependency_impact_mask(dependencies,order,0)
+    if target<0 || target>=len(dependencies) || len(candidates)>4128 || len(clauses)>33536
+        fail "Invalid package selection plan."
+    else
+        let checked=pgs_scan(slice(candidates,0,0),clauses,dependencies,target,1)
+        let state=pgs_walk(candidates,dependencies,target,clauses,0,0,0)
+        if state%2
+            fail "Greatest matching version has ambiguous exact keys."
+        else
+            state/2-1
+
+fn package_graph_selected(candidates: [byte],dependencies: [int],order: [int],clauses: [byte],target) -> [byte]
+    let chosen=package_graph_select_offset(candidates,dependencies,order,clauses,target)
+    if chosen<0
+        slice(candidates,0,0)
+    else
+        slice(candidates,chosen,psp_end(candidates,chosen,128)-chosen)
