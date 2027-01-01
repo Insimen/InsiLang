@@ -291,3 +291,6 @@ fn finish(size,entry)
     let reader = word(24,4194905)
     let input = write_le(413,268435456,4)
     size
+
+fn sel_pair_direct(record)
+    sel_inline_body(record)

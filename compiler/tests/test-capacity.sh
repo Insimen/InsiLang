@@ -196,3 +196,25 @@ while IFS=$'\t' read -r input expected_status expected_output; do
 done < "$here/x64-positive-literal-division-guards.cases"
 test "$literal_cases" -eq 30; test "$literal_refused" -eq 9
 printf '%s\n' 'PASS: 8000 independent signed literal quotient/remainder results; 30 checked evaluation cases (9 refusals).'
+
+# Pair-register leaf selection is tested against independent exact signed
+# results, including all predicates, selected-only overflow, and fallbacks.
+cat "$root/stdlib/native/"{io,binary}.insi "$here/x64-pair-direct.insi" | "${compile[@]}" > "$work/pair-direct"
+pair_cases=0; pair_refused=0
+while IFS=$'\t' read -r input expected_status expected_output; do
+    test "${#input}" -eq 34
+    pair_cases=$((pair_cases+1))
+    rc=0
+    literal_bytes "$input" | run "$work/pair-direct" > "$work/pair-actual" 2> "$work/pair-error" || rc=$?
+    test "$rc" -eq "$expected_status"
+    if [[ $expected_status == 0 ]]; then
+        test "${#expected_output}" -eq 18
+        literal_bytes "$expected_output" | cmp - "$work/pair-actual"
+    else
+        test "$expected_output" = '-'
+        test ! -s "$work/pair-actual"
+        pair_refused=$((pair_refused+1))
+    fi
+done < "$here/x64-pair-direct.cases"
+test "$pair_cases" -eq 306; test "$pair_refused" -eq 125
+printf '%s\n' 'PASS: 306 direct pair signed arithmetic cases (125 refusals), including unsupported paths.'

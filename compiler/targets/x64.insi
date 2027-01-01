@@ -1108,7 +1108,7 @@ fn sel_pair_inline(record,code)
     let active=put(48005,-2)
     let clean=put(12,0)
     let pushed=put(82,0)
-    let result=sel_inline_body(record)
+    let result=sel_pair_direct(record)
     sel_inline_done(0)
 
 fn sel_inline_body(record)
