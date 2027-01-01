@@ -1,0 +1,31 @@
+// Inert format: u32 domain, then repeated (op byte, u32 key).
+// Output one result byte per operation and final u32 cardinality.
+fn bset_fixture_op(s,op,key)
+    if op==0
+        bset_insert(s,key)
+    else
+        if op==1
+            bset_remove(s,key)
+        else
+            if op==2
+                bset_has(s,key)
+            else
+                if op==3 && key==0
+                    bset_clear(s)
+                else
+                    fail "Invalid bitset fixture operation."
+
+fn bset_fixture_step(data: [byte],s,index,output)
+    let offset=4+5*index
+    let status=bset_fixture_op(s,at(data,offset),read_u32_le(data,offset+1))
+    write_byte(output,status)
+
+fn main(n)
+    if n<4 || (n-4)%5!=0
+        fail "Invalid bitset fixture length."
+    else
+        let data=bytes(0,n)
+        let s=bset_init(0,read_u32_le(data,0))
+        let end=for index in 0..(n-4)/5 with output=0
+            bset_fixture_step(data,s,index,output)
+        write_u32_le(end,bset_size(s))

@@ -1,9 +1,10 @@
 # Fixed-capacity collections
 
-Add only the `.insi` modules you use. The four modules work independently, with the
-caller choosing a region of the 65,536 scalar scratch slots. Keys, priorities, and
-values accept the whole signed 64-bit range. Operations allocate no vectors and need
-no garbage collector.
+Add only the `.insi` modules you use. They work independently, with the
+caller choosing a region of the 65,536 scalar scratch slots. Map, queue, heap
+and ordered set accept the full signed 64-bit integer range; the dense bitset
+is for a bounded nonnegative key domain. Operations allocate no vectors and
+need no garbage collector.
 
 | Module | Purpose | Scratch slots for capacity C | Maximum C at base 0 |
 | --- | --- | ---: | ---: |
@@ -11,6 +12,7 @@ no garbage collector.
 | [queue.insi](queue.insi) | FIFO, stack, sliding window | 3 + C | 65,533 |
 | [heap.insi](heap.insi) | Work priorities, top-k selection | 2 + 2C | 32,767 |
 | [ordered_set.insi](ordered_set.insi) | Sorted unique keys, rank and index access | 2 + C | 65,534 |
+| [bitset.insi](bitset.insi) | Dense nonnegative membership | 3 + ceil(C/63) | 4,128,579 |
 
 Multiply by eight for scratch bytes. These figures exclude the executable,
 input, output, runtime and stack. Call `map_init(base, capacity)`,
@@ -208,3 +210,42 @@ time ./window < input > /dev/null
 a full 257-key collision chain, mixed operations against a direct-address
 reference, invalid regions, signed extrema, empty pops, wraparound,
 adjacent storage and heap ordering.
+
+## Dense bounded integer bitset
+
+Include `bitset.insi` for membership over a fixed nonnegative integer
+domain, with valid keys 0 through domain − 1. Unlike the ordered set,
+it stores 63 nonnegative bits per scratch word; no sorting, arbitrary
+signed keys, heap allocation or garbage collection is needed.
+
+| Operation | Result |
+| --- | --- |
+| `bset_words(domain)` | Required scratch words: 3 + ceil(domain / 63). Domain 1 through 4,128,579. |
+| `bset_init(base,domain)` | Initialize an empty bitset and return its base. |
+| `bset_capacity(base)`, `bset_size(base)` | Domain bound and current cardinality. |
+| `bset_has(base,key)` | 1 present, 0 absent. |
+| `bset_insert(base,key)` | 1 newly inserted, 0 already present. |
+| `bset_remove(base,key)` | 1 removed, 0 already absent. |
+| `bset_clear(base)` | Clear every payload word and reset cardinality; returns 0. |
+
+Initialization validates the complete region before writes. Header,
+cardinality, selected payload word (including unused tail bits) and key
+bounds are checked before mutation; unused padding stays zero. No signed
+overflow occurs when setting an absent bit or clearing a present bit.
+This is not a corruption detector for arbitrary overwritten scratch, a
+protection boundary, or a multi-writer synchronization primitive. Keep
+regions initialized, exclusive and disjoint as for other collections.
+
+Membership, insertion and removal use at most 62 scalar doublings
+to select a bit; no loop over the domain. Initialization and clearing
+take O(ceil(domain / 63)) work. For a 65,536-key domain there are 1,041
+payload words plus three headers (8,352 scratch bytes). The maximum
+domain uses all 65,536 scratch words at base zero. These are storage
+layout bounds, **not process RSS measurements**. Runtime, executable,
+input, output and stack are excluded.
+
+The existing ordered-set conformance adapter also checks bitsets on
+native and WASI: 4,096 direct-address reference updates, full 63-bit
+word and maximum scratch placement, adjacent canaries, clear/reuse,
+seven inert independent operation streams (9,509 operations) and
+23 exact contract refusals.
