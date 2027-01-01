@@ -166,3 +166,8 @@ message buffers. It does not implement the HTTP upgrade or transport.
 The optional [chunked prefix framer](response-chunked-frame.md) extends the
 immutable response framing API with strict bounded chunked coding and keeps
 the original fixed/clean EOF API unchanged.
+
+For complete final API responses, the optional [immutable unique header
+lookup](api-response-header.md) revalidates the original response and
+returns a bounded value span without copying a body or interpreting
+header semantics. It adds no transport or authority.
