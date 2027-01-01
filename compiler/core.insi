@@ -1023,13 +1023,13 @@ fn borrow_parameter(kind)
         else
             put(126,ordinal)
     else
-        let supported=require((kind==0)*(get(48)==2),16)
+        let supported=require(((kind==0)+(kind==3))*(get(48)==2),16)
         let word=identifier(get(1))
         put(126,1)
 
 fn borrow_name(kind)
     let ordinal=find_local(name(get(1)),get(6))
-    let supported=require((kind==0)*(ordinal>0)*(get(47+ordinal)==2),16)
+    let supported=require(((kind==0)+(kind==3))*(ordinal>0)*(get(47+ordinal)==2),16)
     ordinal
 
 fn borrow_names(kind,mask,count)
