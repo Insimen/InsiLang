@@ -1,0 +1,44 @@
+// Boolean read-only contracts preserve exactly the existing ownership proof.
+enum Choice
+    first
+    second
+
+fn contains(v: [int], x) -> bool borrow
+    bool(at(v,0)==x)
+
+fn matches(left: [int], right: [int], x) -> bool borrow from left,right
+    contains(left,x) && contains(right,x)
+
+fn pick(v: [int], choice: Choice) -> bool borrow from v
+    match choice
+        case first
+            contains(v,65)
+        case second
+            contains(v,66)
+
+fn scoped_predicate(x,v: [int]) -> bool borrow from v scoped
+    let temporary=for i in 0..256
+        x+i
+    bool(at(temporary,255)==x+255 && at(v,0)==65)
+
+fn repeat_scoped(v: [int]) -> int borrow from v
+    for i in 0..512 with s=0
+        s+int(scoped_predicate(i,v))
+
+fn main(n)
+    let a=[65,66]
+    let b=[65,67]
+    let simple=contains(a,65)
+    let false_result=contains(a,66)
+    let same=matches(a,a,65)
+    let both=matches(a,b,65)
+    let first=pick(a,Choice.first)
+    let second=pick(a,Choice.second)
+    let total=repeat_scoped(a)
+    let left=move a
+    let right=move b
+    if simple && false_result==false && same && both && first && second==false && bool(total==512) && bool(at(left,0)==65) && bool(at(right,1)==67)
+        let written=send(0,65)
+        1
+    else
+        fail "Boolean read-only borrow."

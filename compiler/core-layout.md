@@ -86,7 +86,7 @@ a postfix projection or by grouping. No expression provenance in slot 111
 is created by the owned contract, and no individual release is introduced.
 
 A borrow declaration requires an integer-vector selected parameter and an
-integer result. Legacy `borrow` selects ordinal 1; `borrow from name` selects
+integer or Boolean scalar result. Legacy `borrow` selects ordinal 1; `borrow from name` selects
 one declared parameter ordinal 1..8. Multiple explicitly named parameters
 encode 16 plus an 8-bit mask with at least two selected ordinals. Every use
 of each selected local is checked against the exact argument position and
@@ -105,7 +105,7 @@ observation is 4096 + arity*256 + mask. This remains compiler-only metadata.
 The flag is separate from scoped capability, caller-origin provenance and
 owned results; by itself it does not change allocation or lifetime semantics.
 `borrow scoped` sets scoped bit 1024 and the active read-only flag independently.
-It requires a scalar integer result and no caller-origin parameter. The
+It requires an integer or Boolean scalar result and no caller-origin parameter. The
 hidden cursor follows ordinary scoped mark/restore; the verified selection is still
 published only after every body path has passed the read-only checks.
 

@@ -128,3 +128,43 @@ while IFS='|' read -r ordinal label code source expected; do
 done < "$here/multi-borrow-fixtures.cases"
 [[ $rows == 528 && $accepted == 259 && $refused == 269 ]]
 printf '%s\n' 'PASS: 255 nonempty selected masks, ordinary alias refusals, scoped/nested/branch parity; 259 admitted and 269 refused.'
+
+# Boolean typed predicates use the same checked read-only borrow contract.
+"${compile[@]}" < "$here/borrow-bool.insi" > "$work/borrow-bool"
+run "$work/borrow-bool" </dev/null | cmp - <(printf A)
+rows=0
+accepted=0
+refused=0
+while IFS='|' read -r ordinal label code source expected; do
+    rows=$((rows+1))
+    [[ $ordinal == "$rows" && -n $label && -n $source ]]
+    printf '%s' "$source" | base64 "$decode" > "$work/fixture.insi"
+    rc=0
+    "${compile[@]}" < "$work/fixture.insi" > "$work/fixture" 2> "$work/fixture-error" || rc=$?
+    case "$code" in
+        0)
+            [[ $rc == 0 && -s "$work/fixture" && ! -s "$work/fixture-error" && $expected != - ]]
+            printf '%s' "$expected" | base64 "$decode" > "$work/fixture-expected"
+            run "$work/fixture" </dev/null > "$work/fixture-actual" 2> "$work/fixture-runtime-error"
+            [[ ! -s "$work/fixture-runtime-error" ]]
+            cmp "$work/fixture-actual" "$work/fixture-expected"
+            accepted=$((accepted+1))
+            ;;
+        16|23)
+            [[ $rc == 2 && ! -s "$work/fixture" && $expected == - ]]
+            grep -Eq "^Insi E$code at byte [0-9]+:" "$work/fixture-error"
+            refused=$((refused+1))
+            ;;
+        *) exit 1;;
+    esac
+done < "$here/bool-borrow-fixtures.cases"
+[[ $rows == 34 && $accepted == 14 && $refused == 20 ]]
+printf '%s\n' 'PASS: checked Boolean borrow predicates, selected ordinals/masks, scoped temporary reclamation, 14 admitted and 20 refused.'
+# A read-only Boolean contract is still not a scoped server capability.
+bool_scope_source='fn f(v: [int]) -> bool borrow\n    bool(len(v)==1)\nfn g(v: [int]) -> bool borrow scoped\n    f(v)\nfn main(n)\n    let a=[65]\n    let flag=g(a)\n    let b=move a\n    if flag\n        let sent=send(0,at(b,0))\n        1\n    else\n        fail "predicate"\n'
+if [[ ${INSI_BORROW_SERVER:-0} == 1 ]]; then
+    reject 16 "$bool_scope_source"
+else
+    printf '%b' "$bool_scope_source" | "${compile[@]}" > "$work/bool-scope"
+    run "$work/bool-scope" </dev/null | cmp - <(printf A)
+fi
