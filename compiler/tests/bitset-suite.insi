@@ -1,0 +1,78 @@
+fn bset_eq(actual,expected)
+    if actual!=expected
+        fail "Bitset result mismatch."
+    else
+        0
+
+fn bset_ref_change(s,key,insert,size)
+    let present=get(1024+key)
+    if insert
+        let changed=bset_eq(bset_insert(s,key),1-present)
+        let stored=put(1024+key,1)
+        size+1-present
+    else
+        let changed=bset_eq(bset_remove(s,key),present)
+        let stored=put(1024+key,0)
+        size-present
+
+fn bset_ref_step(s,i,size)
+    let key=(i*37+i/7)%127
+    let probe=(i*19+i/11)%127
+    let next=bset_ref_change(s,key,i%5!=0,size)
+    let checked=bset_eq(bset_size(s),next)+bset_eq(bset_has(s,key),get(1024+key))+bset_eq(bset_has(s,probe),get(1024+probe))
+    next
+
+fn bset_ref_group(s,start,size)
+    for i in 0..256 with next=size
+        bset_ref_step(s,start+i,next)
+
+fn bset_test_mixed(dummy)
+    let s=bset_init(0,127)
+    let empty=for i in 0..127 with done=0
+        put(1024+i,0)
+    let size=for i in 0..16 with next=0
+        bset_ref_group(s,256*i,next)
+    let counted=for key in 0..127 with next=0
+        next+bset_has(s,key)+bset_eq(bset_has(s,key),get(1024+key))
+    bset_eq(size,counted)+bset_eq(bset_size(s),size)
+
+fn bset_test_adjacent(base)
+    let before=put(base-1,77)
+    let a=bset_init(base,127)
+    let b=bset_init(a+bset_words(127),64)
+    let after=put(b+bset_words(64),88)
+    let check=bset_eq(bset_words(127),6)+bset_eq(bset_capacity(a),127)+bset_eq(bset_size(a),0)+bset_eq(bset_words(64),5)
+    let one=bset_eq(bset_insert(a,0),1)+bset_eq(bset_insert(a,62),1)+bset_eq(bset_insert(a,63),1)+bset_eq(bset_insert(a,125),1)+bset_eq(bset_insert(a,126),1)
+    let two=bset_eq(bset_insert(b,63),1)+bset_eq(bset_insert(b,0),1)+bset_eq(bset_insert(b,0),0)
+    let three=bset_eq(bset_remove(a,62),1)+bset_eq(bset_remove(a,62),0)+bset_eq(bset_has(a,62),0)+bset_eq(bset_size(a),4)+bset_eq(bset_clear(a),0)
+    let four=bset_eq(bset_has(a,0),0)+bset_eq(bset_has(a,63),0)+bset_eq(bset_has(a,126),0)+bset_eq(bset_size(a),0)
+    let five=bset_eq(bset_size(b),2)+bset_eq(bset_has(b,0),1)+bset_eq(bset_has(b,63),1)
+    let six=bset_eq(bset_insert(a,126),1)+bset_eq(bset_remove(a,126),1)+bset_eq(bset_size(a),0)
+    bset_eq(get(base-1),77)+bset_eq(get(b+bset_words(64)),88)
+
+fn bset_test_full_word(dummy)
+    let s=bset_init(300,63)
+    let filled=for key in 0..63 with done=0
+        bset_eq(bset_insert(s,key),1)
+    let full=bset_eq(bset_size(s),63)+bset_eq(get(s+3),9223372036854775807)+bset_eq(bset_insert(s,62),0)
+    let removed=bset_eq(bset_remove(s,62),1)+bset_eq(bset_remove(s,0),1)+bset_eq(bset_remove(s,62),0)+bset_eq(bset_size(s),61)
+    let readd=bset_eq(bset_insert(s,0),1)+bset_eq(bset_insert(s,62),1)+bset_eq(get(s+3),9223372036854775807)
+    bset_eq(bset_clear(s),0)+bset_eq(get(s+3),0)
+
+fn bset_test_capacity(dummy)
+    let before=put(65531,99)
+    let edge=bset_init(65532,1)
+    let one=bset_eq(bset_insert(edge,0),1)+bset_eq(get(65535),1)+bset_eq(bset_insert(edge,0),0)+bset_eq(bset_remove(edge,0),1)+bset_eq(get(65531),99)
+    let s=bset_init(0,4128579)
+    let actual=bset_eq(bset_words(4128579),65536)+bset_eq(bset_capacity(s),4128579)+bset_eq(bset_size(s),0)+bset_eq(get(65535),0)
+    let add=bset_eq(bset_insert(s,0),1)+bset_eq(bset_insert(s,4128578),1)+bset_eq(bset_has(s,4128578),1)+bset_eq(get(65535),4611686018427387904)
+    let remove=bset_eq(bset_remove(s,4128578),1)+bset_eq(bset_remove(s,4128578),0)+bset_eq(bset_size(s),1)
+    let clean=bset_eq(bset_clear(s),0)+bset_eq(get(3),0)+bset_eq(get(65535),0)+bset_eq(bset_size(s),0)
+    bset_eq(bset_insert(s,4128578),1)+bset_eq(bset_has(s,4128578),1)
+
+fn main(n)
+    let mixed=bset_test_mixed(0)
+    let adjacent=bset_test_adjacent(100)
+    let full=bset_test_full_word(0)
+    let capacity=bset_test_capacity(0)
+    write_lf(write_bytes(0,"Bitset checks passed"))

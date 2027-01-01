@@ -1,0 +1,116 @@
+// Dense bounded integer membership. Header: tagged domain, cardinality,
+// payload word count. Payload uses 63 nonnegative bits per i64 scratch word.
+// Caller owns and serializes the complete scratch region.
+fn bset_words(domain)
+    if domain<1 || domain>4128579
+        fail "Invalid bitset domain."
+    else
+        4+(domain-1)/63
+
+fn bset_capacity(base)
+    if base<0 || base>65532
+        fail "Invalid bitset region."
+    else
+        let tag=get(base)
+        if tag<4194305 || tag>8322883
+            fail "Invalid bitset region."
+        else
+            let domain=tag-4194304
+            let words=bset_words(domain)
+            if base>65536-words || get(base+2)!=words-3
+                fail "Invalid bitset region."
+            else
+                domain
+
+fn bset_checked_size(base,domain)
+    let size=get(base+1)
+    if size<0 || size>domain
+        fail "Invalid bitset size."
+    else
+        size
+
+fn bset_size(base)
+    bset_checked_size(base,bset_capacity(base))
+
+fn bset_zero(base,words)
+    for index in 0..words with done=0
+        put(base+3+index,0)
+
+fn bset_init(base,domain)
+    let words=bset_words(domain)
+    if base<0 || base>65536-words
+        fail "Invalid bitset region."
+    else
+        let empty=bset_zero(base,words-3)
+        let tag=put(base,4194304+domain)
+        let size=put(base+1,0)
+        let count=put(base+2,words-3)
+        base
+
+fn bset_clear(base)
+    let domain=bset_capacity(base)
+    let size=bset_checked_size(base,domain)
+    let empty=bset_zero(base,bset_words(domain)-3)
+    put(base+1,0)
+
+fn bset_power(index)
+    if index<0 || index>62
+        fail "Invalid bitset bit."
+    else
+        for i in 0..index with power=1
+            power*2
+
+fn bset_word(base,domain,key)
+    if key<0 || key>=domain
+        fail "Bitset key outside domain."
+    else
+        let lane=key/63
+        let word=get(base+3+lane)
+        let tail=domain%63
+        if word<0
+            fail "Invalid bitset word."
+        else
+            if tail!=0 && lane==domain/63
+                if word>=bset_power(tail)
+                    fail "Invalid bitset word."
+                else
+                    word
+            else
+                word
+
+fn bset_has(base,key)
+    let domain=bset_capacity(base)
+    let size=bset_checked_size(base,domain)
+    let word=bset_word(base,domain,key)
+    let present=word/bset_power(key%63)%2
+    if (present==1 && size==0) || (present==0 && size==domain)
+        fail "Invalid bitset size."
+    else
+        present
+
+fn bset_change(base,key,adding)
+    if adding<0 || adding>1
+        fail "Invalid bitset mutation."
+    else
+        let domain=bset_capacity(base)
+        let size=bset_checked_size(base,domain)
+        let word=bset_word(base,domain,key)
+        let bit=bset_power(key%63)
+        let present=word/bit%2
+        if (present==1 && size==0) || (present==0 && size==domain)
+            fail "Invalid bitset size."
+        else
+            if present==adding
+                0
+            else
+                // A positive bit is added only when absent, subtracted only
+                // when present. Result stays within 0..2^63-1.
+                let stored=put(base+3+key/63,word+(2*adding-1)*bit)
+                let count=put(base+1,size+2*adding-1)
+                1
+
+fn bset_insert(base,key)
+    bset_change(base,key,1)
+
+fn bset_remove(base,key)
+    bset_change(base,key,0)
