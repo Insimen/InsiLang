@@ -68,6 +68,11 @@ jobs:
             ./server < catalog.insi > catalog
           fi
           chmod 700 init kv fixture state catalog
+          if test "$seed" = insic-linux-x64; then
+            cat stdlib/native/{io,binary}.insi stdlib/db/{store,catalog,lineage}.insi \
+                compiler/tests/db-lineage-input.insi | ./server > lineage-audit
+            chmod 700 lineage-audit
+          fi
           wc -c init kv catalog
       - name: Exercise ordering, binary values, conditional writes and failure paths
         run: |
@@ -187,4 +192,8 @@ jobs:
           printf 'edit 516\ndel 2 demo:us\nend\n' | ./catalog 3<clean.idp > segment
           cat segment >> clean.idp
           printf 'check\n' | ./catalog 3<clean.idp | grep '^517 514 '
-          bash compiler/tests/test-db-lineage.sh ./catalog
+          if test -x ./lineage-audit; then
+            bash compiler/tests/test-db-lineage.sh ./catalog ./lineage-audit
+          else
+            bash compiler/tests/test-db-lineage.sh ./catalog
+          fi

@@ -1,0 +1,14 @@
+// Synthetic fixture: 16 bytes, signed LE size and record limit; catalog FD 3.
+// Refusals emit no output; success prints the root generation.
+fn main(n)
+    if n!=16
+        fail "Invalid catalog history fixture."
+    else
+        let input=bytes(0,n)
+        let before=put(985,1234567)
+        let after=put(994,7654321)
+        let root=catalog_verify_lineage(read_i64_le(input,0),read_i64_le(input,8))
+        if get(985)!=before || get(994)!=after
+            fail "Catalog history state changed."
+        else
+            write_lf(write_int(0,root))

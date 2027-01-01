@@ -1,0 +1,39 @@
+// Optional read-only audit of the declared IDP1 trailer chain.
+// Include store.insi and catalog.insi first. Only scratch 986..993 is used.
+
+// Read exactly one predecessor and return its predecessor length.
+fn ctl_parent(size,revision)
+    let loaded=pread(3,size-64,986,64)
+    if catalog_trailer_valid(986,size)==0 || get(988)!=revision
+        fail "Catalog history commit mismatch."
+    else
+        get(989)
+
+fn ctl_step(parent,revision)
+    if parent==0
+        0
+    else
+        ctl_parent(parent,revision)
+
+// Validate every trailer back to the compact root (or generation zero),
+// within the caller's explicit bound, counted including the head.
+// Return the root generation, never a partial result. No file writes.
+fn catalog_verify_lineage(size,maximum)
+    if maximum<1 || maximum>4096
+        fail "Invalid catalog history limit."
+    else
+        if size<64 || size>fsize(3) || size/8*8!=size
+            fail "Invalid catalog file size."
+        else
+            let loaded=pread(3,size-64,986,64)
+            if catalog_trailer_valid(986,size)==0
+                fail "Invalid catalog commit record."
+            else
+                let epoch=get(988)
+                let previous=get(989)
+                let root=for index in 0..maximum-1 with parent=previous
+                    ctl_step(parent,epoch-index-1)
+                if root!=0
+                    fail "Catalog history limit exhausted."
+                else
+                    get(988)
