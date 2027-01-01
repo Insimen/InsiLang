@@ -1010,6 +1010,11 @@ fn scope_kind(kind)
         else
             scoped_kind(kind)
 
+// Borrow results, like locally scoped scalar returns, cannot contain
+// references. A payload-free nominal enum is represented by its tag.
+fn borrow_scalar(kind)
+    (kind==0)+(kind==3)+(kind>=4)*(kind<36)*(payload_flag(kind)==0)
+
 // Preserve legacy first-parameter diagnostics and the single named ordinal.
 // A comma-separated explicit list uses distinct parameter mask bits. The
 // contextual `from` still permits a parameter named scoped.
@@ -1023,13 +1028,13 @@ fn borrow_parameter(kind)
         else
             put(126,ordinal)
     else
-        let supported=require(((kind==0)+(kind==3))*(get(48)==2),16)
+        let supported=require(borrow_scalar(kind)*(get(48)==2),16)
         let word=identifier(get(1))
         put(126,1)
 
 fn borrow_name(kind)
     let ordinal=find_local(name(get(1)),get(6))
-    let supported=require(((kind==0)+(kind==3))*(ordinal>0)*(get(47+ordinal)==2),16)
+    let supported=require(borrow_scalar(kind)*(ordinal>0)*(get(47+ordinal)==2),16)
     ordinal
 
 fn borrow_names(kind,mask,count)
@@ -1050,7 +1055,7 @@ fn scoped_kind(kind)
         if letter(peek(0))
             scope_borrow(kind,name(get(1)))
         else
-            require((kind==0)+(kind==3)+(kind>=4)*(kind<36)*(payload_flag(kind)==0),16)
+            require(borrow_scalar(kind),16)
     else
         0
 

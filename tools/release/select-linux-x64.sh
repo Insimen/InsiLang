@@ -4,8 +4,8 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
-contract=linux-x86_64-portable-v31
-compiler=ab4c3730135b7aef1b6403f577688c085b3fa1d45ff01950d758d660df5cb167
+contract=linux-x86_64-portable-v32
+compiler=18cb774392cf30bd384aefbe1b8bf9a41a09da7ef9496a87cd237bd40357fb88
 die() { printf 'InsiLang selection: %s\n' "$*" >&2; exit 2; }
 usage() {
     printf '%s\n' \
@@ -126,7 +126,7 @@ verify_install() {
     bounded_file "$p/SHA256SUMS" 1024
     bounded_file "$p/RELEASE" 512
     bounded_file "$p/bin/insi-build" 16384
-    bounded_file "$p/bin/insic" 69361
+    bounded_file "$p/bin/insic" 69317
     bounded_file "$p/share/insilang/hello.insi" 65536
     bounded_file "$p/share/insilang/io.insi" 65536
     got=$(sha256sum < "$p/SHA256SUMS")

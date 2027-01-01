@@ -168,3 +168,26 @@ else
     printf '%b' "$bool_scope_source" | "${compile[@]}" > "$work/bool-scope"
     run "$work/bool-scope" </dev/null | cmp - <(printf A)
 fi
+
+# Nominal scalar enum tags preserve verified read-only vector borrows.
+"${compile[@]}" < "$here/borrow-enum.insi" > "$work/borrow-enum"
+run "$work/borrow-enum" </dev/null | cmp - <(printf A)
+reject 16 'enum E\n    yes\n    no\nfn f(v: [int]) -> E borrow\n    len(v)\nfn main(n)\n    n\n'
+reject 16 'enum E\n    yes\n    no\nenum F\n    yes\n    no\nfn f(v: [int]) -> E borrow from v\n    F.yes\nfn main(n)\n    n\n'
+reject 16 'enum E\n    yes\n    value(int)\nfn f(v: [int]) -> E borrow\n    E.yes\nfn main(n)\n    n\n'
+reject 16 'enum E\n    yes\n    value(int)\nfn f(n,v: [int]) -> E borrow from v scoped\n    E.yes\nfn main(n)\n    n\n'
+reject 16 'struct R\n    value: int\nfn f(v: [int]) -> R borrow\n    R(1)\nfn main(n)\n    n\n'
+reject 16 'fn f(v: [int]) -> [byte] borrow\n    "x"\nfn main(n)\n    n\n'
+reject 16 'fn f(v: [int]) -> [int] borrow\n    [1]\nfn main(n)\n    n\n'
+reject 16 'enum E\n    yes\n    no\nfn f(v: [byte]) -> E borrow\n    E.yes\nfn main(n)\n    n\n'
+reject 16 'enum E\n    yes\n    no\nfn f(v: [int]) -> E borrow from v,v\n    E.yes\nfn main(n)\n    n\n'
+reject 23 'enum E\n    yes\n    no\nfn f(v: [int]) -> E borrow\n    let a=v\n    E.yes\nfn main(n)\n    n\n'
+reject 23 'enum E\n    yes\n    no\nfn f(v: [int]) -> E borrow from v scoped\n    let a=move v\n    E.yes\nfn main(n)\n    n\n'
+reject 23 'enum E\n    yes\n    no\nfn f(v: [int]) -> E borrow\n    let a=len((v))\n    E.yes\nfn main(n)\n    n\n'
+reject 23 'enum E\n    yes\n    no\nfn f(v: [int]) -> E borrow\n    f(v)\nfn main(n)\n    n\n'
+reject 23 'enum E\n    yes\n    no\nfn f(v: [int]) -> E borrow\n    g(v)\nfn g(v: [int]) -> E borrow\n    E.yes\nfn main(n)\n    n\n'
+reject 23 'enum E\n    yes\n    no\nfn f(v: [int]) -> E borrow\n    E.yes\nfn main(n)\n    let a=[65]\n    let b=move a\n    let x=f(a)\n    1\n'
+reject 23 'enum E\n    yes\n    no\nfn f(v: [int],w: [int]) -> E borrow from v\n    E.yes\nfn main(n)\n    let a=[65]\n    let x=f(a,a)\n    let b=move a\n    1\n'
+reject 23 'enum E\n    yes\n    no\nfn f(v: [int],w: [int]) -> E borrow from w\n    E.yes\nfn main(n)\n    let a=[65]\n    let x=f(a,a)\n    let b=move a\n    1\n'
+reject 23 'enum E\n    yes\n    no\nfn f(v: [int],flag: bool) -> E borrow\n    if flag\n        E.yes\n    else\n        let a=v\n        E.no\nfn main(n)\n    n\n'
+printf '%s\n' 'PASS: nominal scalar enum borrow tags and 18 guarded type/ownership refusals.'

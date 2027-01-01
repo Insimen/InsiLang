@@ -425,7 +425,11 @@ normally and can invalidate that same vector's ownership before or after
 the selected argument. The names `borrow`, `from` and `scoped` remain
 available as ordinary names where they are not contextual qualifiers.
 
-Each selected parameter must be `[int]` and the result must be `int` or `bool`.
+Each selected parameter must be `[int]` and the result must be `int`,
+`bool` or a payload-free nominal enum. The latter is represented by a
+scalar tag and can express a typed classification without returning an
+alias. An enum containing any payload variant, even a scalar payload,
+remains prohibited because its representation is an arena reference.
 A Boolean predicate can therefore inspect a caller-owned vector without
 losing ownership eligibility or using an integer surrogate. Its ordinary
 Boolean return type is checked in every terminal branch, and all read-only
@@ -461,7 +465,7 @@ fn score(values: [int], n) -> int borrow scoped
 
 The selected parameter remains subject to every checked observation restriction;
 there is no mutable borrowing, new alias, or returned reference. The function
-may reclaim its own temporary allocations at a successful integer or Boolean return,
+may reclaim its own temporary allocations at a successful integer, Boolean or payload-free enum return,
 including repeated calls, and the caller's earlier vector remains eligible
 for a checked move. The hidden cursor consumes one local as for ordinary
 scoped functions. Server builds enforce the existing scoped restrictions on

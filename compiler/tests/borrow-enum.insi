@@ -1,0 +1,54 @@
+// Payload-free enum results remain nominal scalars with no arena reference.
+enum Class
+    equal
+    different
+
+fn classify(v: [int],x) -> Class borrow
+    if at(v,0)==x
+        Class.equal
+    else
+        Class.different
+
+fn pair(left: [int],right: [int]) -> Class borrow from left,right
+    if at(left,0)==at(right,0)
+        Class.equal
+    else
+        Class.different
+
+fn nested(x,v: [int]) -> Class borrow from v
+    classify(v,x)
+
+fn scoped_class(x,v: [int]) -> Class borrow from v scoped
+    let scratch=for i in 0..256
+        x+i
+    if at(v,0)==x && at(scratch,255)==x+255
+        Class.equal
+    else
+        Class.different
+
+fn as_int(c: Class)
+    match c
+        case equal
+            1
+        case different
+            0
+
+fn repeat_class(v: [int]) -> int borrow
+    for i in 0..512 with s=0
+        s+as_int(scoped_class(65,v))
+
+fn main(n)
+    let a=[65,66]
+    let b=[65,67]
+    let yes=classify(a,65)
+    let no=nested(66,a)
+    let both=pair(a,b)
+    let same=pair(a,a)
+    let total=repeat_class(a)
+    let left=move a
+    let right=move b
+    if yes==Class.equal && no==Class.different && both==Class.equal && same==Class.equal && bool(total==512) && bool(at(left,0)==65) && bool(at(right,1)==67)
+        let written=send(0,65)
+        1
+    else
+        fail "Nominal scalar enum borrow."
