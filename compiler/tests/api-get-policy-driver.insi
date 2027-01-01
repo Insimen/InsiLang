@@ -1,0 +1,33 @@
+// Six explicit u16 byte widths, then policy, grant authority, grant target,
+// context, request authority and request target. No transport or credential.
+fn agp_fixture(data: [byte],p,a,t,c,h,r)
+    let b=12+p
+    let d=b+a
+    let e=d+t
+    let f=e+c
+    let g=f+h
+    let guard=for i in 0..256 with next=0
+        write_byte(next,90)
+    let result=http_api_get_policy_match(slice(data,12,p),slice(data,b,a),slice(data,d,t),slice(data,e,c),slice(data,f,h),slice(data,g,r))
+    write_lf(write_int(guard,result))
+fn main(n)
+    if n<12
+        fail "Missing GET policy fixture."
+    else
+        let data=bytes(0,n)
+        let p=read_u16_be(data,0)
+        let a=read_u16_be(data,2)
+        let t=read_u16_be(data,4)
+        let c=read_u16_be(data,6)
+        let h=read_u16_be(data,8)
+        let r=read_u16_be(data,10)
+        if p+a+t+c+h+r!=n-12
+            fail "Invalid GET policy fixture widths."
+        else
+            let g1=put(0,1234567)
+            let g2=put(65535,9876543)
+            let end=agp_fixture(data,p,a,t,c,h,r)
+            if get(0)!=g1 || get(65535)!=g2
+                fail "GET policy scratch changed."
+            else
+                end

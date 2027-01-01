@@ -1,0 +1,66 @@
+// Pure immutable exact-request policy matching; NOT a transport capability.
+// The host must bind trusted policy/context values to the same operation.
+// Include native/binary.insi, native/io.insi, views.insi, api-get-request.insi.
+fn agp_policy_valid(policy: [byte])
+    if len(policy)!=72
+        0
+    else
+        let version=read_i64_be(policy,0)
+        let scope_id=read_i64_be(policy,8)
+        let session=read_i64_be(policy,16)
+        let method=read_i64_be(policy,24)
+        let start=read_i64_be(policy,32)
+        let expiry=read_i64_be(policy,40)
+        let wire=read_i64_be(policy,48)
+        let response=read_i64_be(policy,56)
+        let body=read_i64_be(policy,64)
+        (version==1)*(scope_id>0)*(session>0)*(method==1)*(start>=0)*(expiry>start)*(wire>=1)*(wire<=4096)*(response>=1)*(response<=65536)*(body==0)
+
+fn agp_context_valid(context: [byte])
+    if len(context)!=56
+        0
+    else
+        let version=read_i64_be(context,0)
+        let scope_id=read_i64_be(context,8)
+        let session=read_i64_be(context,16)
+        let method=read_i64_be(context,24)
+        let now=read_i64_be(context,32)
+        let body=read_i64_be(context,40)
+        let response=read_i64_be(context,48)
+        (version==1)*(scope_id>0)*(session>0)*(method==1)*(now>=0)*(body>=0)*(response>=1)*(response<=65536)
+
+fn agp_identity_equal(policy: [byte],context: [byte])
+    (read_i64_be(policy,8)==read_i64_be(context,8))*(read_i64_be(policy,16)==read_i64_be(context,16))
+
+fn agp_time_valid(policy: [byte],context: [byte])
+    let now=read_i64_be(context,32)
+    (now>=read_i64_be(policy,32))*(now<read_i64_be(policy,40))
+
+fn agp_size_valid(policy: [byte],context: [byte],wire)
+    (wire<=read_i64_be(policy,48))*(read_i64_be(context,40)==0)*(read_i64_be(context,48)<=read_i64_be(policy,56))
+
+// Positive request wire length means the exact supplied values match.
+// Negative: -2 malformed schema/syntax, -3 resource limit, -4 mismatch,
+// -5 outside [not-before, expiry). No output or scratch writes.
+fn http_api_get_policy_match(policy: [byte],grant_authority: [byte],grant_target: [byte],context: [byte],authority: [byte],target: [byte])
+    if agp_policy_valid(policy)*agp_context_valid(context)==0
+        -2
+    else
+        let permitted=http_api_get_size(grant_authority,grant_target,4096)
+        let actual=http_api_get_size(authority,target,4096)
+        if permitted==-2 || actual==-2
+            -2
+        else
+            if permitted<0 || actual<0
+                -3
+            else
+                if agp_identity_equal(policy,context)*text_is(grant_authority,authority)*text_is(grant_target,target)==0
+                    -4
+                else
+                    if agp_time_valid(policy,context)==0
+                        -5
+                    else
+                        if agp_size_valid(policy,context,actual)==0
+                            -3
+                        else
+                            actual
