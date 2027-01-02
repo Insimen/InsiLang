@@ -1,0 +1,320 @@
+// Bounded indexed binary priority queue over dense keys 0..domain-1.
+// Header: tagged domain, live size, mode (0=min,1=max). Three domain-sized
+// lanes: inverse positions (0=absent), priorities by key, one-based heap keys.
+// Caller owns disjoint initialized scratch. Priority comparisons never subtract.
+fn ipq_words(domain)
+    if domain<1 || domain>21844
+        fail "Invalid indexed queue domain."
+    else
+        3+3*domain
+
+fn ipq_capacity(base)
+    if base<0 || base>65530
+        fail "Invalid indexed queue region."
+    else
+        let tag=get(base)
+        if tag<67108865 || tag>67130708
+            fail "Invalid indexed queue region."
+        else
+            let domain=tag-67108864
+            if base>65536-ipq_words(domain)
+                fail "Invalid indexed queue region."
+            else
+                domain
+
+fn ipq_checked_mode(mode)
+    if mode!=0 && mode!=1
+        fail "Invalid indexed queue mode."
+    else
+        mode
+
+fn ipq_mode(base)
+    let domain=ipq_capacity(base)
+    ipq_checked_mode(get(base+2))
+
+fn ipq_checked_size(base,domain)
+    let size=get(base+1)
+    if size<0 || size>domain
+        fail "Invalid indexed queue size."
+    else
+        size
+
+fn ipq_size(base)
+    let domain=ipq_capacity(base)
+    let mode=ipq_checked_mode(get(base+2))
+    ipq_checked_size(base,domain)
+
+fn ipq_zero(base,domain)
+    for key in 0..domain with done=0
+        put(base+3+key,0)
+
+fn ipq_init(base,domain,mode)
+    let words=ipq_words(domain)
+    let order=ipq_checked_mode(mode)
+    if base<0 || base>65536-words
+        fail "Invalid indexed queue region."
+    else
+        let zero=ipq_zero(base,domain)
+        let tag=put(base,67108864+domain)
+        let empty=put(base+1,0)
+        let chosen=put(base+2,order)
+        base
+
+// Reset positions without reading former payloads. Priorities and heap keys
+// in inactive slots are stale, never used as membership sentinels.
+fn ipq_clear(base)
+    let domain=ipq_capacity(base)
+    let mode=ipq_checked_mode(get(base+2))
+    let size=ipq_checked_size(base,domain)
+    let empty=ipq_zero(base,domain)
+    put(base+1,0)
+
+fn ipq_key(domain,key)
+    if key<0 || key>=domain
+        fail "Indexed queue key outside domain."
+    else
+        key
+
+// Internal helpers operate on checked domain and bounds. Check both links
+// of every accessed live entry; arbitrary overwritten scratch is not trusted.
+fn ipq_slot(base,domain,index)
+    base+2+2*domain+index
+
+fn ipq_rank(base,domain,key)
+    get(base+3+domain+key)
+
+fn ipq_position(base,domain,size,key)
+    let checked=ipq_key(domain,key)
+    let index=get(base+3+checked)
+    if index<0 || index>size
+        fail "Invalid indexed queue position."
+    else
+        if index==0
+            0
+        else
+            if get(ipq_slot(base,domain,index))!=key
+                fail "Invalid indexed queue position."
+            else
+                index
+
+fn ipq_at(base,domain,size,index)
+    if index<1 || index>size
+        fail "Invalid indexed queue position."
+    else
+        let key=get(ipq_slot(base,domain,index))
+        if key<0 || key>=domain
+            fail "Invalid indexed queue position."
+        else
+            if get(base+3+key)!=index
+                fail "Invalid indexed queue position."
+            else
+                key
+
+// Both min/max prefer the lower key at equal priority, including at INT64_MIN
+// and INT64_MAX. No subtraction, negation or reserved priority value.
+fn ipq_before(mode,a,pa,b,pb)
+    if pa==pb
+        a<b
+    else
+        if mode==0
+            pa<pb
+        else
+            pa>pb
+
+fn ipq_better(base,domain,mode,a,b)
+    ipq_before(mode,a,ipq_rank(base,domain,a),b,ipq_rank(base,domain,b))
+
+fn ipq_edge(base,domain,size,mode,parent,index)
+    let child=ipq_at(base,domain,size,index)
+    if ipq_better(base,domain,mode,child,parent)
+        fail "Invalid indexed queue order."
+    else
+        child
+
+// Validate the old node and both child edges before moving anything.
+// Only the affected path and its adjacent edges are checked, not all storage.
+fn ipq_optional_edge(base,domain,size,mode,key,index)
+    if index<=size
+        ipq_edge(base,domain,size,mode,key,index)
+    else
+        0
+
+fn ipq_node(base,domain,size,mode,index)
+    let key=ipq_at(base,domain,size,index)
+    let left=2*index
+    let first=ipq_optional_edge(base,domain,size,mode,key,left)
+    let second=ipq_optional_edge(base,domain,size,mode,key,left+1)
+    key
+
+fn ipq_parent_node(base,domain,size,mode,index)
+    if index>1
+        ipq_node(base,domain,size,mode,index/2)
+    else
+        0
+
+fn ipq_has(base,key)
+    let domain=ipq_capacity(base)
+    let mode=ipq_checked_mode(get(base+2))
+    let size=ipq_checked_size(base,domain)
+    ipq_position(base,domain,size,key)>0
+
+fn ipq_priority(base,key)
+    let domain=ipq_capacity(base)
+    let mode=ipq_checked_mode(get(base+2))
+    let size=ipq_checked_size(base,domain)
+    let index=ipq_position(base,domain,size,key)
+    if index==0
+        fail "Indexed queue key is absent."
+    else
+        ipq_rank(base,domain,key)
+
+fn ipq_root(base,domain,size,mode)
+    if size==0
+        fail "Empty indexed queue."
+    else
+        ipq_node(base,domain,size,mode,1)
+
+fn ipq_peek(base)
+    let domain=ipq_capacity(base)
+    let mode=ipq_checked_mode(get(base+2))
+    let size=ipq_checked_size(base,domain)
+    ipq_root(base,domain,size,mode)
+
+fn ipq_peek_priority(base)
+    let domain=ipq_capacity(base)
+    let mode=ipq_checked_mode(get(base+2))
+    let size=ipq_checked_size(base,domain)
+    ipq_rank(base,domain,ipq_root(base,domain,size,mode))
+
+// Preflight the entire ascent path and adjacent edges without mutations.
+// The start may be the next unused slot for insertion.
+fn ipq_up_target(base,domain,size,mode,index,key,priority)
+    if index==1
+        1
+    else
+        let parent=index/2
+        let old=ipq_node(base,domain,size,mode,parent)
+        if ipq_before(mode,key,priority,old,ipq_rank(base,domain,old))
+            ipq_up_target(base,domain,size,mode,parent,key,priority)
+        else
+            index
+
+fn ipq_child(base,domain,limit,mode,left)
+    if left==limit
+        left
+    else
+        let a=ipq_at(base,domain,limit,left)
+        let b=ipq_at(base,domain,limit,left+1)
+        left+ipq_better(base,domain,mode,b,a)
+
+// Preflight descent against the original heap, excluding a removed tail
+// when limit=size-1. No validation or priority change is deferred to writes.
+fn ipq_down_target(base,domain,size,limit,mode,index,key,priority)
+    let old=ipq_node(base,domain,size,mode,index)
+    let left=2*index
+    if left>limit
+        index
+    else
+        let child=ipq_child(base,domain,limit,mode,left)
+        let next=ipq_at(base,domain,limit,child)
+        if ipq_before(mode,key,priority,next,ipq_rank(base,domain,next))
+            index
+        else
+            ipq_down_target(base,domain,size,limit,mode,child,key,priority)
+
+// Mutation helpers only consume keys/indices already checked above.
+fn ipq_place(base,domain,index,key)
+    let heap=put(ipq_slot(base,domain,index),key)
+    put(base+3+key,index)
+
+fn ipq_move_up(base,domain,index,target,key)
+    if index==target
+        ipq_place(base,domain,index,key)
+    else
+        let parent=index/2
+        let moved=ipq_place(base,domain,index,get(ipq_slot(base,domain,parent)))
+        ipq_move_up(base,domain,parent,target,key)
+
+// Walk upward from the destination, carrying each original parent key
+// before overwrite. This relocates the validated descent path in O(log C)
+// time without a temporary vector or repeated path search.
+fn ipq_carry_up(base,domain,start,index,carry)
+    if index==start
+        0
+    else
+        let parent=index/2
+        let old=get(ipq_slot(base,domain,parent))
+        let moved=ipq_place(base,domain,parent,carry)
+        ipq_carry_up(base,domain,start,parent,old)
+
+fn ipq_move_down(base,domain,start,target,key)
+    if start==target
+        ipq_place(base,domain,start,key)
+    else
+        let carry=get(ipq_slot(base,domain,target))
+        let placed=ipq_place(base,domain,target,key)
+        ipq_carry_up(base,domain,start,target,carry)
+
+fn ipq_move(base,domain,size,limit,mode,index,key,priority)
+    let higher=ipq_up_target(base,domain,size,mode,index,key,priority)
+    if higher<index
+        ipq_move_up(base,domain,index,higher,key)
+    else
+        let lower=ipq_down_target(base,domain,size,limit,mode,index,key,priority)
+        ipq_move_down(base,domain,index,lower,key)
+
+// Set priority for one stable key: 1 inserted, 0 updated (including no change).
+// A valid full queue contains every domain key, so updates never need room.
+fn ipq_set(base,key,priority)
+    let domain=ipq_capacity(base)
+    let mode=ipq_checked_mode(get(base+2))
+    let size=ipq_checked_size(base,domain)
+    let index=ipq_position(base,domain,size,key)
+    if index==0
+        if size==domain
+            fail "Invalid indexed queue position."
+        else
+            let target=ipq_up_target(base,domain,size,mode,size+1,key,priority)
+            let moved=ipq_move_up(base,domain,size+1,target,key)
+            let value=put(base+3+domain+key,priority)
+            let grew=put(base+1,size+1)
+            1
+    else
+        let old=ipq_node(base,domain,size,mode,index)
+        let parent=ipq_parent_node(base,domain,size,mode,index)
+        if priority==ipq_rank(base,domain,key)
+            0
+        else
+            let moved=ipq_move(base,domain,size,size,mode,index,key,priority)
+            let value=put(base+3+domain+key,priority)
+            0
+
+// Remove arbitrary key: 1 removed, 0 absent. Validate the old tail and all
+// affected nodes before moving its key into the hole.
+fn ipq_remove_move(base,domain,size,mode,index,tail)
+    if index==size
+        0
+    else
+        ipq_move(base,domain,size,size-1,mode,index,tail,ipq_rank(base,domain,tail))
+
+fn ipq_remove(base,key)
+    let domain=ipq_capacity(base)
+    let mode=ipq_checked_mode(get(base+2))
+    let size=ipq_checked_size(base,domain)
+    let index=ipq_position(base,domain,size,key)
+    if index==0
+        0
+    else
+        let old=ipq_node(base,domain,size,mode,index)
+        let parent=ipq_parent_node(base,domain,size,mode,index)
+        let tail=ipq_at(base,domain,size,size)
+        let tail_parent=ipq_parent_node(base,domain,size,mode,size)
+        let moved=ipq_remove_move(base,domain,size,mode,index,tail)
+        let vacant=put(base+3+key,0)
+        let shrank=put(base+1,size-1)
+        1
+
+fn ipq_pop(base)
+    let key=ipq_peek(base)
+    let removed=ipq_remove(base,key)
+    key

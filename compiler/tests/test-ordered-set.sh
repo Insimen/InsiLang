@@ -169,3 +169,28 @@ while IFS='|' read -r count input expected extra; do
 done < "$root/compiler/tests/fixtures/interval-set.cases"
 [[ $streams == 7 && $operations == 3914 ]]
 printf '%s\n' 'PASS: canonical half-open interval set signed endpoints, touch/merge/split, full-region overlap-safe shifts and capacity refusals, 3914 independent operations and 26 exact invalid calls.'
+
+
+# Independent bounded indexed min/max priority queue, compiled separately.
+cat "$root/stdlib/native/io.insi" "$root/stdlib/collections/indexed_queue.insi" "$root/compiler/tests/indexed-queue-suite.insi" | "${compiler[@]}" > "$work/ipq-suite"
+cat "$root/stdlib/collections/indexed_queue.insi" "$root/compiler/tests/indexed-queue-errors.insi" | "${compiler[@]}" > "$work/ipq-errors"
+chmod 700 "$work/ipq-suite" "$work/ipq-errors"
+run "$work/ipq-suite" < /dev/null | cmp - <(printf 'Indexed queue checks passed\n')
+for case in {A..Z} {a..j}; do
+    case $case in
+        A|B|C|D) expected='Invalid indexed queue domain.';;
+        E|F|G|H|I|L|M) expected='Invalid indexed queue region.';;
+        J|K|N|O) expected='Invalid indexed queue mode.';;
+        P|Q) expected='Invalid indexed queue size.';;
+        R|S|T|U) expected='Indexed queue key outside domain.';;
+        V) expected='Indexed queue key is absent.';;
+        W|X|Y) expected='Empty indexed queue.';;
+        Z|a|b|c|d|e|f|j) expected='Invalid indexed queue position.';;
+        g|h|i) expected='Invalid indexed queue order.';;
+    esac
+    rc=0
+    printf '%s' "$case" | run "$work/ipq-errors" > "$work/out" 2> "$work/err" || rc=$?
+    [[ $rc == 2 && ! -s $work/out ]]
+    printf '%s\n' "$expected" | cmp - "$work/err"
+done
+printf '%s\n' 'PASS: indexed queue min/max, signed extrema, 8192 seeded reference operations, full dense capacity, adjacent guards, stable ties, 36 exact refusals.'

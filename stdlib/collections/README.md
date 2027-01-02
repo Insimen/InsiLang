@@ -11,6 +11,7 @@ Operations allocate no vectors and need no garbage collector.
 | [map.insi](map.insi) | Counts, indexes, membership | 4 + 2C | 32,766 |
 | [queue.insi](queue.insi) | FIFO, stack, sliding window | 3 + C | 65,533 |
 | [heap.insi](heap.insi) | Work priorities, top-k selection | 2 + 2C | 32,767 |
+| [indexed_queue.insi](indexed_queue.insi) | Stable dense keys, changing priorities, min/max scheduling | 3 + 3C | 21,844 |
 | [ordered_set.insi](ordered_set.insi) | Sorted unique keys, rank and index access | 2 + C | 65,534 |
 | [bitset.insi](bitset.insi) | Dense nonnegative membership | 3 + ceil(C/63) | 4,128,579 |
 | [disjoint_set.insi](disjoint_set.insi) | Disjoint components, union/connectivity | 2 + C | 65,534 |
@@ -85,6 +86,67 @@ expected.
 
 Reads take O(1) time and mutations take O(log C). Reading, popping or
 replacing an empty root fails. Use `heap_size(h)` to check first.
+
+## Indexed min/max priority queue
+
+Include `indexed_queue.insi` when each dense key in `0..domain-1` has at
+most one live priority. Unlike `heap.insi`, it can change an existing
+key's priority in either direction or remove that key directly, without
+adding stale duplicate entries. This is useful for bounded graph search
+and scheduling. Priorities accept every signed 64-bit integer, including
+both extrema. Equal priorities prefer the smaller key in both modes.
+
+| Operation | Result |
+| --- | --- |
+| `ipq_words(domain)` | Required scratch words: `3 + 3*domain`, domain 1 through 21,844. |
+| `ipq_init(base,domain,mode)` | Empty queue; mode 0 is min, 1 is max; returns base. |
+| `ipq_capacity(base)`, `ipq_size(base)`, `ipq_mode(base)` | Domain, live count, mode. |
+| `ipq_has(base,key)` | 1 present, 0 absent. |
+| `ipq_priority(base,key)` | Priority of a live key; absent key fails. |
+| `ipq_set(base,key,priority)` | 1 inserted, 0 updated (including unchanged priority). |
+| `ipq_remove(base,key)` | 1 removed, 0 absent. |
+| `ipq_peek(base)`, `ipq_peek_priority(base)` | Best live key and its priority; empty queue fails. |
+| `ipq_pop(base)` | Remove and return best key; empty queue fails. |
+| `ipq_clear(base)` | Empty the queue and reset inverse positions, returns 0. |
+
+All valid keys fit at once; a full valid queue still permits updates of
+any key. There is no reserved priority sentinel and no global sequence
+clock. The mode is fixed at initialization. If the application needs an
+arbitrary signed key or independent insertions with the same key, use
+the map and ordinary heap as appropriate.
+
+Header and three dense lanes require exactly `3 + 3C` slots. At maximum
+capacity this is 65,535 slots (524,280 scratch bytes, excluding runtime,
+stack, input/output and executable), leaving one adjacent scratch slot;
+the region also fits at base 1 through the final slot 65,535.
+Initialization/clear are O(C); membership, priority read and peek are
+O(1); update, remove, and pop are O(log C) with logarithmic stack depth.
+No heap vector, sign negation, subtraction of priorities or host helper
+is used. Before moving entries, validate the entire affected path and
+its adjacent child edges and inverse links. Invalid public bounds,
+region, mode, size, accessed inverse links and accessed order fail before
+a mutation. These local checks are not a full integrity scan of unrelated
+scratch words. The base must be a privately owned initialized region;
+never let untrusted input supply a handle or overwrite headers/payloads.
+Only positions are cleared; unused old priority and heap words are stale
+and not a data-erasure guarantee. No concurrency or synchronization is
+provided.
+
+```insi
+fn main(n)
+    let q=ipq_init(0,8,0)
+    let first=ipq_set(q,3,40)
+    let second=ipq_set(q,1,20)
+    let improved=ipq_set(q,3,10)
+    write_lf(write_int(0,ipq_pop(q)))
+```
+
+With `stdlib/native/io.insi`, this prints `3` (one entry for each key).
+The native/WASI collection gate includes the new independent direct-
+address reference, 4,096 seeded mixed operations for each mode (8,192
+total), signed extrema, exact maximum region and final slot, full-key
+updates/pop ordering, adjacent canaries, and 36 exact failure cases.
+The same `compiler/tests/test-ordered-set.sh` command below invokes it.
 
 ## Ordered integer set
 
