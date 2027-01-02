@@ -91,3 +91,36 @@ The [test workflow](../../.github/workflows/json.yml) exercises queries,
 scratch reuse, invalid inputs, 32,768 levels of nesting, 32,767 array
 elements and full input buffers. The language runtime's ordinary call,
 input and output limits still apply.
+
+## Strict typed members (optional)
+
+Include `member.insi` after `query.insi` for applications that must
+distinguish an omitted optional field from duplicate decoded keys. The
+existing `json_key` intentionally retains its original behavior.
+
+`json_member_status(object,key)` returns a positive live value handle for
+exactly one matching decoded key, 0 when absent, −1 for duplicate decoded
+keys, and −2 for a non-object/missing parent or invalid UTF-8/oversize key.
+The caller must supply a live handle from its own parsed document (or 0);
+fabricated scratch indexes and stale handles are outside the contract.
+The function does not authenticate handle provenance.
+
+`json_member_typed(object,key,expected,required)` additionally accepts
+expected selectors 1–7 (exact `json_kind` values), 8 (either Boolean), and
+9 (a plain integer in the signed 64-bit range). The required flag is 0
+or 1. It returns the same live handle on success; absent optional returns
+0, missing required returns −3, wrong kind returns −4. Invalid selector
+or required flag returns −2; duplicates remain −1 even for optional fields.
+A real null is a positive value handle, not missing. Decimal/exponent
+spellings and integer overflow do not satisfy selector 9. Invalid
+arguments take precedence over membership; duplicates are not silently
+resolved.
+
+Matching is exact decoded UTF-8, case-sensitive, with no normalization.
+The optional helper scans the object's immediate members using the
+existing subtree-skip parser metadata and bounded batches. It does not
+allocate, copy input, write output or modify scratch. Repeated field
+lookups can rescan an object. It is a local field admission primitive,
+not a complete schema engine: unqueried fields and duplicates are not
+globally rejected, there is no validation of external authority or trust,
+and no transport is provided. Only the supplied field is checked.

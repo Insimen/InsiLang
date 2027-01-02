@@ -1,0 +1,34 @@
+// Independent binary fixture: expected kind (i64), required flag (i64),
+// u16 document byte count, original JSON bytes, UTF-8 member key bytes.
+// Parser owns [0,4096), test snapshot [4096,8192), other slots are guards.
+fn member_fixture(n,input: [byte])
+    let expected=read_i64_be(input,0)
+    let required=read_i64_be(input,8)
+    let width=read_u16_be(input,16)
+    if width>n-18
+        fail "Invalid JSON member fixture width."
+    else
+        let seed=for i in 0..65536 with ignored=0
+            put(i,i+777)
+        let root=json_parse(18,width,0,4096)
+        let snapshot=for i in 0..4096 with ignored=0
+            put(i+4096,get(i))
+        let key=slice(input,18+width,n-18-width)
+        let status=json_member_status(root,key)
+        let typed=json_member_typed(root,key,expected,required)
+        let intact=for i in 0..4096 with count=0
+            count+(get(i)==get(i+4096))
+        let guards=for i in 8192..65536 with count=0
+            count+(get(i)==i+777)
+        if intact!=4096 || guards!=57344
+            fail "JSON member query changed scratch."
+        else
+            let old=json_key(root,key)
+            let prefix=copy8(0,"GUARD")
+            write_lf(write_ints(prefix,[status,typed,old]))
+
+fn main(n)
+    if n<18
+        fail "Missing JSON member fixture arguments."
+    else
+        member_fixture(n,bytes(0,n))
