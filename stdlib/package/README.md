@@ -437,3 +437,11 @@ scratch words are used and the selected-offset vector has at most
 16 integers. It performs bounded duplicate scans (at most 32 rows per
 domain), no cryptographic computation, network, filesystem, package
 discovery, backtracking, install, lock write or artifact execution.
+
+## Advisory incremental build planning
+
+[Build-plan](build-plan.md) joins two completely validated format-1 lock
+receipts and two manifest-order graph snapshots. It returns unchanged,
+full-rebuild, or the transitive affected module bitmap with no cache reuse
+authorization. The caller must bind both records to the same trusted
+snapshot per version; normal locked whole-package builds remain unchanged.

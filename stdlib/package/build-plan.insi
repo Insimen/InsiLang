@@ -1,0 +1,141 @@
+// Fully validate canonical lock and graph snapshots before advisory planning.
+// Include lock-diff.insi and impact.insi. No direct scratch writes or I/O.
+fn bplan_fail(unused)
+    fail "Invalid package build graph snapshot."
+
+fn bplan_line(graph: [byte],p)
+    if p>=len(graph)
+        bplan_fail(0)
+    else
+        let end=find8(graph,p,len(graph),10)
+        if end==len(graph)
+            bplan_fail(0)
+        else
+            end
+
+fn bplan_pos(graph: [byte],row)
+    for i in 0..row with p=0
+        bplan_line(graph,p)+1
+
+fn bplan_digit(c,value)
+    if c<48 || c>57
+        bplan_fail(0)
+    else
+        value*10+c-48
+
+fn bplan_uint(graph: [byte],p,end)
+    if p>=end || end-p>5
+        bplan_fail(0)
+    else
+        if end-p>1 && at(graph,p)==48
+            bplan_fail(0)
+        else
+            let value=for i in p..end with v=0
+                bplan_digit(at(graph,i),v)
+            if value>65535
+                bplan_fail(0)
+            else
+                value
+
+fn bplan_count(graph: [byte])
+    if len(graph)<1 || len(graph)>2048
+        bplan_fail(0)
+    else
+        let count=bplan_uint(graph,0,bplan_line(graph,0))
+        if count<1 || count>16
+            bplan_fail(0)
+        else
+            count
+
+fn bplan_rank(graph: [byte],i)
+    let p=bplan_pos(graph,1+i)
+    bplan_uint(graph,p,bplan_line(graph,p))
+
+fn bplan_head(c)
+    c==95 || (c>=65 && c<=90) || (c>=97 && c<=122)
+
+fn bplan_word(c)
+    bplan_head(c) || (c>=48 && c<=57)
+
+fn bplan_name(graph: [byte],p,end) -> [byte]
+    let split=find8(graph,p,end,32)
+    if split<=p || split>=end || split-p>48
+        fail "Invalid package build graph snapshot."
+    else
+        if bplan_head(at(graph,p))==0
+            fail "Invalid package build graph snapshot."
+        else
+            let valid=for i in p..split with ok=1
+                ok*bplan_word(at(graph,i))
+            if valid==0
+                fail "Invalid package build graph snapshot."
+            else
+                slice(graph,p,split-p)
+
+fn bplan_module_name(graph: [byte],count,i) -> [byte]
+    let p=bplan_pos(graph,1+count+i)
+    bplan_name(graph,p,bplan_line(graph,p))
+
+fn bplan_module_mask(graph: [byte],count,i)
+    let p=bplan_pos(graph,1+count+i)
+    let end=bplan_line(graph,p)
+    let split=find8(graph,p,end,32)
+    if split>=end
+        bplan_fail(0)
+    else
+        bplan_uint(graph,split+1,end)
+
+fn bplan_check_name(graph: [byte],count,i)
+    let name=bplan_module_name(graph,count,i)
+    if ld_eq(name,"app")!=(i==count-1)
+        bplan_fail(0)
+    else
+        let duplicate=for j in 0..i with found=0
+            found+ld_eq(name,bplan_module_name(graph,count,j))
+        if duplicate!=0
+            bplan_fail(0)
+        else
+            1
+
+fn bplan_affected(graph: [byte],count,changed)
+    let dependencies=for i in 0..count
+        bplan_module_mask(graph,count,i)
+    let order=for i in 0..count
+        bplan_rank(graph,i)
+    dependency_impact_mask(dependencies,order,changed)
+
+fn bplan_validate(graph: [byte],expected)
+    let count=bplan_count(graph)
+    if count!=expected || bplan_pos(graph,1+2*count)!=len(graph)
+        bplan_fail(0)
+    else
+        let valid=for i in 0..count with checked=1
+            checked*bplan_check_name(graph,count,i)
+        if valid==0
+            bplan_fail(0)
+        else
+            bplan_affected(graph,count,0)
+
+fn bplan_decide(old: [byte],newer: [byte],old_graph: [byte],new_graph: [byte],old_prefix,new_prefix,old_count,new_count)
+    if old_count!=new_count || ld_eq(slice(old,0,old_prefix),slice(newer,0,new_prefix))==0 || ld_eq(old_graph,new_graph)==0
+        -1
+    else
+        let changed=ld_diff(old,newer,old_prefix,new_prefix,1,0)
+        if changed<0
+            -1
+        else
+            bplan_affected(new_graph,new_count,changed)
+
+// -1 full rebuild; 0 identical valid snapshots; positive affected mask.
+// Trust and manifest-index alignment of the supplied views are caller duties.
+fn package_build_plan(old: [byte],newer: [byte],old_graph: [byte],new_graph: [byte])
+    let a=ld_prefix(old)
+    let b=ld_prefix(newer)
+    let ac=ld_rows(old,a,a,0)
+    let bc=ld_rows(newer,b,b,0)
+    let av=bplan_validate(old_graph,ac)
+    let bv=bplan_validate(new_graph,bc)
+    if av!=0 || bv!=0
+        bplan_fail(0)
+    else
+        bplan_decide(old,newer,old_graph,new_graph,a,b,ac,bc)

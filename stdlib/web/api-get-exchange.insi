@@ -1,0 +1,158 @@
+// Host-owned serial, offline exchange ledger: header8, policy9, context7,
+// request512 packed words. Not an authority, authentication or transport.
+fn http_api_exchange_words(n)
+    536
+
+fn age_fits(base)
+    (base>=0)*(base<=65000)
+
+fn age_clear(base)
+    for i in 8..536 with ignored=0
+        put(base+i,0)
+
+fn age_valid(base)
+    if age_fits(base)==0
+        0
+    else
+        let state=get(base+1)
+        let high=get(base+4)
+        let width=get(base+5)
+        if get(base)!=1095193905 || get(base+2)<=0 || get(base+3)<=0 || get(base+7)!=0 || state<0 || state>3 || high<0
+            0
+        else
+            if state==1
+                (high>0)*(width>=1)*(width<=4096)*(get(base+6)==0)
+            else
+                (width==0)*((state==0)*(high==0)*(get(base+6)==0)+(state==2)*(high>0)*(get(base+6)!=0)+(state==3)*(high>0)*(get(base+6)==-26))
+
+fn http_api_exchange_init(base,scope_id,session_id)
+    if age_fits(base)==0 || scope_id<=0 || session_id<=0
+        -20
+    else
+        if get(base)!=0
+            -20
+        else
+            let clear=age_clear(base)
+            let a=put(base+1,0)
+            let b=put(base+2,scope_id)
+            let c=put(base+3,session_id)
+            let d=put(base+4,0)
+            let e=put(base+5,0)
+            let f=put(base+6,0)
+            let g=put(base+7,0)
+            let tag=put(base,1095193905)
+            1
+
+fn http_api_exchange_state(base)
+    if age_valid(base)
+        get(base+1)
+    else
+        -20
+
+fn http_api_exchange_highwater(base)
+    if age_valid(base)
+        get(base+4)
+    else
+        -20
+
+fn http_api_exchange_result(base)
+    if age_valid(base)
+        get(base+6)
+    else
+        -20
+
+// Whole words use the existing signed binary decoder. A final short
+// word has at most seven bytes, so the unsigned aggregate cannot overflow.
+fn age_word(data: [byte],word)
+    let start=word*8
+    let width=len(data)-start
+    if width>=8
+        read_i64_be(data,start)
+    else
+        for i in 0..width with value=0
+            value*256+at(data,start+i)
+
+// Call only with validated bounded immutable views.
+fn age_store(base,data: [byte])
+    for i in 0..(len(data)+7)/8 with ignored=0
+        put(base+i,age_word(data,i))
+
+fn age_equal(base,data: [byte])
+    for i in 0..(len(data)+7)/8 with same=1
+        same*(get(base+i)==age_word(data,i))
+
+fn age_bind(base,id,policy: [byte],context: [byte],wire: [byte])
+    let a=age_store(base+8,policy)
+    let b=age_store(base+17,context)
+    let c=age_store(base+24,wire)
+    let d=put(base+4,id)
+    let e=put(base+5,len(wire))
+    let f=put(base+6,0)
+    let state=put(base+1,1)
+    len(wire)
+
+fn http_api_exchange_claim(base,id,policy: [byte],authority: [byte],target: [byte],context: [byte],wire: [byte])
+    if age_valid(base)==0
+        -20
+    else
+        if get(base+1)==1
+            -21
+        else
+            if id<=get(base+4)
+                -22
+            else
+                let check=http_api_get_grant_wire_match(policy,authority,target,context,wire)
+                if check<0
+                    check
+                else
+                    if read_i64_be(policy,8)!=get(base+2) || read_i64_be(policy,16)!=get(base+3)
+                        -23
+                    else
+                        age_bind(base,id,policy,context,wire)
+
+fn age_finish(base,result,state)
+    let clear=age_clear(base)
+    let width=put(base+5,0)
+    let value=put(base+6,result)
+    let final=put(base+1,state)
+    result
+
+fn age_original(base,policy: [byte],context: [byte],wire: [byte])
+    if len(policy)!=72 || len(context)!=56 || len(wire)!=get(base+5)
+        0
+    else
+        age_equal(base+8,policy)*age_equal(base+17,context)*age_equal(base+24,wire)
+
+// A matching readable ID permits exactly one terminal attempt, even if
+// the rest of the completion is malformed or indicates an open exchange.
+fn age_complete(base,policy: [byte],authority: [byte],target: [byte],context: [byte],wire: [byte],delivery: [byte],response: [byte])
+    if len(delivery)!=64
+        age_finish(base,-25,2)
+    else
+        if age_original(base,policy,context,wire)==0
+            age_finish(base,-24,2)
+        else
+            let result=http_api_get_response_admit(policy,authority,target,context,wire,slice(delivery,8,56),response)
+            age_finish(base,result,2)
+
+fn http_api_exchange_complete(base,policy: [byte],authority: [byte],target: [byte],context: [byte],wire: [byte],delivery: [byte],response: [byte])
+    if age_valid(base)==0
+        -20
+    else
+        if len(delivery)<8
+            -25
+        else
+            if get(base+1)!=1 || read_i64_be(delivery,0)!=get(base+4)
+                -22
+            else
+                age_complete(base,policy,authority,target,context,wire,delivery,response)
+
+fn http_api_exchange_cancel(base,id)
+    if age_valid(base)==0
+        -20
+    else
+        if get(base+1)!=1 || id!=get(base+4)
+            -22
+        else
+            let result=age_finish(base,-26,3)
+            1

@@ -417,3 +417,40 @@ run "$work/api-get-response-admission-raw" < "$work/raw-short" > "$work/actual-o
 [[ $rc == 2 && ! -s $work/actual-out ]]
 cmp "$work/actual-err" <(printf '%s\n' 'Invalid raw GET response fixture size.')
 printf '%s\n' "PASS: $observations exact GET response-admission observations in $transcripts transcripts, $mutations single-bit framing mutations, two full-size views and four malformed driver refusals; no transport."
+
+# Host-owned one-shot GET lifecycle, independent inert serial transcripts.
+# Preserve all previous immutable wire and admission regressions above.
+for test in api-get-exchange-driver api-get-exchange-raw; do
+    cat "$root/stdlib/native/"{io,binary}.insi \
+        "$root/stdlib/web/"{views,api-get-request,api-get-policy,api-get-grant-wire,response-frame,api-response-frame,api-get-response-admission,api-get-exchange}.insi \
+        "$here/$test.insi" | "${compiler[@]}" > "$work/$test"
+    chmod 700 "$work/$test"
+done
+ex_count=0 ex_cases=0 ex_raw=0
+while IFS='|' read -r index count input output extra; do
+    [[ -z $extra && $index == "$((ex_cases+1))" && $count =~ ^[1-9][0-9]{0,3}$ && $count -le 1024 ]]
+    decode_field "$input" > "$work/ex-input"
+    decode_field "$output" > "$work/ex-expected"
+    [[ $(wc -l < "$work/ex-expected") -eq $count ]]
+    [[ $(wc -c < "$work/ex-input") -ge 2 && $(wc -c < "$work/ex-input") -le 65536 ]]
+    run "$work/api-get-exchange-driver" < "$work/ex-input" > "$work/ex-output" 2> "$work/ex-error"
+    [[ ! -s "$work/ex-error" ]]
+    cmp "$work/ex-output" "$work/ex-expected"
+    ex_count=$((ex_count+count))
+    ex_cases=$((ex_cases+1))
+done < "$here/api-get-exchange-fixtures.cases"
+[[ $ex_count == 1886 && $ex_cases == 16 ]]
+# Replay both exact full-size prior response views through the lifecycle.
+while IFS='|' read -r index kind count input output extra; do
+    [[ $kind == R ]] || continue
+    [[ -z $extra && $count == 1 ]]
+    decode_field "$input" > "$work/ex-raw"
+    decode_field "$output" > "$work/ex-expected"
+    [[ $(wc -c < "$work/ex-raw") -eq 65536 ]]
+    run "$work/api-get-exchange-raw" < "$work/ex-raw" > "$work/ex-output" 2> "$work/ex-error"
+    [[ ! -s "$work/ex-error" ]]
+    cmp "$work/ex-output" "$work/ex-expected"
+    ex_raw=$((ex_raw+1))
+done < "$here/api-get-response-admission-fixtures.cases"
+[[ $ex_raw == 2 ]]
+printf '%s\n' "PASS: $ex_count one-shot GET exchange observations across $ex_cases independent transcripts and $ex_raw exact full-size prior response views; no transport."
