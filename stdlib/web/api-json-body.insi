@@ -1,0 +1,52 @@
+// Parse the exact framed JSON body in the original input buffer, never a
+// caller-supplied view/metadata. Include api-json-media and json/parse first.
+// The input count is the actual entry length (or its verified prefix).
+fn ajb_media(data: [byte],start,frame)
+    let label=ah_lookup_complete(data,start,frame,"Content-Type")
+    if label<=0
+        label
+    else
+        let offset=http_api_header_value_offset(label)
+        let width=http_api_header_value_length(label)
+        am_value(slice(data,start+offset,width))
+
+fn ajb_scratch(base,slots)
+    if base<0 || base>65532 || slots<4 || slots>65536
+        0
+    else
+        base<=65536-slots
+
+fn ajb_parse_complete(data: [byte],start,frame,base,slots)
+    let media=ajb_media(data,start,frame)
+    if media<0
+        media
+    else
+        if media==0
+            -6
+        else
+            let size=http_api_frame_length(frame)
+            if size==0
+                -7
+            else
+                if ajb_scratch(base,slots)==0
+                    -8
+                else
+                    let first=start+http_api_frame_body(frame)
+                    let root=json_parse(first,size,base,slots)
+                    if root==0
+                        -9
+                    else
+                        root
+
+// Positive live JSON root; -1..-5 inherited frame/media; -6 missing label;
+// -7 no body; -8 invalid scratch; -9 JSON invalid or slots insufficient.
+fn http_api_json_parse(input_count,start,cap,eof,base,slots)
+    if input_count<0 || input_count>65536 || start<0 || start>input_count || cap<1 || cap>65536 || eof<0 || eof>1
+        -2
+    else
+        let data=bytes(0,input_count)
+        let frame=http_api_response_frame(data,start,cap,eof)
+        if frame<0
+            frame
+        else
+            ajb_parse_complete(data,start,frame,base,slots)

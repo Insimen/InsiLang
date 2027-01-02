@@ -252,3 +252,27 @@ while IFS='|' read -r index input output extra; do
 done < "$here/api-json-media-fixtures.cases"
 [[ $cases == 228 ]]
 printf '%s\n' "PASS: $cases immutable JSON media label cases."
+
+# Offline exact JSON body admission with the existing parser and query handles.
+cat "$root/stdlib/native/"{io,binary,utf8,utf8_text}.insi \
+    "$root/stdlib/json/"{parse,query}.insi \
+    "$root/stdlib/web/"{views,response-frame,api-response-frame,api-response-header,api-json-media,api-json-body}.insi \
+    "$here/api-json-body-driver.insi" | "${compiler[@]}" > "$work/api-json-body-driver"
+chmod 700 "$work/api-json-body-driver"
+cases=0
+while IFS='|' read -r index input output extra; do
+    [[ -z $extra && $index == "$((cases+1))" ]]
+    decode_field "$input" > "$work/input"
+    decode_field "$output" > "$work/expected-out"
+    rc=0
+    run "$work/api-json-body-driver" < "$work/input" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+    [[ $rc == 0 && ! -s $work/actual-err ]]
+    cmp "$work/expected-out" "$work/actual-out"
+    cases=$((cases+1))
+done < "$here/api-json-body-fixtures.cases"
+[[ $cases == 125 ]]
+rc=0
+run "$work/api-json-body-driver" </dev/null > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+[[ $rc == 2 && ! -s $work/actual-out ]]
+cmp "$work/actual-err" <(printf '%s\n' 'Missing JSON response fixture arguments.')
+printf '%s\n' "PASS: $cases exact immutable framed JSON body admission/query cases and one malformed fixture refusal."

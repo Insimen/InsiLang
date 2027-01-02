@@ -144,3 +144,33 @@ bash compiler/tests/test-lsp-position.sh "$WASI_RUNNER" "$INSIC_WASM"
 Tests exercise round-trip boundaries, UTF-8 validation including malformed
 suffixes, combining marks, astral characters, line break variants, invalid
 positions and the 65,536-byte maximum, including line and column 65,536.
+
+## Strict single UTF-16 edit
+
+[`lsp-edit.insi`](lsp-edit.insi) validates one replacement against a UTF-8
+document and emits the new bytes to a separate portable output buffer.
+Include `utf8.insi`, `lsp-position.insi`, then `lsp-edit.insi`. Both views
+are immutable source bytes; the helper does not retain or change a document.
+
+* `lsp_utf16_edit_size(data, replacement, first_line, first_col, last_line, last_col, cap)`
+  returns the exact byte length of the resulting document, including zero.
+* `lsp_utf16_edit_write(data, replacement, first_line, first_col, last_line, last_col, out, cap)`
+  returns the next output offset after writing prefix, replacement and suffix.
+
+The range is half-open, with zero-based strict UTF-16 positions, including an
+empty insertion range or a range ending at the end of the document. Both
+source and replacement are validated as complete UTF-8; no surrogate pair,
+continuation byte or CRLF may be split. Invalid positions, reversed ranges,
+invalid UTF-8, source/replacement over 65,536 bytes, cap outside 0..65,536,
+result above cap, or output outside 0..1,048,576 return `-1`. Every relevant
+validation, including output capacity, precedes the first byte copy.
+No scratch slots are used. A successful splice may form a new CRLF or
+combining sequence at a join; the result remains valid UTF-8.
+
+This is one pure splice, not an incremental language-server implementation.
+The editor still advertises full-text synchronization only. Ordered change
+arrays, atomic retained-document/version commits, rangeLength compatibility
+and protocol policy must be implemented and verified separately before any
+incremental synchronization capability is advertised. The existing
+`test-lsp-position.sh` gate also checks independently generated splice
+fixtures on native and WASI.

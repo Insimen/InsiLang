@@ -1,9 +1,80 @@
+// Snapshot both entire reserved regions, make repeated read-only queries,
+// and compare every scalar word. Scratch belongs only to this test.
+fn ct_observe(base,ticket,wait)
+    let scheduler=get(base+1)
+    let sw=coop_words(get(scheduler+1))
+    let tw=coop_timer_words(get(base+2))
+    let copy_scheduler=for i in 0..sw with ignored=0
+        put(10000+i,get(scheduler+i))
+    let copy_timer=for i in 0..tw with ignored=0
+        put(11000+i,get(base+i))
+    let checked=(coop_timer_peek(base)==ticket)*(coop_timer_wait_ticks(base)==wait)*(coop_timer_peek(base)==ticket)
+    let same_scheduler=for i in 0..sw with count=0
+        count+(get(10000+i)==get(scheduler+i))
+    let same_timer=for i in 0..tw with count=0
+        count+(get(11000+i)==get(base+i))
+    checked*(same_scheduler==sw)*(same_timer==tw)
+
+fn ct_peek_init(n)
+    let scheduler=coop_init(3000,4)
+    let timer=coop_timer_init(3100,3000,4)
+    let empty=ct_observe(3100,0,-2)
+    let invalid=(coop_timer_peek(-1)==-1)*(coop_timer_wait_ticks(-1)==-1)*(coop_timer_peek(65536)==-1)*(coop_timer_wait_ticks(65536)==-1)*(coop_timer_peek(3200)==-1)*(coop_timer_wait_ticks(3200)==-1)
+    let first=coop_timer_schedule(3100,coop_spawn(3000),9223372036854775807)
+    let second=coop_timer_schedule(3100,coop_spawn(3000),7)
+    let third=coop_timer_schedule(3100,coop_spawn(3000),7)
+    let fourth=coop_timer_schedule(3100,coop_spawn(3000),2)
+    (scheduler==1)*(timer==1)*empty*invalid*(first==256)*(second==257)*(third==258)*(fourth==259)
+
+fn ct_peek_early(n)
+    let future=ct_observe(3100,259,2)
+    let advanced=coop_timer_advance(3100,2)
+    let due=ct_observe(3100,259,0)
+    let advanced_again=coop_timer_advance(3100,3)
+    let overdue=ct_observe(3100,259,0)
+    let delivered=coop_timer_next(3100)
+    let tie=ct_observe(3100,257,4)
+    let cancelled=coop_timer_cancel(3100,257)
+    let following=ct_observe(3100,258,4)
+    let cancelled_task=coop_cancel(3000,258)
+    let stale=coop_timer_state(3100,258)
+    let maximum=ct_observe(3100,256,9223372036854775804)
+    future*(advanced==1)*due*(advanced_again==1)*overdue*(delivered==259)*tie*(cancelled==1)*following*(cancelled_task==1)*(stale==4)*maximum
+
+fn ct_peek_reuse(n)
+    let reap_b=coop_timer_reap(3100,257)
+    let reap_c=coop_timer_reap(3100,258)
+    let reap_d=coop_timer_reap(3100,259)
+    let reap_task=coop_reap(3000,258)
+    let c2=coop_spawn(3000)
+    let reused=coop_timer_schedule(3100,c2,9223372036854775807)
+    let before=ct_observe(3100,256,9223372036854775804)
+    (reap_b==1)*(reap_c==1)*(reap_d==1)*(reap_task==1)*(c2==514)*(reused==513)*before*(coop_timer_state(3100,257)==-1)
+
+fn ct_peek_tail(n)
+    let last_tick=coop_timer_advance(3100,9223372036854775807)
+    let tail=ct_observe(3100,256,0)
+    let selected=coop_timer_next(3100)
+    let next=ct_observe(3100,513,0)
+    let next_selected=coop_timer_next(3100)
+    let no_timer=ct_observe(3100,0,-2)
+    (last_tick==1)*tail*(selected==256)*next*(next_selected==513)*no_timer
+
+fn ct_peek_lifecycle(n)
+    let first=ct_peek_init(n)
+    let second=ct_peek_early(n)
+    let third=ct_peek_reuse(n)
+    let fourth=ct_peek_tail(n)
+    first*second*third*fourth
+
 fn ct_register(base,i)
     coop_timer_schedule(base,coop_spawn(0),5)
 
 fn ct_poll_check(base,i)
+    let peek=coop_timer_peek(base)
+    let wait=coop_timer_wait_ticks(base)
     let ticket=coop_timer_next(base)
-    (ticket==256+i)*(coop_timer_task(base,ticket)==256+i)*(coop_state(0,256+i)==1)
+    (peek==ticket)*(wait==0)*(ticket==256+i)*(coop_timer_task(base,ticket)==256+i)*(coop_state(0,256+i)==1)
 
 fn ct_maximum(n)
     let guard=put(64250,12345)
@@ -11,12 +82,14 @@ fn ct_maximum(n)
     let timer=coop_timer_init(64251,0,256)
     let count=for i in 0..256 with acc=0
         acc+(ct_register(64251,i)==256+i)
+    let first=ct_observe(64251,256,5)
     let advanced=coop_timer_advance(64251,5)
     let due=coop_timer_due_count(64251)
     let delivered=for i in 0..256 with acc=0
         acc+ct_poll_check(64251,i)
     let empty=coop_timer_next(64251)
-    (scheduler==1)*(timer==1)*(count==256)*(advanced==1)*(due==256)*(delivered==256)*(empty==0)*(get(64250)==12345)
+    let observed_empty=ct_observe(64251,0,-2)
+    (scheduler==1)*(timer==1)*(count==256)*first*(advanced==1)*(due==256)*(delivered==256)*(empty==0)*observed_empty*(get(64250)==12345)
 
 fn ct_sequence(n)
     let scheduler=coop_init(1000,2)
@@ -36,12 +109,13 @@ fn ct_generation(n)
     let task=coop_spawn(2000)
     let generation=put(2105,36028797018963966)
     let ticket=coop_timer_schedule(2100,task,0)
+    let observed=ct_observe(2100,9223372036854775552,0)
     let cancel=coop_timer_cancel(2100,ticket)
     let reaped=coop_timer_reap(2100,ticket)
-    (scheduler==1)*(timer==1)*(ticket==9223372036854775552)*(cancel==1)*(reaped==1)*(coop_timer_state(2100,ticket)==-1)*(coop_timer_schedule(2100,task,0)==0)
+    (scheduler==1)*(timer==1)*(ticket==9223372036854775552)*observed*(cancel==1)*(reaped==1)*(coop_timer_state(2100,ticket)==-1)*(coop_timer_schedule(2100,task,0)==0)
 
 fn main(n)
-    if ct_maximum(n)*ct_sequence(n)*ct_generation(n)
+    if ct_maximum(n)*ct_sequence(n)*ct_generation(n)*ct_peek_lifecycle(n)
         write_byte(0,65)
     else
         fail "Logical timer guard failed."
