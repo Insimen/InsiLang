@@ -174,3 +174,8 @@ header semantics. It adds no transport or authority.
 The optional [JSON media label classifier](api-json-media.md) recognizes a
 strict application/json subset on the same admitted response, not JSON
 validity, body presence or authority.
+The optional [JSON response body admission](api-json-body.md) composes
+the exact admitted frame/media and existing caller-scratch JSON parser
+over the original input-buffer body span. It returns a live JSON handle
+only for a complete, nonempty, supported JSON body, not proof of trust,
+permission, schema, success status or transport.

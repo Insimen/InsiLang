@@ -202,6 +202,52 @@ fn coop_timer_pick_due(base,index,found)
             else
                 found
 
+// Read-only earliest live notification, even before it is due. The
+// ordering is identical to delivery; terminal and stale rows are skipped.
+fn coop_timer_pick_live(base,index,found)
+    let row=coop_timer_row(base,index)
+    if coop_timer_row_state(base,row)!=1
+        found
+    else
+        if found<0
+            index
+        else
+            if coop_timer_prior(row,coop_timer_row(base,found))
+                index
+            else
+                found
+
+fn coop_timer_peek(base)
+    if coop_timer_valid(base)==0
+        -1
+    else
+        let index=for i in 0..get(base+2) with found=-1
+            coop_timer_pick_live(base,i,found)
+        if index<0
+            0
+        else
+            get(coop_timer_row(base,index))*256+index
+
+// Logical tick delta, not a real wait. A due timer returns zero; absence
+// is distinct from invalid table. Subtraction only follows due>now>=0.
+fn coop_timer_wait_ticks(base)
+    let ticket=coop_timer_peek(base)
+    if ticket<0
+        -1
+    else
+        if ticket==0
+            -2
+        else
+            let due=coop_timer_deadline(base,ticket)
+            let now=get(base+3)
+            if due<0
+                -1
+            else
+                if due<=now
+                    0
+                else
+                    due-now
+
 // Earliest deadline first; ties follow registration order. Delivery
 // changes only the timer state. The caller may then wake a blocked task.
 fn coop_timer_next(base)

@@ -51,6 +51,8 @@ or current deadline is immediately due.
 | `coop_timer_deadline(base,ticket)` | Original nonnegative deadline, or −1 |
 | `coop_timer_ready(base,ticket)` | 1 for armed, live and due; 0 for future or terminal/stale; −1 invalid |
 | `coop_timer_due_count(base)` | Count armed, live, due notifications, or −1 |
+| `coop_timer_peek(base)` | Earliest armed live ticket (future or due), 0 if none, −1 invalid table |
+| `coop_timer_wait_ticks(base)` | Nonnegative ticks until that ticket is due (0 already due), −2 if no armed live ticket, −1 invalid table |
 | `coop_timer_next(base)` | Earliest live due ticket and mark delivered; 0 if none; −1 invalid table |
 | `coop_timer_cancel(base,ticket)` | Armed live → cancelled, 1 success or −1 invalid transition |
 | `coop_timer_reap(base,ticket)` | Clear delivered/cancelled/stale row; 1 success or −1 invalid transition |
@@ -63,6 +65,16 @@ is never delivered, even if the scheduler row is reused. Stale status is
 computed from the exact task generation rather than auto-reaping it.
 Delivered and cancelled tickets remain terminal until reaped.
 
+Peek and wait-ticks are read-only planning queries. They use the same
+deadline and registration-order priority as delivery, but include future
+notifications. Stale, delivered and cancelled rows never participate.
+The tick delta is computed only when the nonnegative deadline exceeds
+the current nonnegative tick, so even the maximum signed deadline is
+handled without overflow. Neither query reads a real clock, waits,
+advances time, reserves a ticket or mutates the scheduler or timer table.
+After the caller changes state, a prior peek result may no longer be
+eligible and must be queried again. No extra storage is required.
+
 Delivery changes only timer state. It does not call a task, change
 scheduler state or promise the task is still blocked; the caller may
 check current state and explicitly wake it. Cancel removes only the
@@ -70,7 +82,7 @@ notification, not its task. The caller may register a new notification
 after cancelling or delivering one, subject to capacity and lifecycle.
 Operations are serial and only the listed APIs are public.
 
-Initialization, registration, due-count and next-delivery scan at most
+Initialization, registration, due-count, peek, wait-ticks and next-delivery scan at most
 the capacity. Other operations are constant-time. No dynamic
 allocation or external library is used.
 
@@ -107,11 +119,14 @@ bash compiler/tests/test-cooperative-timer.sh "$INSIC_NATIVE"
 bash compiler/tests/test-cooperative-timer.sh "$WASI_RUNNER" "$INSIC_WASM"
 ```
 
-The independent model checks 21,294 scheduler/timer operations over
+The independent fixture corpus checks 21,294 scheduler/timer operations over
 26 transcripts: deadline ordering, FIFO ties after row reuse,
 explicit task wakeup, cancellation, stale generations, monotonic ticks,
 capacity and signed bounds, multiple disjoint tables and randomized
 ordinary transitions. Separate guards cover a 256-entry timer table
 ending at scalar slot 65535, adjacent storage, row retirement and
-registration-sequence exhaustion. The native and WASI targets run the
+registration-sequence exhaustion. Read-only planning guards additionally
+check future/due/empty/invalid results, cancellation/staleness, FIFO ties
+across row reuse, maximum signed tick and ticket generation, the entire 256-entry table and
+every reserved scheduler/timer word before and after queries. The native and WASI targets run the
 same corpus.

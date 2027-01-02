@@ -39,3 +39,53 @@ done
 head -c 65536 /dev/zero | tr '\0' x | run | cmp - <(printf '%s\n' '0:0,0:0' '65536:0,65536:65536' 3 5 -1 -1 -1 -1 -1 -1)
 head -c 65536 /dev/zero | tr '\0' '\n' | run | cmp - <(printf '%s\n' '0:0,0:0' '65536:65536,0:65536'; invalid_tail)
 printf '%s\n' 'PASS: UTF-16 editor line/column mapping, boundary round trips, CR/LF/CRLF, Unicode, strict invalid positions and maximal 65536-byte documents.'
+
+# Single strict splice: compile pure driver, replay independent exact bytes.
+cat "$root/stdlib/native/io.insi" "$root/stdlib/native/binary.insi" \
+    "$root/stdlib/native/utf8.insi" "$root/stdlib/editor/lsp-position.insi" \
+    "$root/stdlib/editor/lsp-edit.insi" "$root/compiler/tests/lsp-edit.insi" \
+    | "${compiler[@]}" > "$work/position"
+chmod 700 "$work/position"
+decode_flag=--decode
+if ! printf '%s' 'QQ==' | base64 "$decode_flag" >/dev/null 2>&1; then decode_flag=-D; fi
+decode_edit() { if [[ $1 != - ]]; then printf '%s' "$1" | base64 "$decode_flag"; fi; }
+cases=0 valid=0 refused=0 last=0 empty=0 high=0
+while IFS='|' read -r index kind input output extra; do
+    [[ -z $extra && $index == "$((cases+1))" ]]
+    decode_edit "$input" > "$work/edit-input"
+    decode_edit "$output" > "$work/edit-expected"
+    rc=0
+    run < "$work/edit-input" > "$work/edit-actual" 2> "$work/edit-error" || rc=$?
+    [[ $rc == 0 && ! -s $work/edit-error ]]
+    case "$kind" in
+        V) valid=$((valid+1));;
+        I) refused=$((refused+1));;
+        E) empty=$((empty+1));;
+        L|H)
+            size=$(wc -c < "$work/edit-expected")
+            { head -c "$((1048576-size))" /dev/zero; cat "$work/edit-expected"; } > "$work/edit-last"
+            mv "$work/edit-last" "$work/edit-expected"
+            if [[ $kind == L ]]; then last=$((last+1)); else high=$((high+1)); fi;;
+        *) exit 2;;
+    esac
+    cmp "$work/edit-expected" "$work/edit-actual"
+    cases=$((cases+1))
+done < "$root/compiler/tests/lsp-edit-fixtures.cases"
+[[ $valid == 119 && $refused == 130 && $last == 1 && $empty == 1 && $high == 3 ]]
+
+# Maximal input; exact output, result cap refusal and malformed suffix.
+head -c 65536 /dev/zero | tr '\0' x > "$work/max-edit"
+{ head -c 65535 "$work/max-edit"; printf Z; } > "$work/edit-expected"
+run < "$work/max-edit" | cmp - "$work/edit-expected"
+head -c 65536 /dev/zero | tr '\0' y > "$work/max-edit"
+run < "$work/max-edit" | cmp - <(printf A)
+{ head -c 65535 "$work/max-edit"; printf '\377'; } > "$work/edit-input"
+run < "$work/edit-input" | cmp - <(printf A)
+head -c 65536 /dev/zero | tr '\0' m > "$work/max-edit"
+run < "$work/max-edit" | cmp - "$work/max-edit"
+head -c 65536 /dev/zero | tr '\0' z > "$work/max-edit"
+run < "$work/max-edit" | cmp - <(printf Z)
+head -c 65536 /dev/zero | tr '\0' '\n' > "$work/max-edit"
+{ head -c 65535 "$work/max-edit"; printf Z; } > "$work/edit-expected"
+run < "$work/max-edit" | cmp - "$work/edit-expected"
+printf '%s\n' "PASS: $cases exact UTF-16 splice/refusal cases and 6 maximal document checks."

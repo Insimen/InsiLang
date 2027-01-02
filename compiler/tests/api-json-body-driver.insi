@@ -1,0 +1,52 @@
+// Six signed BE fields: verified input prefix count, absolute response
+// origin, frame capacity, EOF flag, caller scratch base and slots.
+fn jb_unchanged(root,base,slots,index)
+    if root>0 || root==-9
+        if index>=base && index-base<slots
+            1
+        else
+            get(index)==index+777
+    else
+        get(index)==index+777
+
+fn jb_selected(root)
+    if json_kind(root)==7
+        json_key(root,"x")
+    else
+        if json_kind(root)==6
+            json_at(root,0)
+        else
+            root
+
+fn jb_render(cursor,root)
+    if root<=0
+        write_lf(write_int(cursor,root))
+    else
+        let raw=json_raw(root)
+        let item=jb_selected(root)
+        write_lf(write_ints(cursor,[root,json_kind(root),json_start(root),json_end(root),json_after(root),json_count(root),json_kind(item),json_integer(item,-777),len(raw),at(raw,0),at(raw,len(raw)-1)]))
+
+fn jb_fixture(n,input: [byte])
+    let input_count=read_i64_be(input,0)
+    let start=read_i64_be(input,8)
+    let cap=read_i64_be(input,16)
+    let eof=read_i64_be(input,24)
+    let base=read_i64_be(input,32)
+    let slots=read_i64_be(input,40)
+    let seed=for i in 0..65536 with ignored=0
+        put(i,i+777)
+    let guard=for i in 0..16 with cursor=0
+        write_byte(cursor,90)
+    let root=http_api_json_parse(input_count,start,cap,eof,base,slots)
+    let intact=for i in 0..65536 with count=0
+        count+jb_unchanged(root,base,slots,i)
+    if intact!=65536
+        fail "JSON response scratch escaped."
+    else
+        jb_render(guard,root)
+
+fn main(n)
+    if n<48
+        fail "Missing JSON response fixture arguments."
+    else
+        jb_fixture(n,bytes(0,n))

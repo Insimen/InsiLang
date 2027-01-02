@@ -1,0 +1,52 @@
+// Strict single-edit splice. Input views are immutable; output is separate.
+// Returned offsets encode first * 65537 + stop, or -1 on any refusal.
+fn lsp_edit_bounds(data: [byte], replacement: [byte], first_line, first_col, last_line, last_col, cap)
+    if (cap<0)+(cap>65536)+(len(data)>65536)+(len(replacement)>65536)
+        -1
+    else
+        if utf8_valid(replacement)==0
+            -1
+        else
+            // Both lookups validate the entire source before yielding offsets.
+            let first=lsp_utf16_offset(data,first_line,first_col)
+            let stop=lsp_utf16_offset(data,last_line,last_col)
+            if first<0 || stop<first
+                -1
+            else
+                if len(data)-(stop-first)+len(replacement)>cap
+                    -1
+                else
+                    first*65537+stop
+
+fn lsp_edit_result_size(data: [byte], replacement: [byte], bounds)
+    let first=bounds/65537
+    let stop=bounds-first*65537
+    len(data)-(stop-first)+len(replacement)
+
+// Return exact new length, including zero, or -1. No output is modified.
+fn lsp_utf16_edit_size(data: [byte], replacement: [byte], first_line, first_col, last_line, last_col, cap)
+    let bounds=lsp_edit_bounds(data,replacement,first_line,first_col,last_line,last_col,cap)
+    if bounds<0
+        -1
+    else
+        lsp_edit_result_size(data,replacement,bounds)
+
+// Return next output index, or -1 without writing any bytes. All checks
+// complete before the first copy; no scratch slots or document state.
+fn lsp_utf16_edit_write(data: [byte], replacement: [byte], first_line, first_col, last_line, last_col, out, cap)
+    if out<0 || out>1048576
+        -1
+    else
+        let bounds=lsp_edit_bounds(data,replacement,first_line,first_col,last_line,last_col,cap)
+        if bounds<0
+            -1
+        else
+            let size=lsp_edit_result_size(data,replacement,bounds)
+            if size>1048576-out
+                -1
+            else
+                let first=bounds/65537
+                let stop=bounds-first*65537
+                let a=copy8(out,slice(data,0,first))
+                let b=copy8(a,replacement)
+                copy8(b,slice(data,stop,len(data)-stop))
