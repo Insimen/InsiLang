@@ -12,11 +12,11 @@ case $# in
     *) exit 2;;
 esac
 common=("$root/stdlib/native/io.insi" "$root/stdlib/native/utf8.insi" "$root/stdlib/native/utf8_text.insi" "$root/stdlib/native/web.insi" "$root/stdlib/web/views.insi" "$root/stdlib/json/parse.insi" "$root/stdlib/json/query.insi")
-for worker in request diagnostic symbols; do
+for worker in request diagnostic symbols format-result; do
     case $worker in
         request) modules=("$root/stdlib/editor/lsp-frame.insi");;
         diagnostic) modules=("$root/stdlib/editor/lsp-position.insi");;
-        symbols) modules=("$root/stdlib/editor/lsp-position.insi");;
+        symbols|format-result) modules=("$root/stdlib/editor/lsp-position.insi");;
     esac
     cat "${common[@]}" "${modules[@]}" "$root/tools/editor/protocol.insi" "$root/tools/editor/$worker.insi" | "${compiler[@]}" > "$work/$worker"
     chmod 700 "$work/$worker"
@@ -25,7 +25,7 @@ done
 # it was frozen as data. Compiler success means nonempty output, because
 # machine code is target-specific; generated document binaries never run.
 # Six fields: target, exit status, stdout mode, then gzip/base64 stdin,
-# expected stdout, expected stderr. The three compiled guests are InsiLang.
+# expected stdout, expected stderr. The four compiled guests are InsiLang.
 if printf '' | base64 -d >/dev/null 2>&1; then decode=-d; else decode=-D; fi
 if command -v timeout >/dev/null 2>&1; then timer_tool=timeout
 elif command -v gtimeout >/dev/null 2>&1; then timer_tool=gtimeout
@@ -67,7 +67,7 @@ replay() {
                 [[ $lane == workers ]]
                 command=("${compiler[@]}")
                 ;;
-            request|diagnostic|symbols)
+            request|diagnostic|symbols|format-result)
                 [[ $lane == workers ]]
                 if [[ -n $runner ]]; then command=("$runner" "$work/$target")
                 else command=("$work/$target")
@@ -106,9 +106,9 @@ replay() {
     done < "$fixtures"
     [[ $batches -eq $total && $ok -eq $admitted && $rejected -eq $refused ]]
 }
-replay "$root/tools/editor/worker-fixtures.records" workers 155 137 18
-printf '%s\n' 'PASS: exact request/diagnostic worker lifecycle, bounded Unicode document symbols, folding ranges, lexical hovers, bounded completion and text highlights, grammar forms, range, refusal and real compiler correction.'
+replay "$root/tools/editor/worker-fixtures.records" workers 220 196 24
+printf '%s\n' 'PASS: exact request/diagnostic worker lifecycle, bounded Unicode document symbols, folding ranges, lexical hovers, bounded completion and text highlights, formatting request/result bounds, grammar forms, range, refusal and real compiler correction.'
 if [[ -z $runner ]]; then
-    replay "$root/tools/editor/stdio-fixtures.records" stdio 9 4 5
-    printf '%s\n' 'PASS: real native stdio session with byte-counted responses, retained-buffer symbols, folding, hover, completion and highlights, stale-version suppression and close clearing.'
+    replay "$root/tools/editor/stdio-fixtures.records" stdio 11 6 5
+    printf '%s\n' 'PASS: real native stdio session with byte-counted responses, retained-buffer symbols, folding, hover, completion, highlights and verified formatting, stale-version suppression and close clearing.'
 fi

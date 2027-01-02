@@ -1,4 +1,4 @@
-# Local editor diagnostics, symbols, folding, hover, completion and highlights
+# Local editor diagnostics, symbols, folding, hover, completion, highlights and formatting
 
 `insi-editor` is a deliberately small, local stdio adapter for a trusted
 portable InsiLang compiler. It accepts Language Server Protocol (LSP)
@@ -6,7 +6,8 @@ messages from one editor connection and publishes direct compiler
 syntax/name/type diagnostics for **one open document**, using full-text
 changes. It also returns a read-only lexical declaration outline and
 line-only folding ranges, lexical declaration hovers and bounded
-completion of same-document declaration names and lexical text highlights for that same buffer. It
+completion of same-document declaration names, lexical text highlights and
+verified whole-document formatting for that same buffer. It
 does not require or start a network service. This is not a complete
 language server or a published editor extension.
 
@@ -22,9 +23,9 @@ tools/editor/insi-editor /absolute/path/to/verified/insic-linux-x64
 ```
 
 Configure the editor to send `languageId: insilang`. The adapter compiles
-its three InsiLang worker programs in a private temporary directory and
-removes that directory on exit. Only the supplied compiler and the three
-trusted adapter workers are executed. Source documents are submitted to
+its four InsiLang editor worker programs and the existing pure formatter in a private temporary directory and
+removes that directory on exit. Only the supplied compiler and the four
+trusted adapter workers and the existing formatter are executed. Source documents are submitted to
 the compiler for checking; **the resulting binaries are discarded and
 never executed**. The URI identifies the editor buffer and is treated as
 an opaque JSON string, never a filesystem path. No file referenced by the
@@ -34,7 +35,8 @@ The adapter advertises default UTF-16 positions, full-text synchronization
 (`openClose: true`, `change: 1`), `documentSymbolProvider: true` and
 `foldingRangeProvider: true`, `hoverProvider: true` and an empty
 `completionProvider` options object (manual invocation, no trigger
-characters or resolve provider), and `documentHighlightProvider: true`. It accepts a client that offers UTF-16
+characters or resolve provider), `documentHighlightProvider: true`, and
+`documentFormattingProvider: true`. It accepts a client that offers UTF-16
 or omits the optional encoding list; an explicit list without UTF-16 is
 rejected. The supported lifecycle is:
 
@@ -50,6 +52,8 @@ rejected. The supported lifecycle is:
 * `textDocument/completion` accepts a UTF-16 cursor in that buffer and
   returns exact-prefix lexical declaration-name completion items;
 * `textDocument/documentHighlight` returns bounded lexical text highlights at a UTF-16 position in the retained document;
+* `textDocument/formatting` returns either an empty edit list or one verified
+  whole-document edit for the currently retained buffer;
 * `textDocument/didClose` clears diagnostics and releases the current
   buffer; a subsequent open starts a new version history;
 * `shutdown` responds with `null`, followed by `exit`.
@@ -59,7 +63,7 @@ receive a method-not-supported error. Invalid or ambiguous request
 framing, unsupported incremental edits, oversized inputs and an
 unmappable compiler outcome terminate the local adapter without
 publishing a fabricated diagnostic. No semantic or cross-document completion, reference hover, definition
-lookup, cross-document or workspace symbols, formatting integration,
+lookup, cross-document or workspace symbols, range/on-type formatting,
 multi-document store, workspace/module resolver,
 semantic analysis beyond the compiler, incremental edits, cancellation,
 automatic file access, TCP transport or other editor feature is advertised.
@@ -224,6 +228,37 @@ additional persistent index, file discovery or compiler execution for
 completion requests. Client display ordering may differ from the wire
 array order.
 
+## Verified whole-document formatting
+
+`textDocument/formatting` accepts only `textDocument: {"uri": ...}` and
+`options: {"tabSize":4,"insertSpaces":true}` with exactly those fields.
+Duplicate decoded keys, alternative indentation, optional extra options,
+wrong or closed URIs, and unsupported settings receive a parameter
+error. The URI remains opaque; no file is opened at the URI.
+
+The adapter formats the **retained complete portable program** using the
+existing pure [formatter](../format). With the exact same trusted
+compiler it requires successful, nonempty, byte-identical original and
+formatted binaries with empty compiler stderr, and an exact second
+formatting pass that changes no byte. It never executes either document
+binary. Invalid or unsupported programs, excessive bounds, compiler or
+formatter refusal and unstable formatting yield an explicit parameter
+error, not a partial edit. This is not a package/workspace formatter.
+
+The result is `[]` for unchanged bytes, or exactly one `TextEdit` from
+zero-based UTF-16 position (0,0) through the original buffer's validated
+EOF, replacing it with the verified canonical bytes. Original and
+canonical UTF-8 are checked by the pure result worker. CRLF and
+supplementary Unicode use the existing UTF-16 mapper. A changed edit
+must fit a 65,536-byte combined worker record (including the opaque ID
+and decimal original length) and the exact 49,152-byte escaped JSON
+response cap; unchanged data uses a single-copy record. No edit is
+silently truncated. The original buffer remains unchanged until a
+separate admitted newer `didChange`; repeated formatting of the same
+version returns the same edit. No automatic write, range/on-type
+formatting, external program execution, project import resolution or
+multi-document state is added.
+
 ## Diagnostic meaning and resource limits
 
 The direct compiler emits `Insi E<code> at byte <offset>: <message>` on
@@ -271,21 +306,21 @@ independently asserted lifecycle suite at revision
 `63d86a1382d64d44b636b56e15df61883b90308f`. Each line stores a target, exit
 status, stdout comparison mode, and base64/gzip-encoded stdin, expected
 stdout and expected stderr. This is inert input/output data, not a
-program or executable. The guest remains the same three InsiLang workers;
+program or executable. The guest remains the InsiLang editor workers;
 the supplied trusted compiler still actually checks the synthetic invalid
 and corrected documents. Successful compiler output is checked nonempty
 rather than compared across platforms and is never executed. The invalid
 compile must reproduce the exact diagnostic cursor, and the diagnostic
 worker must map it to the exact independently verified UTF-16 position.
 
-Both native and WASI replay 155 worker/compiler invocations (137 success,
-18 refusal) with exact inputs, statuses, stderr and worker output bytes.
-The native Linux launcher also executes nine real stdio transcripts
-(four successful sessions and five explicit refusals). These preserve
+Both native and WASI replay 220 worker/compiler invocations (196 success,
+24 refusal) with exact inputs, statuses, stderr and worker output bytes.
+The native Linux launcher also executes eleven real stdio transcripts
+(six successful sessions and five explicit refusals). These preserve
 initialization, versioned error publication, correction, stale/equal
 version suppression, close, shutdown, malformed input refusals, retained
-symbols, folding, hover, completion, lexical highlights, Unicode bounds and byte-counted
-response frames. The original independent semantic assertions validated
+symbols, folding, hover, completion, lexical highlights, Unicode bounds, strict formatting options, UTF-16 EOF, exact escaped
+response cap, repeated immutable formatting and byte-counted response frames. The original independent semantic assertions validated
 the snapshots before they were frozen; native and WASI worker bytes were
 verified identical.
 

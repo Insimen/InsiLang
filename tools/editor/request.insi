@@ -13,7 +13,8 @@ fn ed_initialize_result(id: [byte])
     let j = write_bytes(ed_next_key(i, "hoverProvider"), "true")
     let k = write_bytes(ed_next_key(j, "completionProvider"), "{}")
     let hlt = write_bytes(ed_next_key(k, "documentHighlightProvider"), "true")
-    write_bytes(hlt, "}}}")
+    let fmt = write_bytes(ed_next_key(hlt, "documentFormattingProvider"), "true")
+    write_bytes(fmt, "}}}")
 
 fn ed_error(id: [byte], code, message: [byte])
     let a = ed_response(write_lf(write_bytes(0, "reply")), id)
@@ -195,6 +196,22 @@ fn ed_position_query(params, old: [byte], id: [byte], mode: [byte])
         else
             ed_error(id, -32602, "Document is not open.")
 
+// Formatting admits only the exact retained document and the fixed spacing
+// contract. The host invokes the trusted formatter, never document outputs.
+fn ed_format_request(params, old: [byte], id: [byte])
+    let doc = json_key(params, "textDocument")
+    let uri = json_key(doc, "uri")
+    let options = json_key(params, "options")
+    let tab = json_key(options, "tabSize")
+    let spaces = json_key(options, "insertSpaces")
+    if (json_kind(params)!=7) + (json_count(params)!=2) + (json_kind(doc)!=7) + (json_count(doc)!=1) + (ed_uri_ok(uri)==0) + (json_kind(options)!=7) + (json_count(options)!=2) + (json_integer(tab,-1)!=4) + (json_boolean(spaces,-1)!=1)
+        ed_error(id,-32602,"Expected the open document URI and four-space formatting options.")
+    else
+        if ed_uri_same(json_raw(uri),old)
+            write_lf(write_bytes(write_lf(write_bytes(0,"format")),id))
+        else
+            ed_error(id,-32602,"Document is not open.")
+
 fn ed_request(root, phase, old: [byte], version)
     let method = json_key(root, "method")
     let id = json_key(root, "id")
@@ -238,7 +255,10 @@ fn ed_request(root, phase, old: [byte], version)
                                             if json_equals(method, "textDocument/documentHighlight") * (phase == 1)
                                                 ed_position_query(params, old, json_raw(id), "highlight")
                                             else
-                                                ed_error(json_raw(id), -32601, "Method not supported.")
+                                                if json_equals(method, "textDocument/formatting") * (phase == 1)
+                                                    ed_format_request(params, old, json_raw(id))
+                                                else
+                                                    ed_error(json_raw(id), -32601, "Method not supported.")
 
 fn main(n)
     let data = bytes(0, n)
