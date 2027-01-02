@@ -1,0 +1,301 @@
+// Canonical sorted nonempty half-open signed intervals. Adjacent ranges
+// coalesce; no arithmetic on endpoints, no expanded individual keys.
+fn iset_words(capacity)
+    if capacity<1 || capacity>32767
+        fail "Invalid interval set capacity."
+    else
+        2+2*capacity
+
+fn iset_capacity(base)
+    if base<0 || base>65532
+        fail "Invalid interval set region."
+    else
+        let tag=get(base)
+        if tag<33554433 || tag>33587199
+            fail "Invalid interval set region."
+        else
+            let capacity=tag-33554432
+            if base>65536-iset_words(capacity)
+                fail "Invalid interval set region."
+            else
+                capacity
+
+fn iset_checked_size(base,capacity)
+    let size=get(base+1)
+    if size<0 || size>capacity
+        fail "Invalid interval set size."
+    else
+        size
+
+fn iset_size(base)
+    iset_checked_size(base,iset_capacity(base))
+
+fn iset_init(base,capacity)
+    let words=iset_words(capacity)
+    if base<0 || base>65536-words
+        fail "Invalid interval set region."
+    else
+        let tag=put(base,33554432+capacity)
+        let empty=put(base+1,0)
+        base
+
+fn iset_clear(base)
+    let size=iset_size(base)
+    put(base+1,0)
+
+// Validate the examined pair and its neighboring separation. Internal
+// callers pass a checked header/size; untouched pairs are not authenticated.
+fn iset_slot(base,size,index)
+    if index<0 || index>=size
+        fail "Interval set index outside size."
+    else
+        let slot=base+2+2*index
+        let lo=get(slot)
+        let hi=get(slot+1)
+        if lo>=hi
+            fail "Invalid interval set order."
+        else
+            if index>0 && get(slot-1)>=lo
+                fail "Invalid interval set order."
+            else
+                if index+1<size && hi>=get(slot+2)
+                    fail "Invalid interval set order."
+                else
+                    slot
+
+fn iset_start(base,index)
+    get(iset_slot(base,iset_size(base),index))
+
+fn iset_end(base,index)
+    get(iset_slot(base,iset_size(base),index)+1)
+
+fn iset_check_range(lo,hi)
+    if lo>=hi
+        fail "Invalid interval set range."
+    else
+        0
+
+// First interval whose end is >= key (touch=1), or > key (touch=0).
+fn iset_first_end(base,size,key,touch,low,high)
+    if low==high
+        low
+    else
+        let mid=low+(high-low)/2
+        let slot=iset_slot(base,size,mid)
+        let end=get(slot+1)
+        if end<key || (touch==0 && end==key)
+            iset_first_end(base,size,key,touch,mid+1,high)
+        else
+            iset_first_end(base,size,key,touch,low,mid)
+
+// First interval whose start is > key (touch=1), or >= key (touch=0).
+fn iset_after_start(base,size,key,touch,low,high)
+    if low==high
+        low
+    else
+        let mid=low+(high-low)/2
+        let start=get(iset_slot(base,size,mid))
+        if start<key || (touch==1 && start==key)
+            iset_after_start(base,size,key,touch,mid+1,high)
+        else
+            iset_after_start(base,size,key,touch,low,mid)
+
+fn iset_contains(base,key)
+    let size=iset_size(base)
+    let i=iset_first_end(base,size,key,0,0,size)
+    if i==size
+        0
+    else
+        if get(iset_slot(base,size,i))<=key
+            1
+        else
+            0
+
+fn iset_covers(base,lo,hi)
+    let valid=iset_check_range(lo,hi)
+    let size=iset_size(base)
+    let i=iset_first_end(base,size,lo,0,0,size)
+    if i==size
+        0
+    else
+        let slot=iset_slot(base,size,i)
+        if get(slot)<=lo && get(slot+1)>=hi
+            1
+        else
+            0
+
+fn iset_overlap(base,lo,hi)
+    let valid=iset_check_range(lo,hi)
+    let size=iset_size(base)
+    let i=iset_first_end(base,size,lo,0,0,size)
+    if i==size
+        0
+    else
+        if get(iset_slot(base,size,i))<hi
+            1
+        else
+            0
+
+fn iset_min(a,b)
+    if a<b
+        a
+    else
+        b
+
+fn iset_max(a,b)
+    if a>b
+        a
+    else
+        b
+
+fn iset_validate_span(base,size,first,last)
+    for i in first..last with done=0
+        iset_slot(base,size,i)
+
+fn iset_store(base,index,lo,hi)
+    let slot=base+2+2*index
+    let left=put(slot,lo)
+    let right=put(slot+1,hi)
+    0
+
+fn iset_move(base,source_index,dest_index)
+    let slot=base+2+2*source_index
+    let lo=get(slot)
+    let hi=get(slot+1)
+    iset_store(base,dest_index,lo,hi)
+
+// Copy a suffix in the overlap-safe direction. Caller validated all
+// source pairs and destination capacity before this routine.
+fn iset_shift(base,size,first,dest)
+    let count=size-first
+    if dest==first
+        0
+    else
+        if dest>first
+            for i in 0..count with done=0
+                iset_move(base,size-1-i,dest+count-1-i)
+        else
+            for i in 0..count with done=0
+                iset_move(base,first+i,dest+i)
+
+fn iset_check_insert_left(base,size,left,lo)
+    if left==0
+        0
+    else
+        let slot=iset_slot(base,size,left-1)
+        if get(slot+1)>=lo
+            fail "Invalid interval set order."
+        else
+            0
+
+fn iset_check_insert_right(base,size,right,hi)
+    if right==size
+        0
+    else
+        let slot=iset_slot(base,size,right)
+        if get(slot)<=hi
+            fail "Invalid interval set order."
+        else
+            0
+
+fn iset_validate_shift(base,size,first,dest)
+    if first==dest
+        0
+    else
+        iset_validate_span(base,size,first,size)
+
+fn iset_add_write(base,capacity,size,left,right,lo,hi)
+    let final_size=size-(right-left)+1
+    let left_ok=iset_check_insert_left(base,size,left,lo)
+    let right_ok=iset_check_insert_right(base,size,right,hi)
+    if final_size>capacity
+        -1
+    else
+        let touched=iset_validate_span(base,size,left,right)
+        let suffix=iset_validate_shift(base,size,right,left+1)
+        let shifted=iset_shift(base,size,right,left+1)
+        let stored=iset_store(base,left,lo,hi)
+        let updated=put(base+1,final_size)
+        1
+
+fn iset_add(base,lo,hi)
+    let valid=iset_check_range(lo,hi)
+    let capacity=iset_capacity(base)
+    let size=iset_checked_size(base,capacity)
+    let left=iset_first_end(base,size,lo,1,0,size)
+    let right=iset_after_start(base,size,hi,1,0,size)
+    if left>right
+        fail "Invalid interval set order."
+    else
+        if left==right
+            iset_add_write(base,capacity,size,left,right,lo,hi)
+        else
+            let first=iset_slot(base,size,left)
+            let last=iset_slot(base,size,right-1)
+            let start=iset_min(lo,get(first))
+            let end=iset_max(hi,get(last+1))
+            if right-left==1 && start==get(first) && end==get(first+1)
+                0
+            else
+                iset_add_write(base,capacity,size,left,right,start,end)
+
+fn iset_left_count(first_lo,lo)
+    if first_lo<lo
+        1
+    else
+        0
+
+fn iset_right_count(last_hi,hi)
+    if last_hi>hi
+        1
+    else
+        0
+
+fn iset_keep_left(base,left,lo,first_lo,keeping)
+    if keeping
+        iset_store(base,left,first_lo,lo)
+    else
+        0
+
+fn iset_keep_right(base,left,hi,last_hi,keeping)
+    if keeping
+        iset_store(base,left,hi,last_hi)
+    else
+        0
+
+fn iset_remove_write(base,capacity,size,left,right,lo,hi)
+    let first=iset_slot(base,size,left)
+    let last=iset_slot(base,size,right-1)
+    let first_lo=get(first)
+    let last_hi=get(last+1)
+    let keep_left=iset_left_count(first_lo,lo)
+    let keep_right=iset_right_count(last_hi,hi)
+    let final_size=size-(right-left)+keep_left+keep_right
+    if get(first+1)<=lo || get(last)>=hi
+        fail "Invalid interval set order."
+    else
+        if final_size>capacity
+            -1
+        else
+            let touched=iset_validate_span(base,size,left,right)
+            let dest=left+keep_left+keep_right
+            let suffix=iset_validate_shift(base,size,right,dest)
+            let shifted=iset_shift(base,size,right,dest)
+            let first_write=iset_keep_left(base,left,lo,first_lo,keep_left)
+            let last_write=iset_keep_right(base,left+keep_left,hi,last_hi,keep_right)
+            let updated=put(base+1,final_size)
+            1
+
+fn iset_remove(base,lo,hi)
+    let valid=iset_check_range(lo,hi)
+    let capacity=iset_capacity(base)
+    let size=iset_checked_size(base,capacity)
+    let left=iset_first_end(base,size,lo,0,0,size)
+    let right=iset_after_start(base,size,hi,0,0,size)
+    if left>right
+        fail "Invalid interval set order."
+    else
+        if left==right
+            0
+        else
+            iset_remove_write(base,capacity,size,left,right,lo,hi)

@@ -1,0 +1,111 @@
+fn iset_bad_capacity(code)
+    if code==65
+        iset_init(0,0)
+    else
+        if code==66
+            iset_init(0,32768)
+        else
+            if code==67
+                iset_init(0,-9223372036854775808)
+            else
+                iset_init(0,9223372036854775807)
+
+fn iset_bad_region(code)
+    if code==69
+        iset_init(-1,1)
+    else
+        if code==70
+            iset_init(65533,1)
+        else
+            if code==71
+                iset_init(65532,2)
+            else
+                if code==72
+                    iset_capacity(65536)
+                else
+                    if code==73
+                        iset_capacity(0)
+                    else
+                        let tag=put(65532,33554434)
+                        iset_capacity(65532)
+
+fn iset_bad_header(code)
+    let s=iset_init(0,4)
+    if code==75
+        let count=put(s+1,-1)
+        iset_size(s)
+    else
+        if code==76
+            let count=put(s+1,5)
+            iset_clear(s)
+        else
+            if code==88
+                let count=put(s+1,-9223372036854775808)
+                iset_contains(s,0)
+            else
+                let tag=put(s,9223372036854775807)
+                iset_capacity(s)
+
+fn iset_bad_range(code)
+    let s=iset_init(0,4)
+    if code==77
+        iset_add(s,1,1)
+    else
+        if code==78
+            iset_add(s,2,1)
+        else
+            if code==79
+                iset_add(s,9223372036854775807,-9223372036854775808)
+            else
+                if code==80
+                    iset_remove(s,1,1)
+                else
+                    if code==81
+                        iset_covers(s,3,2)
+                    else
+                        iset_overlap(s,0,0)
+
+fn iset_bad_index(code)
+    let s=iset_init(0,4)
+    let stored=iset_add(s,0,2)
+    if code==83
+        iset_start(s,-1)
+    else
+        if code==84
+            iset_end(s,1)
+        else
+            iset_start(s,9223372036854775807)
+
+fn iset_bad_order(code)
+    let s=iset_init(0,4)
+    let first=iset_add(s,0,2)
+    let second=iset_add(s,4,6)
+    if code==85
+        let corrupt=put(s+3,0)
+        iset_contains(s,0)
+    else
+        if code==86
+            let corrupt=put(s+4,2)
+            iset_add(s,8,9)
+        else
+            let corrupt=put(s+4,-1)
+            iset_remove(s,0,1)
+
+fn main(n)
+    let code=read(0)
+    if code<69
+        iset_bad_capacity(code)
+    else
+        if code<75
+            iset_bad_region(code)
+        else
+            if code<77 || code==88 || code==89
+                iset_bad_header(code)
+            else
+                if code<83
+                    iset_bad_range(code)
+                else
+                    if code<85 || code==90
+                        iset_bad_index(code)
+                    else
+                        iset_bad_order(code)

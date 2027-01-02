@@ -1,0 +1,21 @@
+// Advisory exact-key drift for a fully specified bounded graph.
+// Include graph-resolve.insi and its dependencies first.
+fn pgk_diff(catalog: [byte],selected: [int],proposed: [byte],index)
+    let chosen=at(selected,index)
+    let end=psp_end(catalog,chosen,128)
+    let key=slice(catalog,chosen,end-chosen)
+    let other=psp_version_at(proposed,index)
+    if len(key)==len(other) && same8(key,other,0)
+        0
+    else
+        impact_bit(index)
+
+fn package_graph_selection_drift(catalog: [byte],widths: [int],dependencies: [int],order: [int],clauses: [byte],proposed: [byte])
+    let graph=dependency_impact_mask(dependencies,order,0)
+    if len(proposed)>2064
+        fail "Invalid package selection plan."
+    else
+        let valid=psp_validate_versions(proposed,len(dependencies))
+        let selected=package_graph_resolved_offsets(catalog,widths,dependencies,order,clauses)
+        for index in 0..len(dependencies) with mask=0
+            mask+pgk_diff(catalog,selected,proposed,index)

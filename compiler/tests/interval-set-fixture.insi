@@ -1,0 +1,46 @@
+// Inert input: u32 capacity, repeated (op byte,i64 a,i64 b).
+// Per-operation signed result and final i64 canonical interval count.
+fn iset_fixture_op(s,op,a,b)
+    if op==0
+        iset_add(s,a,b)
+    else
+        if op==1
+            iset_remove(s,a,b)
+        else
+            if op==2 && b==0
+                iset_contains(s,a)
+            else
+                if op==3
+                    iset_covers(s,a,b)
+                else
+                    if op==4
+                        iset_overlap(s,a,b)
+                    else
+                        if op==5 && a==0 && b==0
+                            iset_size(s)
+                        else
+                            if op==6 && b==0
+                                iset_start(s,a)
+                            else
+                                if op==7 && b==0
+                                    iset_end(s,a)
+                                else
+                                    if op==8 && a==0 && b==0
+                                        iset_clear(s)
+                                    else
+                                        fail "Invalid interval set fixture operation."
+
+fn iset_fixture_step(data: [byte],s,index,output)
+    let offset=4+17*index
+    let result=iset_fixture_op(s,at(data,offset),read_i64_le(data,offset+1),read_i64_le(data,offset+9))
+    write_i64_le(output,result)
+
+fn main(n)
+    if n<4 || (n-4)%17!=0
+        fail "Invalid interval set fixture length."
+    else
+        let data=bytes(0,n)
+        let s=iset_init(0,read_u32_le(data,0))
+        let end=for index in 0..(n-4)/17 with output=0
+            iset_fixture_step(data,s,index,output)
+        write_i64_le(end,iset_size(s))

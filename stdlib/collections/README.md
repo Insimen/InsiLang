@@ -2,9 +2,9 @@
 
 Add only the `.insi` modules you use. They work independently, with the
 caller choosing a region of the 65,536 scalar scratch slots. Map, queue, heap
-and ordered set accept the full signed 64-bit integer range; the dense bitset
-is for a bounded nonnegative key domain. Operations allocate no vectors and
-need no garbage collector.
+and ordered set accept the full signed 64-bit integer range; the dense bitset,
+disjoint set and weight tree are for bounded nonnegative key domains.
+Operations allocate no vectors and need no garbage collector.
 
 | Module | Purpose | Scratch slots for capacity C | Maximum C at base 0 |
 | --- | --- | ---: | ---: |
@@ -13,6 +13,9 @@ need no garbage collector.
 | [heap.insi](heap.insi) | Work priorities, top-k selection | 2 + 2C | 32,767 |
 | [ordered_set.insi](ordered_set.insi) | Sorted unique keys, rank and index access | 2 + C | 65,534 |
 | [bitset.insi](bitset.insi) | Dense nonnegative membership | 3 + ceil(C/63) | 4,128,579 |
+| [disjoint_set.insi](disjoint_set.insi) | Disjoint components, union/connectivity | 2 + C | 65,534 |
+| [weight_tree.insi](weight_tree.insi) | Dynamic prefix/range weights and weighted ranks | 2 + C | 65,534 |
+| [interval_set.insi](interval_set.insi) | Compact signed half-open coverage ranges | 2 + 2C | 32,767 |
 
 Multiply by eight for scratch bytes. These figures exclude the executable,
 input, output, runtime and stack. Call `map_init(base, capacity)`,
@@ -249,3 +252,182 @@ native and WASI: 4,096 direct-address reference updates, full 63-bit
 word and maximum scratch placement, adjacent canaries, clear/reuse,
 seven inert independent operation streams (9,509 operations) and
 23 exact contract refusals.
+
+
+## Bounded disjoint set (union-find)
+
+Include `disjoint_set.insi` for incremental connectivity over integer keys
+from zero through domain minus one. Use it to group records, track connected
+components or test whether adding an edge joins two components. It does not
+store edges, remove an edge, split a component or implement a graph solver.
+
+| Operation | Result |
+| --- | --- |
+| `dset_words(domain)` | Scratch words: 2 + domain; domain 1 through 65,534. |
+| `dset_init(base,domain)` | Initialize every key as a singleton; return base. |
+| `dset_capacity(base)` | Configured key domain. |
+| `dset_count(base)` | Current number of components. |
+| `dset_find(base,key)` | Current representative index of a key. |
+| `dset_component_size(base,key)` | Number of keys in that component. |
+| `dset_same(base,left,right)` | 1 if in the same component, otherwise 0. |
+| `dset_union(base,left,right)` | 1 joins distinct components; 0 if already joined. |
+| `dset_reset(base)` | Reset all keys to singletons, return zero. |
+
+The larger component's root remains representative; equal-sized components
+choose the smaller root index. The representative can change when another
+union occurs, so do not treat it as a durable identity. Read-only queries
+do not compress paths or mutate scratch. From a valid initialized forest,
+union by size gives each key at most 15 parent edges across the supported
+domain. Find, same, size and union require at most logarithmic root traversal;
+count and capacity are constant-time, while init/reset touch all domain
+words. The maximum region occupies exactly 65,536 scratch words (524,288
+bytes); this is a layout bound, not process RAM or measured speed.
+
+The caller must exclusively own an initialized nonoverlapping region and
+pass only its actual base. Region, tag, component count, keys and traversed
+links are checked before use; malformed traversed paths are bounded,
+including cycles, invalid parent indices and implausible root sizes.
+Distinct-root union also checks the combined size/count before its three
+scratch writes. Invalid keys or those detected local invariants fail before
+any write in union; duplicate unions perform no writes. Reset validates the
+header/count and overwrites all old links without trusting them. This is
+not an integrity scan of untouched links or a recovery/authentication API.
+Do not expose the region or the internal helper functions to untrusted
+callers. Fuel exhaustion, interruption and process failure do not imply
+atomic rollback; the caller should discard interrupted mutation state.
+
+```insi
+fn main(n)
+    let s=dset_init(0,8)
+    let first=dset_union(s,0,3)
+    let second=dset_union(s,3,7)
+    write_lf(write_int(0,dset_component_size(s,7)))
+```
+
+This example prints 3 and needs `stdlib/native/io.insi` and
+`disjoint_set.insi`.
+
+
+## Dynamic nonnegative weight tree (Fenwick)
+
+Use `weight_tree.insi` to track a mutable sequence of nonnegative integer
+weights: event counts, histogram buckets or weighted ranks, without
+materializing conceptual repeated values. The key domain is zero through
+domain minus one, and the sum of all weights cannot exceed the signed
+64-bit maximum (9,223,372,036,854,775,807). This is not floating-point
+sampling, sorting, a random generator or a signed-weight structure.
+
+| Operation | Result |
+| --- | --- |
+| `wtree_words(domain)` | Required scratch words: 2 + domain; domain 1 through 65,534. |
+| `wtree_init(base,domain)` | Set all weights to zero, return base. |
+| `wtree_capacity(base)` | Configured domain. |
+| `wtree_total(base)` | Cached current total. |
+| `wtree_prefix(base,end)` | Sum on half-open range [0,end). |
+| `wtree_range(base,start,end)` | Sum on half-open range [start,end); empty ranges return zero. |
+| `wtree_point(base,key)` | Current weight of one key. |
+| `wtree_add(base,key,amount)` | 1 updates weight by a positive amount; 0 for zero amount. |
+| `wtree_sub(base,key,amount)` | 1 subtracts a positive amount; 0 for zero amount. |
+| `wtree_rank(base,rank)` | Zero-based key containing zero-based cumulative rank; require 0 <= rank < total. Zero-weight keys are skipped. |
+| `wtree_clear(base)` | Reset all weights to zero, return zero. |
+
+One partial-sum word per key and two header words occupy at most 65,536
+scratch words (524,288 bytes). No allocatable array, additional scratch or
+host helper is used. For valid initialized regions, prefix traverses at
+most sixteen disjoint Fenwick nodes, and a point update touches at most
+sixteen ancestors. The low-bit step uses four bounded divisibility tests
+for each positive index. Prefix, range, point and update use logarithmic
+node visits; rank uses sixteen binary descent steps plus bounded prefix
+validation. Capacity and cached total are constant-time; init/clear touch
+every domain word. These are layout/algorithmic bounds, not measured
+process RAM, binary-size or throughput claims.
+
+The caller must exclusively own the actual initialized region, disjoint
+from other storage. Negative amounts, invalid keys/ranges/ranks, total
+overflow, and subtracting more than a point's current weight fail.
+Region/header and examined nodes are checked before access; summed prefix
+nodes cannot exceed cached total. A full-domain prefix must equal total.
+An update checks the full-domain total and point, then validates every
+ancestor word before the first mutation. With valid serialized state and
+sufficient runtime resources, checked rejection happens without scratch
+writes. Zero-amount updates make no writes. Read queries make no writes;
+rank also checks its returned key's prefix boundaries. This is not a full
+integrity scan of untouched nodes or an authentication API. Internal
+helpers are not public untrusted input interfaces. Interruption/fuel
+exhaustion during mutation is not transactional; discard interrupted
+state. Clear checks the header and resets all old partial sums.
+
+```insi
+fn main(n)
+    let w=wtree_init(0,8)
+    let first=wtree_add(w,2,4)
+    let second=wtree_add(w,6,3)
+    write_lf(write_int(0,wtree_rank(w,4)))
+```
+
+This example prints 6 and needs `stdlib/native/io.insi` and
+`weight_tree.insi`.
+
+
+## Canonical half-open interval set
+
+Include `interval_set.insi` to represent sparse coverage ranges instead
+of enumerating individual keys: received byte extents, covered time
+ranges, reserved spans or deduplicated ranges. Each nonempty interval is
+half-open [lo,hi), with lo < hi. Both endpoints may be any signed 64-bit
+value, including both extrema; the largest signed value may be an end
+but cannot itself be contained because no greater signed endpoint exists.
+Adjacent or overlapping intervals coalesce. Live intervals are sorted,
+nonoverlapping and nonadjacent. No endpoint addition, subtraction or
+length calculation is needed, so wide ranges do not overflow.
+
+| Operation | Result |
+| --- | --- |
+| `iset_words(capacity)` | Scratch words: 2 + 2*capacity; 1 through 32,767 intervals. |
+| `iset_init(base,capacity)` | Empty collection, return base. |
+| `iset_capacity(base)`, `iset_size(base)` | Configured capacity and current canonical interval count. |
+| `iset_start(base,index)`, `iset_end(base,index)` | Signed endpoints at zero-based sorted interval index. |
+| `iset_contains(base,key)` | 1 if the key is covered, else 0. |
+| `iset_covers(base,lo,hi)` | 1 if the entire nonempty range is covered, else 0. |
+| `iset_overlap(base,lo,hi)` | 1 if a nonempty intersection exists, else 0; touching alone is not overlap. |
+| `iset_add(base,lo,hi)` | 1 changes coverage, 0 already covered, -1 insufficient canonical interval capacity. |
+| `iset_remove(base,lo,hi)` | 1 changes coverage, 0 no intersection, -1 insufficient capacity to retain split fragments. |
+| `iset_clear(base)` | Empty collection, return zero. |
+
+Invalid/inverted or empty ranges, invalid indexes and invalid examined
+metadata fail explicitly. Capacity refusals and already-covered/absent
+operations do not write scratch. Adding a range can merge several stored
+intervals while full; cutting one interior range can create two fragments.
+No mutation expands covered keys. The maximum collection region occupies
+exactly 65,536 scratch words (524,288 bytes), not an RSS measurement.
+
+Header access and indexed endpoints take constant-time slot checks.
+Contains/covers/overlap use binary search over live intervals, at most
+15 nonterminal search levels for the admitted capacity. Add/remove
+search both boundaries, check affected pairs plus moved suffix when
+needed, then shift overlapping pairs in the correct direction and write
+at most two result pairs. Worst-case mutation visits O(C) live pairs with
+O(log C) boundary search; no heap/vector or temporary scratch array.
+Init/clear change headers only and leave unused slots stale.
+
+The caller must exclusively own the initialized, nonoverlapping region
+and pass the actual base. Local pair and neighboring separation checks
+bound reads and writes, but binary searches assume a valid initialized
+canonical set; this is not an integrity scan of untouched pairs or an
+untrusted caller authentication API. A modifying operation validates
+both boundary locations, all affected pairs and moved suffix before
+writing; capacity/duplicate/no-intersection refusal paths stay read-only.
+No transactional rollback is provided for interrupted mutation or fuel
+exhaustion. Internal helper functions are not untrusted entry points.
+
+```insi
+fn main(n)
+    let s=iset_init(0,16)
+    let a=iset_add(s,0,100)
+    let b=iset_add(s,100,200)
+    let c=iset_remove(s,40,60)
+    write_lf(write_int(0,iset_size(s)))
+```
+
+The example prints 2 and needs `stdlib/native/io.insi` and
+`interval_set.insi`.

@@ -1,0 +1,248 @@
+// Bounded nonnegative Fenwick tree. Header: tagged domain and total.
+// Each of domain words is a one-based Fenwick partial sum. Caller owns
+// the whole region; no heap vectors, bitwise host helpers or path mutation.
+fn wtree_words(domain)
+    if domain<1 || domain>65534
+        fail "Invalid weight tree domain."
+    else
+        2+domain
+
+fn wtree_capacity(base)
+    if base<0 || base>65533
+        fail "Invalid weight tree region."
+    else
+        let tag=get(base)
+        if tag<16777217 || tag>16842750
+            fail "Invalid weight tree region."
+        else
+            let domain=tag-16777216
+            if base>65536-wtree_words(domain)
+                fail "Invalid weight tree region."
+            else
+                domain
+
+fn wtree_checked_total(base)
+    let total=get(base+1)
+    if total<0
+        fail "Invalid weight tree total."
+    else
+        total
+
+fn wtree_total(base)
+    let domain=wtree_capacity(base)
+    wtree_checked_total(base)
+
+fn wtree_zero(base,domain)
+    for index in 0..domain with done=0
+        put(base+2+index,0)
+
+fn wtree_init(base,domain)
+    let words=wtree_words(domain)
+    if base<0 || base>65536-words
+        fail "Invalid weight tree region."
+    else
+        let empty=wtree_zero(base,domain)
+        let tag=put(base,16777216+domain)
+        let total=put(base+1,0)
+        base
+
+fn wtree_clear(base)
+    let domain=wtree_capacity(base)
+    let total=wtree_checked_total(base)
+    let empty=wtree_zero(base,domain)
+    let cleared=put(base+1,0)
+    0
+
+// 1..65534: four binary divisibility decisions, no signed negation,
+// bitwise operator, repeated division loop or unbounded shift.
+fn wtree_lowbit(index)
+    if index%256==0
+        if index%4096==0
+            if index%16384==0
+                if index%32768==0
+                    32768
+                else
+                    16384
+            else
+                if index%8192==0
+                    8192
+                else
+                    4096
+        else
+            if index%1024==0
+                if index%2048==0
+                    2048
+                else
+                    1024
+            else
+                if index%512==0
+                    512
+                else
+                    256
+    else
+        if index%16==0
+            if index%64==0
+                if index%128==0
+                    128
+                else
+                    64
+            else
+                if index%32==0
+                    32
+                else
+                    16
+        else
+            if index%4==0
+                if index%8==0
+                    8
+                else
+                    4
+            else
+                if index%2==0
+                    2
+                else
+                    1
+
+fn wtree_node(base,total,index)
+    let node=get(base+1+index)
+    if node<0 || node>total
+        fail "Invalid weight tree node."
+    else
+        node
+
+// Prefix consists of disjoint partial sums. Constrain accumulation by
+// cached total before addition, so malformed nodes cannot overflow.
+fn wtree_prefix_walk(base,total,index,accum)
+    if index==0
+        accum
+    else
+        let node=wtree_node(base,total,index)
+        if node>total-accum
+            fail "Invalid weight tree node."
+        else
+            wtree_prefix_walk(base,total,index-wtree_lowbit(index),accum+node)
+
+fn wtree_prefix_checked(base,domain,total,end)
+    if end<0 || end>domain
+        fail "Weight tree range outside domain."
+    else
+        let value=wtree_prefix_walk(base,total,end,0)
+        if end==domain && value!=total
+            fail "Invalid weight tree total."
+        else
+            value
+
+fn wtree_prefix(base,end)
+    let domain=wtree_capacity(base)
+    let total=wtree_checked_total(base)
+    wtree_prefix_checked(base,domain,total,end)
+
+fn wtree_range_checked(base,domain,total,start,end)
+    if start<0 || end<start || end>domain
+        fail "Weight tree range outside domain."
+    else
+        let low=wtree_prefix_checked(base,domain,total,start)
+        let high=wtree_prefix_checked(base,domain,total,end)
+        if low>high
+            fail "Invalid weight tree node."
+        else
+            high-low
+
+fn wtree_range(base,start,end)
+    let domain=wtree_capacity(base)
+    let total=wtree_checked_total(base)
+    wtree_range_checked(base,domain,total,start,end)
+
+fn wtree_point_checked(base,domain,total,key)
+    if key<0 || key>=domain
+        fail "Weight tree key outside domain."
+    else
+        wtree_range_checked(base,domain,total,key,key+1)
+
+fn wtree_point(base,key)
+    let domain=wtree_capacity(base)
+    let total=wtree_checked_total(base)
+    wtree_point_checked(base,domain,total,key)
+
+// Validate all ancestor words before the first write. Every ancestor
+// includes this point, and in a valid tree bounds its weight.
+fn wtree_validate_path(base,domain,total,index,point,amount,adding)
+    if index>domain
+        0
+    else
+        let node=wtree_node(base,total,index)
+        if node<point || (adding==0 && node<amount)
+            fail "Invalid weight tree node."
+        else
+            wtree_validate_path(base,domain,total,index+wtree_lowbit(index),point,amount,adding)
+
+fn wtree_write_path(base,domain,index,amount,adding)
+    if index>domain
+        0
+    else
+        let slot=base+1+index
+        let old=get(slot)
+        let changed=put(slot,old+(2*adding-1)*amount)
+        wtree_write_path(base,domain,index+wtree_lowbit(index),amount,adding)
+
+fn wtree_change(base,key,amount,adding)
+    let domain=wtree_capacity(base)
+    let total=wtree_checked_total(base)
+    let point=wtree_point_checked(base,domain,total,key)
+    if amount<0 || (adding!=0 && adding!=1)
+        fail "Invalid weight tree amount."
+    else
+        let whole=wtree_prefix_checked(base,domain,total,domain)
+        if adding==1 && amount>9223372036854775807-total
+            fail "Weight tree total overflow."
+        else
+            if adding==0 && amount>point
+                fail "Weight tree subtraction exceeds point."
+            else
+                let ready=wtree_validate_path(base,domain,total,key+1,point,amount,adding)
+                if amount==0
+                    0
+                else
+                    let applied=wtree_write_path(base,domain,key+1,amount,adding)
+                    let next=put(base+1,total+(2*adding-1)*amount)
+                    1
+
+fn wtree_add(base,key,amount)
+    wtree_change(base,key,amount,1)
+
+fn wtree_sub(base,key,amount)
+    wtree_change(base,key,amount,0)
+
+// Descend at most sixteen binary steps. The residual rank stays
+// nonnegative and bounded by the original checked total.
+fn wtree_rank_walk(base,domain,total,index,step,rank)
+    if step==0
+        if index>=domain
+            fail "Invalid weight tree node."
+        else
+            index
+    else
+        let next=index+step
+        if next>domain
+            wtree_rank_walk(base,domain,total,index,step/2,rank)
+        else
+            let node=wtree_node(base,total,next)
+            if node<=rank
+                wtree_rank_walk(base,domain,total,next,step/2,rank-node)
+            else
+                wtree_rank_walk(base,domain,total,index,step/2,rank)
+
+fn wtree_rank(base,rank)
+    let domain=wtree_capacity(base)
+    let total=wtree_checked_total(base)
+    if rank<0 || rank>=total
+        fail "Weight tree rank outside total."
+    else
+        let whole=wtree_prefix_checked(base,domain,total,domain)
+        let index=wtree_rank_walk(base,domain,total,0,32768,rank)
+        let low=wtree_prefix_checked(base,domain,total,index)
+        let high=wtree_prefix_checked(base,domain,total,index+1)
+        if low>rank || high<=rank
+            fail "Invalid weight tree node."
+        else
+            index

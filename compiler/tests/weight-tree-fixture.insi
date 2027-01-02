@@ -1,0 +1,43 @@
+// Inert input: u32 domain, repeated (op byte,u32 a,u32 b,i64 amount).
+// Per-operation i64 result and final i64 total.
+fn wtree_fixture_op(s,op,a,b,amount)
+    if op==0 && b==0
+        wtree_add(s,a,amount)
+    else
+        if op==1 && b==0
+            wtree_sub(s,a,amount)
+        else
+            if op==2 && b==0 && amount==0
+                wtree_prefix(s,a)
+            else
+                if op==3 && amount==0
+                    wtree_range(s,a,b)
+                else
+                    if op==4 && b==0 && amount==0
+                        wtree_point(s,a)
+                    else
+                        if op==5 && a==0 && b==0
+                            wtree_rank(s,amount)
+                        else
+                            if op==6 && a==0 && b==0 && amount==0
+                                wtree_clear(s)
+                            else
+                                if op==7 && a==0 && b==0 && amount==0
+                                    wtree_total(s)
+                                else
+                                    fail "Invalid weight tree fixture operation."
+
+fn wtree_fixture_step(data: [byte],s,index,output)
+    let offset=4+17*index
+    let result=wtree_fixture_op(s,at(data,offset),read_u32_le(data,offset+1),read_u32_le(data,offset+5),read_i64_le(data,offset+9))
+    write_i64_le(output,result)
+
+fn main(n)
+    if n<4 || (n-4)%17!=0
+        fail "Invalid weight tree fixture length."
+    else
+        let data=bytes(0,n)
+        let s=wtree_init(0,read_u32_le(data,0))
+        let end=for index in 0..(n-4)/17 with output=0
+            wtree_fixture_step(data,s,index,output)
+        write_i64_le(end,wtree_total(s))

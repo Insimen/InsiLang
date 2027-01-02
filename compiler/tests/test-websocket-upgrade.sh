@@ -233,3 +233,22 @@ while IFS='|' read -r index input output extra; do
 done < "$here/api-response-header-fixtures.cases"
 [[ $cases == 189 ]]
 printf '%s\n' "PASS: $cases immutable final API header lookup, accessor and refusal cases."
+
+# Immutable narrow JSON media label classification; synthetic offline bytes.
+cat "$root/stdlib/native/"{io,binary}.insi \
+    "$root/stdlib/web/"{views,response-frame,api-response-frame,api-response-header,api-json-media}.insi \
+    "$here/api-json-media-driver.insi" | "${compiler[@]}" > "$work/api-json-media-driver"
+chmod 700 "$work/api-json-media-driver"
+cases=0
+while IFS='|' read -r index input output extra; do
+    [[ -z $extra && $index == "$((cases+1))" ]]
+    decode_field "$input" > "$work/input"
+    decode_field "$output" > "$work/expected-out"
+    rc=0
+    run "$work/api-json-media-driver" < "$work/input" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+    [[ $rc == 0 && ! -s $work/actual-err ]]
+    cmp "$work/expected-out" "$work/actual-out"
+    cases=$((cases+1))
+done < "$here/api-json-media-fixtures.cases"
+[[ $cases == 228 ]]
+printf '%s\n' "PASS: $cases immutable JSON media label cases."

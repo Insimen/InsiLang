@@ -1,0 +1,109 @@
+// Bounded advisory receipt for a supplied fixed graph and recorded
+// row-aligned digests. Include graph-resolve.insi and native/io first.
+// Recorded identity is NOT verification or lock authorization.
+fn pgl_hex(c)
+    (c>=48 && c<=57)+(c>=97 && c<=102)
+
+fn pgl_digest(digests: [byte],row) -> [byte]
+    slice(digests,row*65,64)
+
+fn pgl_digest_row(digests: [byte],row)
+    let valid=for i in 0..64 with ok=1
+        ok*pgl_hex(at(digests,row*65+i))
+    valid*(at(digests,row*65+64)==10)
+
+fn pgl_validate_digests(digests: [byte],count)
+    if len(digests)!=count*65
+        fail "Invalid package selection receipt."
+    else
+        let valid=for row in 0..count with ok=1
+            ok*pgl_digest_row(digests,row)
+        if valid==0
+            fail "Invalid package selection receipt."
+        else
+            1
+
+// Identical exact keys may recur within one domain only with the same
+// recorded digest, even if this version will not be selected.
+fn pgl_check_prior(catalog: [byte],digests: [byte],key: [byte],row,prior,pos)
+    let end=psp_end(catalog,pos,128)
+    let other=slice(catalog,pos,end-pos)
+    if len(other)==len(key) && same8(other,key,0)
+        if same8(pgl_digest(digests,row),pgl_digest(digests,prior),0)==0
+            fail "Conflicting package artifact digests."
+        else
+            end+1
+    else
+        end+1
+
+fn pgl_check_key(catalog: [byte],digests: [byte],domain,first,row,pos)
+    let end=psp_end(catalog,pos,128)
+    let key=slice(catalog,pos,end-pos)
+    let checked=for prior in first..row with cursor=domain
+        pgl_check_prior(catalog,digests,key,row,prior,cursor)
+    end+1
+
+// State retains byte position and candidate-row count across domains.
+fn pgl_domain(catalog: [byte],widths: [int],digests: [byte],index,state)
+    let start=state/129
+    let first=state%129
+    let width=at(widths,index)
+    let count=pgd_rows(slice(catalog,start,width),0,0)
+    let stop=for row in first..first+count with pos=start
+        pgl_check_key(catalog,digests,start,first,row,pos)
+    stop*129+first+count
+
+fn pgl_validate(catalog: [byte],widths: [int],dependencies: [int],order: [int],clauses: [byte],digests: [byte])
+    let graph=dependency_impact_mask(dependencies,order,0)
+    if len(widths)!=len(dependencies) || len(catalog)>16512 || len(clauses)>33536
+        fail "Invalid package selection plan."
+    else
+        let validated=pgs_scan(slice(catalog,0,0),clauses,dependencies,0,1)
+        let checked=for index in 0..len(widths) with state=0
+            pgd_validate(catalog,widths,index,state)
+        if checked/129!=len(catalog)
+            fail "Invalid package selection plan."
+        else
+            let labels=pgl_validate_digests(digests,checked%129)
+            let bindings=for index in 0..len(widths) with state=0
+                pgl_domain(catalog,widths,digests,index,state)
+            if bindings!=checked
+                fail "Invalid package selection receipt."
+            else
+                1
+
+// The selected offset has already been validated and is a row origin.
+fn pgl_row_index(catalog: [byte],offset,pos,row)
+    if pos==offset
+        row
+    else
+        pgl_row_index(catalog,offset,psp_end(catalog,pos,128)+1,row+1)
+
+fn pgl_write(catalog: [byte],digests: [byte],offset,out)
+    let end=psp_end(catalog,offset,128)
+    let row=pgl_row_index(catalog,offset,0,0)
+    let tab=write_byte(write_bytes(out,slice(catalog,offset,end-offset)),9)
+    write_lf(write_bytes(tab,pgl_digest(digests,row)))
+
+fn pgl_row_bytes(catalog: [byte],offset)
+    psp_end(catalog,offset,128)-offset+66
+
+fn pgl_publish(catalog: [byte],digests: [byte],selected: [int],out)
+    let count=for index in 0..len(selected) with size=0
+        size+pgl_row_bytes(catalog,at(selected,index))
+    if out<0 || out>1048576
+        fail "Invalid package selection receipt."
+    else
+        if count>1048576-out
+            fail "Invalid package selection receipt."
+        else
+            for index in 0..len(selected) with cursor=out
+                pgl_write(catalog,digests,at(selected,index),cursor)
+
+// Validate all inputs before any output. The owned offset vector is at
+// most sixteen integers, and the advisory receipt is at most 3104 bytes.
+fn package_graph_write_selection_receipt(catalog: [byte],widths: [int],dependencies: [int],order: [int],clauses: [byte],digests: [byte],out)
+    let valid=pgl_validate(catalog,widths,dependencies,order,clauses,digests)
+    let selected=for index in 0..len(widths)
+        pgr_pick(catalog,widths,dependencies,clauses,index)
+    pgl_publish(catalog,digests,selected,out)
