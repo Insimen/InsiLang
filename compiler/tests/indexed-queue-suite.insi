@@ -1,0 +1,149 @@
+fn ipq_eq(actual,expected)
+    if actual!=expected
+        fail "Indexed queue result mismatch."
+    else
+        0
+
+// Independent direct-address reference: no heap, inverse positions, or
+// comparison helper shared with the module under test.
+fn ipq_ref_priority(i)
+    if i%19==0
+        -9223372036854775808
+    else
+        if i%23==0
+            9223372036854775807
+        else
+            (i*37+i/11)%17-8
+
+fn ipq_ref_choose(mode,key,best)
+    if get(1024+key)==0
+        best
+    else
+        if best<0
+            key
+        else
+            let value=get(1088+key)
+            let previous=get(1088+best)
+            if value==previous
+                if key<best
+                    key
+                else
+                    best
+            else
+                if (mode==0 && value<previous) || (mode==1 && value>previous)
+                    key
+                else
+                    best
+
+fn ipq_ref_best(mode)
+    for key in 0..31 with best=-1
+        ipq_ref_choose(mode,key,best)
+
+fn ipq_ref_member(q,key,count)
+    let present=get(1024+key)
+    let has=ipq_eq(ipq_has(q,key),present)
+    if present
+        let priority=ipq_eq(ipq_priority(q,key),get(1088+key))
+        count+1
+    else
+        count
+
+fn ipq_ref_check(q,mode,count)
+    let members=for key in 0..31 with total=0
+        ipq_ref_member(q,key,total)
+    let size=ipq_eq(members,count)+ipq_eq(ipq_size(q),count)+ipq_eq(ipq_mode(q),mode)
+    if count>0
+        let key=ipq_ref_best(mode)
+        ipq_eq(ipq_peek(q),key)+ipq_eq(ipq_peek_priority(q),get(1088+key))
+    else
+        ipq_eq(ipq_ref_best(mode),-1)
+
+fn ipq_ref_clear(dummy)
+    for key in 0..31 with done=0
+        put(1024+key,0)
+
+fn ipq_ref_change(q,mode,i,count)
+    let key=i%31
+    let present=get(1024+key)
+    if i%101==0
+        let cleared=ipq_eq(ipq_clear(q),0)+ipq_ref_clear(i)
+        0
+    else
+        if i%7==0 && count>0
+            let best=ipq_ref_best(mode)
+            let result=ipq_eq(ipq_pop(q),best)
+            let removed=put(1024+best,0)
+            count-1
+        else
+            if i%5==0
+                let removed=ipq_eq(ipq_remove(q,key),present)
+                let empty=put(1024+key,0)
+                count-present
+            else
+                let priority=ipq_ref_priority(i)
+                let inserted=ipq_eq(ipq_set(q,key,priority),1-present)
+                let seen=put(1024+key,1)
+                let value=put(1088+key,priority)
+                count+1-present
+
+// Independently seeded Park-Miller stream. Product < 1.04e14;
+// all keys/priorities and the reference state remain within fixed bounds.
+fn ipq_ref_step(q,mode,size)
+    let sample=put(1120,get(1120)*48271%2147483647)
+    let next=ipq_ref_change(q,mode,sample,size)
+    let checked=ipq_ref_check(q,mode,next)
+    next
+
+fn ipq_ref_group(q,mode,count)
+    for step in 0..256 with size=count
+        ipq_ref_step(q,mode,size)
+
+fn ipq_mixed(mode)
+    let q=ipq_init(0,31,mode)
+    let cleared=ipq_ref_clear(0)
+    let seed=put(1120,104729+mode*130363)
+    for group in 0..16 with count=0
+        ipq_ref_group(q,mode,count)
+
+// Two modes, disjoint adjacent regions, stable equal-key tie selection,
+// key updates at capacity, arbitrary removal in each and clear isolation.
+fn ipq_adjacent(dummy)
+    let initial=put(99,77)
+    let a=ipq_init(100,4,0)
+    let b=ipq_init(a+ipq_words(4),4,1)
+    let final=put(b+ipq_words(4),88)
+    let hi=9223372036854775807
+    let lo=-9223372036854775808
+    let ties=ipq_eq(ipq_set(a,3,hi),1)+ipq_eq(ipq_set(a,1,hi),1)+ipq_eq(ipq_peek(a),1)
+    let fill=ipq_eq(ipq_set(a,0,lo),1)+ipq_eq(ipq_set(a,2,lo),1)+ipq_eq(ipq_size(a),4)+ipq_eq(ipq_peek(a),0)
+    let max=ipq_eq(ipq_set(b,3,hi),1)+ipq_eq(ipq_set(b,1,hi),1)+ipq_eq(ipq_set(b,0,lo),1)+ipq_eq(ipq_set(b,2,lo),1)+ipq_eq(ipq_peek(b),1)
+    let update=ipq_eq(ipq_set(a,3,lo),0)+ipq_eq(ipq_set(a,0,hi),0)+ipq_eq(ipq_peek(a),2)+ipq_eq(ipq_size(a),4)
+    let remove=ipq_eq(ipq_remove(a,1),1)+ipq_eq(ipq_remove(a,1),0)+ipq_eq(ipq_has(a,1),0)+ipq_eq(ipq_pop(a),2)+ipq_eq(ipq_peek(a),3)+ipq_eq(ipq_peek_priority(a),lo)
+    let reset=ipq_eq(ipq_clear(a),0)+ipq_eq(ipq_size(a),0)+ipq_eq(ipq_has(a,3),0)+ipq_eq(ipq_set(a,1,hi),1)
+    let bupdate=ipq_eq(ipq_set(b,1,lo),0)+ipq_eq(ipq_peek(b),3)+ipq_eq(ipq_set(b,0,hi),0)+ipq_eq(ipq_peek(b),0)+ipq_eq(ipq_pop(b),0)+ipq_eq(ipq_peek(b),3)
+    let same=ipq_eq(ipq_set(b,3,hi),0)+ipq_eq(ipq_size(b),3)+ipq_eq(ipq_remove(b,2),1)+ipq_eq(ipq_priority(b,1),lo)
+    ipq_eq(ipq_peek(a),1)+ipq_eq(get(99),77)+ipq_eq(get(b+ipq_words(4)),88)
+
+fn ipq_limit(dummy)
+    let before=put(0,99)
+    let q=ipq_init(1,21844,0)
+    let header=ipq_eq(ipq_words(21844),65535)+ipq_eq(ipq_capacity(q),21844)
+    let filled=for key in 0..21844 with done=0
+        ipq_eq(ipq_set(q,key,0),1)
+    let full=ipq_eq(ipq_size(q),21844)+ipq_eq(ipq_peek(q),0)+ipq_eq(get(65535),21843)+ipq_eq(get(0),99)
+    let changed=ipq_eq(ipq_set(q,21843,-9223372036854775808),0)+ipq_eq(ipq_peek(q),21843)+ipq_eq(ipq_pop(q),21843)+ipq_eq(ipq_size(q),21843)
+    let returned=ipq_eq(ipq_set(q,21843,9223372036854775807),1)+ipq_eq(ipq_remove(q,10922),1)+ipq_eq(ipq_has(q,10922),0)+ipq_eq(ipq_set(q,10922,0),1)+ipq_eq(ipq_size(q),21844)
+    let checked=for key in 0..21843 with done=0
+        ipq_eq(ipq_pop(q),key)
+    let last=ipq_eq(ipq_pop(q),21843)+ipq_eq(ipq_size(q),0)+ipq_eq(ipq_clear(q),0)+ipq_eq(get(0),99)
+    let guard=put(65529,77)
+    let single=ipq_init(65530,1,1)
+    let one=ipq_eq(ipq_set(single,0,-9223372036854775808),1)+ipq_eq(ipq_set(single,0,9223372036854775807),0)+ipq_eq(ipq_peek_priority(single),9223372036854775807)+ipq_eq(get(65535),0)+ipq_eq(ipq_pop(single),0)+ipq_eq(ipq_size(single),0)
+    ipq_eq(get(65529),77)
+
+fn main(n)
+    let both=ipq_adjacent(0)
+    let minimum=ipq_mixed(0)
+    let maximum=ipq_mixed(1)
+    let boundary=ipq_limit(0)
+    write_lf(write_bytes(0,"Indexed queue checks passed"))
