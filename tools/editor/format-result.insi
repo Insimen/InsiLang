@@ -1,0 +1,89 @@
+// Trusted host record: mode LF, raw JSON-RPC id LF, then:
+// format: decimal original byte length LF, original + canonical bytes;
+// same: original bytes only (host compared exact before/after);
+// refuse: no bytes. This worker does not invoke the compiler or format
+// source. It validates framing, UTF-8, UTF-16 EOF and exact escaped size.
+fn ef_error(id: [byte])
+    let a = ed_response(0,id)
+    let b = write_int(ed_key(write_byte(ed_next_key(a,"error"),123),"code"),-32602)
+    let c = write_json_string(ed_next_key(b,"message"),"Formatting refused or exceeds local limit.")
+    write_bytes(c,"}}")
+
+fn ef_empty(id: [byte])
+    write_bytes(ed_next_key(ed_response(0,id),"result"),"[]}")
+
+fn ef_digits(n)
+    1+(n>=10)+(n>=100)+(n>=1000)+(n>=10000)
+
+fn ef_size_byte(c,count)
+    count+1+5*(c<32)+(c==34)+(c==92)
+
+fn ef_size(data: [byte])
+    for i in 0..len(data) with count = 0
+        ef_size_byte(at(data,i),count)
+
+fn ef_position(index,line,col)
+    let a = write_int(ed_key(write_byte(index,123),"line"),line)
+    write_byte(write_int(ed_next_key(a,"character"),col),125)
+
+fn ef_edit(id: [byte], canonical: [byte], line, col)
+    // The fixed JSON envelope (except the raw id, two EOF decimal
+    // fields and escaped source contents) occupies exactly 121 bytes.
+    if 121+len(id)+ef_digits(line)+ef_digits(col)+ef_size(canonical)>49152
+        ef_error(id)
+    else
+        let a = write_byte(write_byte(ed_next_key(ed_response(0,id),"result"),91),123)
+        let b = write_byte(ed_key(a,"range"),123)
+        let c = ef_position(ed_key(b,"start"),0,0)
+        let d = write_byte(ef_position(ed_next_key(c,"end"),line,col),125)
+        let e = write_json_string(ed_next_key(d,"newText"),canonical)
+        write_bytes(e,"}]}")
+
+fn ef_result(id: [byte], original: [byte], canonical: [byte])
+    let eof = lsp_utf16_position(original,len(original))
+    if (eof<0)+(utf8_valid(canonical)==0)
+        ef_error(id)
+    else
+        if same8(original,canonical,0)
+            ef_empty(id)
+        else
+            ef_edit(id,canonical,lsp_position_line(eof),lsp_position_column(eof))
+
+fn ef_host_data(record: [byte], id: [byte], start)
+    let count_end = ed_line(record,start)
+    let count = ed_number(start,count_end,32768)
+    let first = count_end+1
+    if count>len(record)-first
+        fail "Invalid formatting host record."
+    else
+        ef_result(id,slice(record,first,count),slice(record,first+count,len(record)-first-count))
+
+fn main(n)
+    let record = bytes(0,n)
+    let mode_end = ed_line(record,0)
+    let mode = same8(bytes(0,mode_end),"format",0)+2*same8(bytes(0,mode_end),"same",0)+3*same8(bytes(0,mode_end),"refuse",0)
+    let id_first = mode_end+1
+    let id_end = ed_line(record,id_first)
+    let node = json_parse(id_first,id_end-id_first,0,16)
+    let start = id_end+1
+    if (mode==0)+(ed_id(node)==0)+(len(json_raw(node))!=id_end-id_first)+(n>65536)
+        fail "Invalid formatting host record."
+    else
+        let id = json_raw(node)
+        if mode==1
+            ef_host_data(record,id,start)
+        else
+            if mode==2
+                if n-start>32768
+                    fail "Invalid formatting host record."
+                else
+                    let original = bytes(start,n-start)
+                    if lsp_utf16_position(original,len(original))<0
+                        ef_error(id)
+                    else
+                        ef_empty(id)
+            else
+                if start!=n
+                    fail "Invalid formatting host record."
+                else
+                    ef_error(id)
