@@ -1,0 +1,43 @@
+// Standalone read-only plan worker; exact frame of four LE-u16 length views.
+fn bplan_emit(graph: [byte],mask,count,i,out)
+    if impact_contains(mask,impact_bit(i))
+        write_lf(write_bytes(out,bplan_module_name(graph,count,i)))
+    else
+        out
+
+fn bplan_output(graph: [byte],mask)
+    let first=write_lf(write_int(0,mask))
+    if mask<=0
+        first
+    else
+        let count=bplan_count(graph)
+        for i in 0..count with out=first
+            bplan_emit(graph,mask,count,i,out)
+
+fn bplan_frame(data: [byte],a,b,c,d)
+    let old=slice(data,8,a)
+    let newer=slice(data,8+a,b)
+    let old_graph=slice(data,8+a+b,c)
+    let new_graph=slice(data,8+a+b+c,d)
+    let guard_a=put(0,1234567)
+    let guard_b=put(65535,9876543)
+    let result=package_build_plan(old,newer,old_graph,new_graph)
+    let again=package_build_plan(old,newer,old_graph,new_graph)
+    if result!=again || get(0)!=guard_a || get(65535)!=guard_b
+        fail "Package build plan state changed."
+    else
+        bplan_output(new_graph,result)
+
+fn main(n)
+    if n<8 || n>20488
+        fail "Invalid package build plan frame."
+    else
+        let data=bytes(0,n)
+        let a=read_u16_le(data,0)
+        let b=read_u16_le(data,2)
+        let c=read_u16_le(data,4)
+        let d=read_u16_le(data,6)
+        if a+b+c+d!=n-8 || a>8192 || b>8192 || c>2048 || d>2048
+            fail "Invalid package build plan frame."
+        else
+            bplan_frame(data,a,b,c,d)

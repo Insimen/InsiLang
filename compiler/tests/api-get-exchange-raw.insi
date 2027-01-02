@@ -1,0 +1,35 @@
+// Full 65,536-byte existing synthetic fixture contains immutable policy,
+// context, request and completion observations at known offsets. The
+// preceding eight ASCII request bytes are a positive synthetic ID,
+// not a real authority or host observation.
+fn agel_raw_report(index,meta)
+    if get(0)!=1234567 || get(32768)!=-9223372036854775808 || get(65535)!=9876543 || http_api_exchange_state(100)!=2 || get(124)!=0 || get(635)!=0
+        fail "Raw exchange guards changed."
+    else
+        let a=write_byte(write_int(index,meta),124)
+        let b=write_byte(write_int(a,http_api_frame_status(meta)),124)
+        let c=write_byte(write_int(b,http_api_frame_wire(meta)),124)
+        let d=write_byte(write_int(c,http_api_frame_body(meta)),124)
+        write_lf(write_int(d,http_api_frame_length(meta)))
+
+fn agel_raw_run(data: [byte],policy: [byte],authority: [byte],target: [byte],context: [byte],request: [byte],delivery: [byte])
+    let id=read_i64_be(delivery,0)
+    let a=put(0,1234567)
+    let b=put(32768,-9223372036854775808)
+    let c=put(65535,9876543)
+    let init=http_api_exchange_init(100,71,19)
+    let claim=http_api_exchange_claim(100,id,policy,authority,target,context,request)
+    if init!=1 || claim!=93
+        fail "Raw exchange claim failed."
+    else
+        let meta=http_api_exchange_complete(100,policy,authority,target,context,request,delivery,data)
+        let index=for i in 0..256 with out=0
+            write_byte(out,90)
+        agel_raw_report(index,meta)
+
+fn main(n)
+    if n!=65536
+        fail "Invalid raw exchange fixture size."
+    else
+        let data=bytes(0,n)
+        agel_raw_run(data,slice(data,42,72),slice(data,114,12),slice(data,126,11),slice(data,137,56),slice(data,193,93),slice(data,278,64))

@@ -154,3 +154,63 @@ while IFS='|' read -r kind count input expected extra; do
 done < "$root/stdlib/package/fixtures/graph-receipt.cases"
 [[ $cases == 38 && $last == 2 && $refused == 55 ]]
 printf '%s\n' "Advisory exact selection receipt: $cases oracle cases, $last last-byte cases, $refused invalid calls passed."
+
+# Advisory incremental planning: independent inert corpus plus real local
+# graph-worker records and lock receipts, without executing package code.
+cat "$root/stdlib/native/io.insi" "$root/stdlib/native/binary.insi" "$root/stdlib/package/lock-diff.insi" "$root/stdlib/package/impact.insi" "$root/stdlib/package/build-plan.insi" "$root/stdlib/package/build-plan-test.insi" | "${compiler[@]}" > "$work/build-plan-check"
+chmod 700 "$work/build-plan-check"
+command=("$work/build-plan-check")
+if [[ -n $runner ]]; then command=("$runner" "$work/build-plan-check"); fi
+cases=0 refused=0
+while IFS='|' read -r kind count input expected extra; do
+    [[ -z $extra && $count == 1 ]]
+    printf '%s' "$input" | "${decoder[@]}" > "$work/input"
+    printf '%s' "$expected" | "${decoder[@]}" > "$work/expected"
+    status=0
+    "${command[@]}" < "$work/input" > "$work/actual" 2> "$work/stderr" || status=$?
+    case "$kind" in
+        reject)
+            [[ $status == 2 && ! -s $work/actual ]]
+            cmp "$work/stderr" "$work/expected"
+            refused=$((refused+1))
+            ;;
+        cases)
+            [[ $status == 0 && ! -s $work/stderr ]]
+            cmp "$work/actual" "$work/expected"
+            cases=$((cases+1))
+            ;;
+        *) exit 2;;
+    esac
+done < "$root/stdlib/package/fixtures/build-plan.cases"
+[[ $cases == 110 && $refused == 55 ]]
+# Real builder dry lock receipts, two synthetic local snapshots. The
+# graph worker is exactly the existing planner plus its report adapter.
+cp -R "$root/examples/modules/package" "$work/build-plan-old"
+cp -R "$work/build-plan-old" "$work/build-plan-new"
+sed 's/+ 42/+ 43/' "$work/build-plan-old/number.insi" > "$work/build-plan-new/number.insi"
+"$root/compiler/modules/build" --package "$work/build-plan-old/insi.package" --write-lock -o "$work/build-plan-old.lock"
+"$root/compiler/modules/build" --package "$work/build-plan-new/insi.package" --write-lock -o "$work/build-plan-new.lock"
+sed 's/^fn main(n)$/fn graph_plan(n)/' "$root/compiler/modules/graph.insi" > "$work/build-plan-graph-helpers"
+cat "$root/stdlib/native/io.insi" "$work/build-plan-graph-helpers" "$root/tools/dependencies/graph.insi" | "${compiler[@]}" > "$work/build-plan-graph"
+chmod 700 "$work/build-plan-graph"
+graph=("$work/build-plan-graph")
+if [[ -n $runner ]]; then graph=("$runner" "$work/build-plan-graph"); fi
+for snapshot in old new; do
+    cat "$work/build-plan-$snapshot/number.insi" "$work/build-plan-$snapshot/app.insi" | "${graph[@]}" > "$work/build-plan-$snapshot.graph"
+    cmp "$work/build-plan-$snapshot.graph" <(printf '2\n0\n1\nnumber 0\napp 1\n')
+done
+build_plan_frame() {
+    local file size
+    for file in "$@"; do
+        size=$(wc -c < "$file")
+        printf '%b%b' "\\$(printf '%03o' "$((size%256))")" "\\$(printf '%03o' "$((size/256))")"
+    done
+    cat "$@"
+}
+build_plan_frame "$work/build-plan-old.lock" "$work/build-plan-old.lock" "$work/build-plan-old.graph" "$work/build-plan-old.graph" | "${command[@]}" > "$work/actual" 2> "$work/stderr"
+[[ ! -s $work/stderr ]]
+cmp "$work/actual" <(printf '0\n')
+build_plan_frame "$work/build-plan-old.lock" "$work/build-plan-new.lock" "$work/build-plan-old.graph" "$work/build-plan-new.graph" | "${command[@]}" > "$work/actual" 2> "$work/stderr"
+[[ ! -s $work/stderr ]]
+cmp "$work/actual" <(printf '3\nnumber\napp\n')
+printf '%s\n' "Advisory build plan: $cases independent reference cases, $refused exact refusals and two real builder/graph-worker snapshot comparisons passed."

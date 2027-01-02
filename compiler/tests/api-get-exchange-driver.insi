@@ -1,0 +1,98 @@
+// Independent inert transcripts. u16 count, then opcode, base and ID
+// (signed i64 BE), seven u32 BE view widths, and concatenated views.
+fn agel_width(data: [byte],pos,index)
+    read_u32_be(data,pos+17+4*index)
+
+fn agel_offset(data: [byte],pos,index)
+    for i in 0..index with start=pos+45
+        start+agel_width(data,pos,i)
+
+fn agel_claim(data: [byte],pos,base,id)
+    let p=agel_offset(data,pos,0)
+    let a=agel_offset(data,pos,1)
+    let t=agel_offset(data,pos,2)
+    let c=agel_offset(data,pos,3)
+    let w=agel_offset(data,pos,4)
+    http_api_exchange_claim(base,id,slice(data,p,a-p),slice(data,a,t-a),slice(data,t,c-t),slice(data,c,w-c),slice(data,w,agel_width(data,pos,4)))
+
+fn agel_complete(data: [byte],pos,base)
+    let p=agel_offset(data,pos,0)
+    let a=agel_offset(data,pos,1)
+    let t=agel_offset(data,pos,2)
+    let c=agel_offset(data,pos,3)
+    let w=agel_offset(data,pos,4)
+    let d=agel_offset(data,pos,5)
+    let r=agel_offset(data,pos,6)
+    http_api_exchange_complete(base,slice(data,p,a-p),slice(data,a,t-a),slice(data,t,c-t),slice(data,c,w-c),slice(data,w,d-w),slice(data,d,r-d),slice(data,r,agel_width(data,pos,6)))
+
+fn agel_dispatch(data: [byte],pos,code,base,id)
+    if code==0
+        if agel_width(data,pos,5)!=8
+            fail "Malformed exchange init."
+        else
+            http_api_exchange_init(base,id,read_i64_be(data,agel_offset(data,pos,5)))
+    else
+        if code==1
+            agel_claim(data,pos,base,id)
+        else
+            if code==2
+                agel_complete(data,pos,base)
+            else
+                if code==3
+                    http_api_exchange_cancel(base,id)
+                else
+                    if code==4
+                        http_api_exchange_state(base)
+                    else
+                        if code==5
+                            http_api_exchange_highwater(base)
+                        else
+                            if code==6
+                                http_api_exchange_result(base)
+                            else
+                                if code==7
+                                    if base<0 || base>65535 || base==60000
+                                        fail "Bad fixture scratch index."
+                                    else
+                                        get(base)
+                                else
+                                    if code==8
+                                        if base<0 || base>65535 || base==60000
+                                            fail "Bad fixture scratch index."
+                                        else
+                                            put(base,id)
+                                    else
+                                        if code==9
+                                            http_api_exchange_words(id)
+                                        else
+                                            fail "Unknown exchange command."
+
+fn agel_step(data: [byte],out)
+    let pos=get(60000)
+    if pos>len(data)-45
+        fail "Truncated exchange command."
+    else
+        let next=agel_offset(data,pos,7)
+        if next>len(data)
+            fail "Truncated exchange command views."
+        else
+            let result=agel_dispatch(data,pos,at(data,pos),read_i64_be(data,pos+1),read_i64_be(data,pos+9))
+            let saved=put(60000,next)
+            write_lf(write_int(out,result))
+
+fn main(n)
+    if n<2
+        fail "Missing exchange transcript."
+    else
+        let data=bytes(0,n)
+        let count=read_u16_be(data,0)
+        if count<1 || count>1024
+            fail "Invalid exchange transcript count."
+        else
+            let cursor=put(60000,2)
+            let out=for i in 0..count with index=0
+                agel_step(data,index)
+            if get(60000)!=n
+                fail "Trailing exchange transcript."
+            else
+                out

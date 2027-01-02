@@ -15,7 +15,9 @@ compares the complete supplied GET wire with those fields. Neither is
 transport authorization or a grant issuer. The optional [exact final GET
 response admission](api-get-response-admission.md) binds whole supplied
 response bytes to that request's bounded context and completion
-observation, with no claim of authenticated transport. The [HTTPS
+observation, with no claim of authenticated transport. The optional
+[one-shot GET exchange ledger](api-get-exchange.md) records a host-owned
+serial claim/completion lifecycle without performing transport. The [HTTPS
 example](../../examples/service/README.md) combines those helpers with a persistent
 transactional document store.
 
