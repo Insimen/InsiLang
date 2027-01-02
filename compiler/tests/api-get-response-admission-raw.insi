@@ -1,0 +1,47 @@
+// A full 65,536-byte raw response, with independent synthetic descriptors
+// stored inside its arbitrary binary body to exercise overlapping views.
+// NEVER derive actual trusted observations or a grant from a reply.
+fn aga_raw_policy(policy: [byte])
+    (read_i64_be(policy,0)==1)*(read_i64_be(policy,8)==71)*(read_i64_be(policy,16)==19)*(read_i64_be(policy,24)==1)*(read_i64_be(policy,32)==10)*(read_i64_be(policy,40)==30)*(read_i64_be(policy,48)==4096)*(read_i64_be(policy,56)==65536)*(read_i64_be(policy,64)==0)
+
+fn aga_raw_context(context: [byte])
+    let cap=read_i64_be(context,48)
+    (read_i64_be(context,0)==1)*(read_i64_be(context,8)==71)*(read_i64_be(context,16)==19)*(read_i64_be(context,24)==1)*(read_i64_be(context,32)==15)*(read_i64_be(context,40)==0)*((cap==65535)+(cap==65536))
+
+fn aga_raw_observation(observation: [byte])
+    (read_i64_be(observation,0)==1)*(read_i64_be(observation,8)==71)*(read_i64_be(observation,16)==19)*(read_i64_be(observation,24)==1)*(read_i64_be(observation,32)==16)*(read_i64_be(observation,40)==65536)*(read_i64_be(observation,48)==1)
+
+fn aga_raw_guard(base)
+    let a=put(0,1234567)
+    let b=put(32768,-9223372036854775808)
+    let c=put(65535,9876543)
+    for i in 0..base with out=0
+        write_byte(out,90)
+
+fn aga_raw_report(index,meta)
+    if get(0)!=1234567 || get(32768)!=-9223372036854775808 || get(65535)!=9876543
+        fail "Raw GET response admission scratch changed."
+    else
+        let a=write_byte(write_int(index,meta),124)
+        let b=write_byte(write_int(a,http_api_frame_status(meta)),124)
+        let c=write_byte(write_int(b,http_api_frame_wire(meta)),124)
+        let d=write_byte(write_int(c,http_api_frame_body(meta)),124)
+        write_lf(write_int(d,http_api_frame_length(meta)))
+
+fn main(n)
+    if n!=65536
+        fail "Invalid raw GET response fixture size."
+    else
+        let data=bytes(0,n)
+        let policy=slice(data,42,72)
+        let authority=slice(data,114,12)
+        let target=slice(data,126,11)
+        let context=slice(data,137,56)
+        let request=slice(data,193,93)
+        let observation=slice(data,286,56)
+        if aga_raw_policy(policy)*text_is(authority,"unit.invalid")*text_is(target,"/books?id=7")*aga_raw_context(context)*aga_raw_observation(observation)==0
+            fail "Invalid raw GET response fixture descriptors."
+        else
+            let guard=aga_raw_guard(256)
+            let meta=http_api_get_response_admit(policy,authority,target,context,request,observation,data)
+            aga_raw_report(guard,meta)

@@ -2,7 +2,7 @@
 
 Every scheduler, task group, result mailbox, timer, readiness-selector,
 cooperative-message-channel and mixed-readiness test program is InsiLang source.
-These eight fixture files contain only synthetic
+These nine fixture files contain only synthetic
 binary operation inputs and the independently calculated expected output bytes.
 They preserve the complete deterministic reference-model corpus.
 
@@ -25,7 +25,8 @@ run before transcript replay.
 | Readiness selector | 22,277 | 26 |
 | Cooperative message channel | 2,596 | 4 |
 | Mixed readiness selector | 2,291 | 4 |
-| Total | 130,085 | 170 |
+| Cooperative wait bridge | 9,591 | 10 |
+| Total | 139,676 | 180 |
 
 The data includes the existing invalid handle, stale token, bounds, saturation,
 signed integer extrema, cancellation, fairness, and reuse checks. The fixed
