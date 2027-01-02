@@ -1,0 +1,45 @@
+// Graph/order/width counts, LE i64 arrays, two LE u16 lengths,
+// then catalog, exact proposed LF key list and edge-constraint bytes.
+fn pgk_fixture(data: [byte],count,orders,width_count,offset)
+    let dependencies=for i in 0..count
+        read_i64_le(data,3+8*i)
+    let order=for i in 0..orders
+        read_i64_le(data,3+8*(count+i))
+    let widths=for i in 0..width_count
+        read_i64_le(data,3+8*(count+orders+i))
+    let size=read_u16_le(data,offset)
+    let proposed_size=read_u16_le(data,offset+2)
+    let left=len(data)-offset-4
+    if size>left || proposed_size>left-size
+        fail "Invalid graph drift fixture."
+    else
+        let catalog=slice(data,offset+4,size)
+        let proposed=slice(data,offset+4+size,proposed_size)
+        let clauses=slice(data,offset+4+size+proposed_size,left-size-proposed_size)
+        let a=put(0,1234567)
+        let b=put(65535,9876543)
+        let mask=package_graph_selection_drift(catalog,widths,dependencies,order,clauses,proposed)
+        if get(0)!=a || get(65535)!=b
+            fail "Graph drift state changed."
+        else
+            write_lf(write_int(0,mask))
+
+fn main(n)
+    if n<7
+        fail "Invalid graph drift fixture."
+    else
+        let data=bytes(0,n)
+        let count=at(data,0)
+        let orders=at(data,1)
+        let widths=at(data,2)
+        let offset=3+8*(count+orders+widths)
+        if count>17 || orders>17 || widths>17 || offset>n-4
+            fail "Invalid graph drift fixture."
+        else
+            if count==0 || orders==0
+                fail "Expected one to sixteen package modules and a complete order."
+            else
+                if widths==0
+                    fail "Invalid package selection plan."
+                else
+                    pgk_fixture(data,count,orders,widths,offset)

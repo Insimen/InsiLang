@@ -1,0 +1,63 @@
+fn iset_eq(actual,expected)
+    if actual!=expected
+        fail "Interval set result mismatch."
+    else
+        0
+
+fn iset_test_adjacent(base)
+    let before=put(base-1,77)
+    let a=iset_init(base,4)
+    let b=iset_init(a+iset_words(4),2)
+    let after=put(b+iset_words(2),88)
+    let first=iset_eq(iset_add(a,5,9),1)+iset_eq(iset_add(a,-5,-1),1)+iset_eq(iset_add(a,0,2),1)+iset_eq(iset_add(a,12,15),1)
+    let other=iset_eq(iset_add(b,10,20),1)
+    let snap=for i in 0..iset_words(4) with done=0
+        put(400+i,get(a+i))
+    let unchanged=iset_eq(iset_add(a,6,7),0)+iset_eq(iset_add(a,20,21),-1)+iset_eq(iset_remove(a,6,7),-1)+iset_eq(iset_remove(a,3,4),0)
+    let stable=for i in 0..iset_words(4) with done=0
+        iset_eq(get(a+i),get(400+i))
+    let bridge=iset_eq(iset_add(a,-1,5),1)+iset_eq(iset_size(a),2)+iset_eq(iset_start(a,0),-5)+iset_eq(iset_end(a,0),9)
+    let split=iset_eq(iset_remove(a,-2,7),1)+iset_eq(iset_size(a),3)+iset_eq(iset_start(a,0),-5)+iset_eq(iset_end(a,0),-2)+iset_eq(iset_start(a,1),7)+iset_eq(iset_end(a,1),9)
+    let query=iset_eq(iset_contains(a,-2),0)+iset_eq(iset_contains(a,7),1)+iset_eq(iset_covers(a,7,9),1)+iset_eq(iset_covers(a,-3,8),0)+iset_eq(iset_overlap(a,9,12),0)+iset_eq(iset_overlap(a,8,13),1)
+    let cut=iset_eq(iset_remove(a,-8,13),1)+iset_eq(iset_size(a),1)+iset_eq(iset_start(a,0),13)+iset_eq(iset_end(a,0),15)
+    let reset=iset_eq(iset_clear(a),0)+iset_eq(iset_size(a),0)+iset_eq(iset_size(b),1)+iset_eq(iset_covers(b,10,20),1)
+    iset_eq(get(base-1),77)+iset_eq(get(b+iset_words(2)),88)
+
+fn iset_test_extrema(dummy)
+    let s=iset_init(200,4)
+    let one=iset_eq(iset_add(s,-9223372036854775808,-9223372036854775807),1)+iset_eq(iset_add(s,9223372036854775806,9223372036854775807),1)
+    let joined=iset_eq(iset_add(s,-9223372036854775807,9223372036854775806),1)+iset_eq(iset_size(s),1)+iset_eq(iset_start(s,0),-9223372036854775808)+iset_eq(iset_end(s,0),9223372036854775807)
+    let query=iset_eq(iset_contains(s,-9223372036854775808),1)+iset_eq(iset_contains(s,9223372036854775806),1)+iset_eq(iset_contains(s,9223372036854775807),0)
+    let split=iset_eq(iset_remove(s,0,1),1)+iset_eq(iset_size(s),2)+iset_eq(iset_end(s,0),0)+iset_eq(iset_start(s,1),1)
+    iset_eq(iset_covers(s,-9223372036854775808,0),1)+iset_eq(iset_overlap(s,0,1),0)+iset_eq(iset_covers(s,1,9223372036854775807),1)
+
+fn iset_test_pair(s,index)
+    let slot=s+2+2*index
+    let lo=put(slot,4*index)
+    put(slot+1,4*index+3)
+
+fn iset_test_capacity(dummy)
+    let before=put(65531,99)
+    let edge=iset_init(65532,1)
+    let one=iset_eq(iset_add(edge,-1,1),1)+iset_eq(iset_start(edge,0),-1)+iset_eq(get(65535),1)+iset_eq(get(65531),99)
+    let s=iset_init(0,32767)
+    let initialized=for i in 0..32767 with done=0
+        iset_test_pair(s,i)
+    let count=put(s+1,32767)
+    let actual=iset_eq(iset_words(32767),65536)+iset_eq(iset_capacity(s),32767)+iset_eq(iset_size(s),32767)+iset_eq(get(65535),131067)
+    let refusal=iset_eq(iset_add(s,-2,-1),-1)+iset_eq(iset_remove(s,1,2),-1)+iset_eq(iset_size(s),32767)
+    let exact=for i in 0..32767 with done=0
+        iset_eq(iset_start(s,i),4*i)+iset_eq(iset_end(s,i),4*i+3)
+    let merged=iset_eq(iset_add(s,3,4),1)+iset_eq(iset_size(s),32766)+iset_eq(iset_start(s,0),0)+iset_eq(iset_end(s,0),7)+iset_eq(iset_start(s,32765),131064)
+    let shifted_left=for i in 1..32766 with done=0
+        iset_eq(iset_start(s,i),4*(i+1))+iset_eq(iset_end(s,i),4*(i+1)+3)
+    let split=iset_eq(iset_remove(s,1,2),1)+iset_eq(iset_size(s),32767)+iset_eq(iset_end(s,0),1)+iset_eq(iset_start(s,1),2)+iset_eq(iset_end(s,1),7)
+    let shifted_right=for i in 2..32767 with done=0
+        iset_eq(iset_start(s,i),4*i)+iset_eq(iset_end(s,i),4*i+3)
+    iset_eq(iset_clear(s),0)+iset_eq(iset_size(s),0)+iset_eq(iset_contains(s,131064),0)
+
+fn main(n)
+    let adjacent=iset_test_adjacent(100)
+    let extrema=iset_test_extrema(0)
+    let capacity=iset_test_capacity(0)
+    write_lf(write_bytes(0,"Interval set checks passed"))

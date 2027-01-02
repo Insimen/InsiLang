@@ -37,7 +37,7 @@ replay() {
         if [[ $kind == reject ]]; then
             # The strict selector/plan fixtures record exact refusal stderr;
             # legacy fixtures keep their original empty-stdout contract.
-            if [[ $suite == select-unique || $suite == select-intersection || $suite == selection-plan || $suite == graph-select || $suite == graph-domains || $suite == graph-resolve ]]; then
+            if [[ $suite == select-unique || $suite == select-intersection || $suite == selection-plan || $suite == graph-select || $suite == graph-domains || $suite == graph-resolve || $suite == graph-drift ]]; then
                 if [[ $status != 2 || -s $work/actual ]] || ! cmp -s "$work/stderr" "$work/expected"; then
                     printf '%s\n' "$suite: invalid fixture $line failed exact refusal check (status $status)" >&2
                     return 1
@@ -54,7 +54,7 @@ replay() {
             fi
             refused=$((refused + 1))
         else
-            if [[ $status -ne 0 || ( ( $suite == select-unique || $suite == select-intersection || $suite == selection-plan || $suite == graph-select || $suite == graph-domains || $suite == graph-resolve ) && -s $work/stderr ) ]] || ! cmp -s "$work/actual" "$work/expected"; then
+            if [[ $status -ne 0 || ( ( $suite == select-unique || $suite == select-intersection || $suite == selection-plan || $suite == graph-select || $suite == graph-domains || $suite == graph-resolve || $suite == graph-drift ) && -s $work/stderr ) ]] || ! cmp -s "$work/actual" "$work/expected"; then
                 printf '%s\n' "$suite: fixture $line does not match reference bytes (status $status)" >&2
                 return 1
             fi
@@ -112,3 +112,45 @@ replay graph-domains "$work/graph-domains-check" 'Graph candidate domain diagnos
 cat "$root/stdlib/native/io.insi" "$root/stdlib/native/binary.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/impact.insi" "$root/stdlib/package/selection-plan.insi" "$root/stdlib/package/graph-select.insi" "$root/stdlib/package/graph-domains.insi" "$root/stdlib/package/graph-resolve.insi" "$root/stdlib/package/graph-resolve-test.insi" | "${compiler[@]}" > "$work/graph-resolve-check"
 chmod 700 "$work/graph-resolve-check"
 replay graph-resolve "$work/graph-resolve-check" 'Fixed graph exact key resolution' 16 0 27
+
+cat "$root/stdlib/native/io.insi" "$root/stdlib/native/binary.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/impact.insi" "$root/stdlib/package/selection-plan.insi" "$root/stdlib/package/graph-select.insi" "$root/stdlib/package/graph-domains.insi" "$root/stdlib/package/graph-resolve.insi" "$root/stdlib/package/graph-drift.insi" "$root/stdlib/package/graph-drift-test.insi" | "${compiler[@]}" > "$work/graph-drift-check"
+chmod 700 "$work/graph-drift-check"
+replay graph-drift "$work/graph-drift-check" 'Canonical exact selection drift' 54 0 40
+
+# Advisory exact-key/digest receipt. Keep the existing replay suites
+# unchanged; the two compact last-byte cases reconstruct the zero prefix.
+cat "$root/stdlib/native/io.insi" "$root/stdlib/native/binary.insi" "$root/stdlib/package/semver.insi" "$root/stdlib/package/constraint.insi" "$root/stdlib/package/impact.insi" "$root/stdlib/package/selection-plan.insi" "$root/stdlib/package/graph-select.insi" "$root/stdlib/package/graph-domains.insi" "$root/stdlib/package/graph-resolve.insi" "$root/stdlib/package/graph-receipt.insi" "$root/stdlib/package/graph-receipt-test.insi" | "${compiler[@]}" > "$work/graph-receipt-check"
+chmod 700 "$work/graph-receipt-check"
+command=("$work/graph-receipt-check")
+if [[ -n $runner ]]; then command=("$runner" "$work/graph-receipt-check"); fi
+cases=0 last=0 refused=0
+while IFS='|' read -r kind count input expected extra; do
+    [[ -z $extra && $count == 1 ]]
+    printf '%s' "$input" | "${decoder[@]}" > "$work/input"
+    printf '%s' "$expected" | "${decoder[@]}" > "$work/expected"
+    status=0
+    "${command[@]}" < "$work/input" > "$work/actual" 2> "$work/stderr" || status=$?
+    case "$kind" in
+        reject)
+            [[ $status == 2 && ! -s $work/actual ]]
+            cmp "$work/expected" "$work/stderr"
+            refused=$((refused+1))
+            ;;
+        cases)
+            [[ $status == 0 && ! -s $work/stderr ]]
+            cmp "$work/expected" "$work/actual"
+            cases=$((cases+1))
+            ;;
+        last)
+            [[ $status == 0 && ! -s $work/stderr ]]
+            size=$(wc -c < "$work/expected")
+            [[ $size -ge 1 && $size -le 3105 ]]
+            { head -c "$((1048576-size))" /dev/zero; cat "$work/expected"; } > "$work/full-expected"
+            cmp "$work/full-expected" "$work/actual"
+            last=$((last+1))
+            ;;
+        *) exit 2;;
+    esac
+done < "$root/stdlib/package/fixtures/graph-receipt.cases"
+[[ $cases == 38 && $last == 2 && $refused == 55 ]]
+printf '%s\n' "Advisory exact selection receipt: $cases oracle cases, $last last-byte cases, $refused invalid calls passed."

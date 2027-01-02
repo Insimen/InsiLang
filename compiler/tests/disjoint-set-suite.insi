@@ -1,0 +1,71 @@
+fn dset_eq(actual,expected)
+    if actual!=expected
+        fail "Disjoint set result mismatch."
+    else
+        0
+
+fn dset_test_adjacent(base)
+    let before=put(base-1,77)
+    let a=dset_init(base,8)
+    let b=dset_init(a+dset_words(8),4)
+    let after=put(b+dset_words(4),88)
+    let initial=dset_eq(dset_count(a),8)+dset_eq(dset_count(b),4)+dset_eq(dset_words(8),10)
+    let one=dset_eq(dset_union(a,7,6),1)+dset_eq(dset_find(a,7),6)+dset_eq(dset_component_size(a,7),2)
+    let two=dset_eq(dset_union(a,1,2),1)+dset_eq(dset_union(a,6,2),1)+dset_eq(dset_find(a,7),1)+dset_eq(dset_component_size(a,6),4)
+    let three=dset_eq(dset_union(b,3,0),1)+dset_eq(dset_find(b,3),0)+dset_eq(dset_count(b),3)
+    // A read-only lookup or duplicate union must not rewrite a parent chain.
+    let link0=get(a+2+7)
+    let link1=get(a+2+6)
+    let check=dset_eq(dset_same(a,7,2),1)+dset_eq(dset_union(a,7,2),0)+dset_eq(dset_find(a,7),1)+dset_eq(dset_component_size(a,7),4)
+    let unchanged=dset_eq(get(a+2+7),link0)+dset_eq(get(a+2+6),link1)+dset_eq(dset_count(a),5)
+    let reset=dset_eq(dset_reset(a),0)+dset_eq(dset_count(a),8)+dset_eq(dset_find(a,7),7)+dset_eq(dset_same(a,1,7),0)
+    dset_eq(dset_count(b),3)+dset_eq(get(base-1),77)+dset_eq(get(b+dset_words(4)),88)
+
+fn dset_test_balanced(dummy)
+    let s=dset_init(200,16)
+    let pairs=for i in 0..8 with done=0
+        dset_eq(dset_union(s,2*i+1,2*i),1)
+    let fours=for i in 0..4 with done=0
+        dset_eq(dset_union(s,4*i+2,4*i),1)
+    let eights=for i in 0..2 with done=0
+        dset_eq(dset_union(s,8*i+4,8*i),1)
+    let joined=dset_eq(dset_union(s,8,0),1)
+    let all=for i in 0..16 with done=0
+        dset_eq(dset_find(s,i),0)+dset_eq(dset_component_size(s,i),16)
+    dset_eq(dset_count(s),1)+dset_eq(get(s+17),14)+dset_eq(dset_union(s,15,15),0)
+
+fn dset_test_capacity(dummy)
+    let before=put(65532,99)
+    let edge=dset_init(65533,1)
+    let one=dset_eq(dset_find(edge,0),0)+dset_eq(dset_component_size(edge,0),1)+dset_eq(dset_union(edge,0,0),0)+dset_eq(get(65532),99)+dset_eq(get(65535),-1)
+    let s=dset_init(0,65534)
+    let actual=dset_eq(dset_words(65534),65536)+dset_eq(dset_capacity(s),65534)+dset_eq(dset_count(s),65534)+dset_eq(get(65535),-1)
+    let joined=dset_eq(dset_union(s,0,65533),1)+dset_eq(dset_find(s,65533),0)+dset_eq(dset_component_size(s,65533),2)+dset_eq(dset_count(s),65533)+dset_eq(get(65535),0)
+    let reset=dset_eq(dset_reset(s),0)+dset_eq(dset_count(s),65534)+dset_eq(get(2),-1)+dset_eq(get(65535),-1)
+    dset_eq(dset_find(s,65533),65533)+dset_eq(dset_same(s,0,65533),0)
+
+// Independently construct the exact valid balanced forest (root 0, each
+// parent clears its child's lowest set bit), exercising 15 edges without
+// depending on 32767 calls to the implementation under test.
+fn dset_test_lowest(value,power)
+    if value%2==1
+        power
+    else
+        dset_test_lowest(value/2,power*2)
+
+fn dset_test_deep(dummy)
+    let s=dset_init(0,32768)
+    let parents=for key in 1..32768 with done=0
+        put(s+2+key,key-dset_test_lowest(key,1))
+    let size=put(s+2,-32768)
+    let count=put(s+1,1)
+    let first=get(s+2+32767)
+    let checked=dset_eq(dset_find(s,32767),0)+dset_eq(dset_component_size(s,32767),32768)+dset_eq(dset_same(s,32767,1),1)
+    dset_eq(dset_union(s,32767,0),0)+dset_eq(get(s+2+32767),first)+dset_eq(dset_count(s),1)
+
+fn main(n)
+    let adjacent=dset_test_adjacent(100)
+    let balanced=dset_test_balanced(0)
+    let capacity=dset_test_capacity(0)
+    let deep=dset_test_deep(0)
+    write_lf(write_bytes(0,"Disjoint set checks passed"))

@@ -368,3 +368,72 @@ version-dependent discovery, a backtracking solver, artifact validation
 or lock authorization. It does not write a lock, modify a package,
 access files or the network, or install or execute anything. Runtime
 resource checks still apply.
+
+
+## Diagnose proposed exact-key drift
+
+Include `graph-drift.insi` after `graph-resolve.insi` and its dependencies.
+`package_graph_selection_drift(catalog, widths, dependencies, order, clauses, proposed)`
+returns a 16-bit advisory mask: bit i is set if the caller's proposed key
+for manifest index i differs byte-for-byte from the uniquely resolved key.
+Zero means exact key equality for this supplied fixed graph, not a
+verified artifact, a receipt, or permission to reuse a package.
+
+The proposed immutable bytes contain exactly one LF-terminated valid
+version key per manifest index, at most 2,064 bytes total. Exact build
+metadata is significant even where semantic-version precedence is equal.
+The original graph/order, domain, aggregate and edge bounds apply.
+After canonical graph validation, every proposed key is validated before
+resolution. Invalid proposed rows fail with `Invalid package selection plan.`
+Even if a proposal differs early, no result is returned until the existing
+resolver has checked all domains and clauses and obtained unique matching
+keys. No match or ambiguous greatest exact key retains its resolver refusal.
+The result is a scalar mask; the underlying resolver allocates at most one
+owned vector of sixteen offsets. No scratch/output mutation by the API,
+registry, network, file, install, execution, digest validation or lock
+authorization. This does not change the existing selection or graph API.
+
+## Write an advisory exact-key and recorded-digest selection receipt
+
+Include `graph-receipt.insi` after the fixed graph resolver and its
+dependencies, with `native/io.insi` for the output writer.
+`package_graph_write_selection_receipt(catalog, widths, dependencies,
+order, clauses, digests, out)` selects the same unique greatest exact
+key for each immutable supplied domain, retaining manifest order and
+the existing graph, candidate and constraint bounds. It emits one
+canonical row per manifest index: exact version bytes, TAB, recorded
+64-byte lowercase hexadecimal digest, LF. This is an **advisory
+selection receipt**, not the builder's format-1 lock, a signed manifest,
+a computed content digest or authorization to reuse an artifact.
+
+`digests` must contain exactly one 64-byte lowercase hexadecimal field
+followed by LF for **every catalog row in catalog order**, including
+unselected and repeated candidates. At most 128 rows, 8,320 bytes.
+Identical exact keys repeated within one domain must carry identical
+recorded digests; inconsistent bindings fail with
+`Conflicting package artifact digests.`, even if not selected. Keys
+in different domains may have different recorded digests. This is a
+positional binding; the caller must independently establish which
+artifact each supplied record describes and validate its actual
+digest, origin, authorization and the current build snapshot.
+
+Malformed graph/catalog/constraints retain the existing graph
+diagnostics. Those are validated first, then every digest and repeated
+binding, then deterministic selection in manifest order (unresolved
+or ambiguous domains retain the existing resolver errors). Invalid
+digest shape/count or output reservation fails with
+`Invalid package selection receipt.`. A selected row retains exact
+metadata bytes; the function never collapses byte-distinct greatest
+ties. No output is written until all input validation, selection and
+output capacity checks have succeeded.
+
+`out` is a caller-owned exclusive byte offset within the portable 1 MiB
+output buffer. Ensure that the exact receipt reservation is disjoint
+from other caller output. The result is the next output offset. The
+maximum receipt has 16 rows of at most 194 bytes: 3,104 bytes total.
+Signed output bounds are checked before writing without overflowing
+an addition. The function writes only the receipt's exact range; no
+scratch words are used and the selected-offset vector has at most
+16 integers. It performs bounded duplicate scans (at most 32 rows per
+domain), no cryptographic computation, network, filesystem, package
+discovery, backtracking, install, lock write or artifact execution.

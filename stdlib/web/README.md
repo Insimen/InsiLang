@@ -171,3 +171,6 @@ For complete final API responses, the optional [immutable unique header
 lookup](api-response-header.md) revalidates the original response and
 returns a bounded value span without copying a body or interpreting
 header semantics. It adds no transport or authority.
+The optional [JSON media label classifier](api-json-media.md) recognizes a
+strict application/json subset on the same admitted response, not JSON
+validity, body presence or authority.

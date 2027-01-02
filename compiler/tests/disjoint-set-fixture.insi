@@ -1,0 +1,37 @@
+// Inert input: u32 domain, repeated (op byte,u32 left,u32 right).
+// Each operation yields one u32 result; final u32 component count.
+fn dset_fixture_op(s,op,left,right)
+    if op==0
+        dset_union(s,left,right)
+    else
+        if op==1
+            dset_same(s,left,right)
+        else
+            if op==2 && right==0
+                dset_component_size(s,left)
+            else
+                if op==3 && left==0 && right==0
+                    dset_count(s)
+                else
+                    if op==4 && left==0 && right==0
+                        dset_reset(s)
+                    else
+                        if op==5 && right==0
+                            dset_find(s,left)
+                        else
+                            fail "Invalid disjoint set fixture operation."
+
+fn dset_fixture_step(data: [byte],s,index,output)
+    let offset=4+9*index
+    let result=dset_fixture_op(s,at(data,offset),read_u32_le(data,offset+1),read_u32_le(data,offset+5))
+    write_u32_le(output,result)
+
+fn main(n)
+    if n<4 || (n-4)%9!=0
+        fail "Invalid disjoint set fixture length."
+    else
+        let data=bytes(0,n)
+        let s=dset_init(0,read_u32_le(data,0))
+        let end=for index in 0..(n-4)/9 with output=0
+            dset_fixture_step(data,s,index,output)
+        write_u32_le(end,dset_count(s))

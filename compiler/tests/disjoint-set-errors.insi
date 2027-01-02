@@ -1,0 +1,124 @@
+fn dset_bad_init(code)
+    if code==65
+        dset_init(0,0)
+    else
+        if code==66
+            dset_init(0,65535)
+        else
+            if code==67
+                dset_init(0,-9223372036854775808)
+            else
+                if code==68
+                    dset_init(0,9223372036854775807)
+                else
+                    if code==69
+                        dset_init(-1,1)
+                    else
+                        if code==70
+                            dset_init(65534,1)
+                        else
+                            if code==71
+                                dset_init(65533,2)
+                            else
+                                if code==72
+                                    dset_capacity(65536)
+                                else
+                                    dset_capacity(0)
+
+fn dset_bad_header(code)
+    let s=dset_init(0,8)
+    if code==74
+        let tag=put(s,9223372036854775807)
+        dset_count(s)
+    else
+        if code==75
+            let tag=put(65533,8388610)
+            dset_capacity(65533)
+        else
+            if code==76
+                let count=put(s+1,0)
+                dset_find(s,0)
+            else
+                if code==77
+                    let count=put(s+1,9)
+                    dset_reset(s)
+                else
+                    let count=put(s+1,-9223372036854775808)
+                    dset_same(s,0,1)
+
+fn dset_bad_link(code)
+    let s=dset_init(0,8)
+    let count=put(s+1,5)
+    if code==79
+        let bad=put(s+2,8)
+        dset_find(s,0)
+    else
+        if code==80
+            let bad=put(s+2,0)
+            dset_find(s,0)
+        else
+            if code==81
+                let a=put(s+2,1)
+                let b=put(s+3,0)
+                dset_find(s,0)
+            else
+                if code==82
+                    let bad=put(s+2,-9223372036854775808)
+                    dset_component_size(s,0)
+                else
+                    if code==83
+                        let bad=put(s+2,-5)
+                        dset_find(s,0)
+                    else
+                        if code==84
+                            let a=put(s+2,-4)
+                            let b=put(s+3,-4)
+                            dset_union(s,0,1)
+                        else
+                            let restored_count=put(s+1,8)
+                            let bad=put(s+2,1)
+                            dset_find(s,0)
+
+fn dset_bad_key(code)
+    let s=dset_init(0,8)
+    if code==86
+        dset_find(s,-1)
+    else
+        if code==87
+            dset_union(s,0,8)
+        else
+            if code==88
+                dset_same(s,-9223372036854775808,0)
+            else
+                dset_component_size(s,9223372036854775807)
+
+fn dset_bad_depth(dummy)
+    let s=dset_init(0,20)
+    let count=put(s+1,1)
+    let links=for i in 0..16 with done=0
+        put(s+2+i,i+1)
+    dset_find(s,0)
+
+fn dset_bad_single_component(dummy)
+    let s=dset_init(0,8)
+    let count=put(s+1,1)
+    dset_find(s,0)
+
+fn main(n)
+    let code=read(0)
+    if code<74
+        dset_bad_init(code)
+    else
+        if code<79
+            dset_bad_header(code)
+        else
+            if code<86
+                dset_bad_link(code)
+            else
+                if code<90
+                    dset_bad_key(code)
+                else
+                    if code==90
+                        dset_bad_depth(0)
+                    else
+                        dset_bad_single_component(0)

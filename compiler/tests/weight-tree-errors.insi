@@ -1,0 +1,150 @@
+fn wtree_bad_domain(code)
+    if code==65
+        wtree_init(0,0)
+    else
+        if code==66
+            wtree_init(0,65535)
+        else
+            if code==67
+                wtree_init(0,-9223372036854775808)
+            else
+                wtree_init(0,9223372036854775807)
+
+fn wtree_bad_region(code)
+    if code==69
+        wtree_init(-1,1)
+    else
+        if code==70
+            wtree_init(65534,1)
+        else
+            if code==71
+                wtree_init(65533,2)
+            else
+                if code==72
+                    wtree_capacity(65536)
+                else
+                    if code==73
+                        wtree_capacity(0)
+                    else
+                        let tag=put(65533,16777218)
+                        wtree_capacity(65533)
+
+fn wtree_bad_header(code)
+    let s=wtree_init(0,8)
+    if code==75
+        let tag=put(s,9223372036854775807)
+        wtree_total(s)
+    else
+        if code==76
+            let total=put(s+1,-1)
+            wtree_total(s)
+        else
+            let total=put(s+1,1)
+            wtree_prefix(s,8)
+
+fn wtree_bad_key(code)
+    let s=wtree_init(0,8)
+    if code==78
+        wtree_add(s,-1,1)
+    else
+        if code==79
+            wtree_sub(s,8,0)
+        else
+            if code==80
+                wtree_point(s,-9223372036854775808)
+            else
+                wtree_point(s,9223372036854775807)
+
+fn wtree_bad_amount(code)
+    let s=wtree_init(0,8)
+    if code==82
+        wtree_add(s,1,-1)
+    else
+        if code==83
+            wtree_sub(s,1,-9223372036854775808)
+        else
+            if code==84
+                let filled=wtree_add(s,0,9223372036854775807)
+                wtree_add(s,1,1)
+            else
+                let filled=wtree_add(s,0,1)
+                wtree_sub(s,1,1)
+
+fn wtree_bad_range(code)
+    let s=wtree_init(0,8)
+    if code==86
+        wtree_prefix(s,-1)
+    else
+        if code==87
+            wtree_prefix(s,9)
+        else
+            if code==88
+                wtree_range(s,3,2)
+            else
+                if code==89
+                    wtree_range(s,-9223372036854775808,2)
+                else
+                    wtree_range(s,0,9223372036854775807)
+
+fn wtree_bad_rank(code)
+    let s=wtree_init(0,8)
+    if code==97
+        wtree_rank(s,0)
+    else
+        if code==98
+            let added=wtree_add(s,0,1)
+            wtree_rank(s,-1)
+        else
+            let added=wtree_add(s,0,1)
+            wtree_rank(s,1)
+
+fn wtree_bad_node(code)
+    let s=wtree_init(0,8)
+    let filled=wtree_add(s,0,3)
+    if code==100
+        let corrupt=put(s+2,-1)
+        wtree_point(s,0)
+    else
+        if code==101
+            let corrupt=put(s+2,4)
+            wtree_prefix(s,1)
+        else
+            if code==102
+                let corrupt=put(s+3,1)
+                wtree_add(s,0,1)
+            else
+                if code==103
+                    let corrupt=put(s+3,1)
+                    wtree_sub(s,0,1)
+                else
+                    if code==104
+                        let corrupt=put(s+4,3)
+                        wtree_prefix(s,3)
+                    else
+                        let corrupt=put(s+3,1)
+                        wtree_range(s,1,2)
+
+fn main(n)
+    let code=read(0)
+    if code<69
+        wtree_bad_domain(code)
+    else
+        if code<75
+            wtree_bad_region(code)
+        else
+            if code<78
+                wtree_bad_header(code)
+            else
+                if code<82
+                    wtree_bad_key(code)
+                else
+                    if code<86
+                        wtree_bad_amount(code)
+                    else
+                        if code<97
+                            wtree_bad_range(code)
+                        else
+                            if code<100
+                                wtree_bad_rank(code)
+                            else
+                                wtree_bad_node(code)

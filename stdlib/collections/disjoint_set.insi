@@ -1,0 +1,123 @@
+// Fixed-capacity disjoint sets over 0..domain-1. A root stores negative
+// component size; other entries store a parent index. Caller owns the region.
+// Union by size (smaller index wins ties); find never modifies scratch.
+fn dset_words(domain)
+    if domain<1 || domain>65534
+        fail "Invalid disjoint set domain."
+    else
+        2+domain
+
+fn dset_capacity(base)
+    if base<0 || base>65533
+        fail "Invalid disjoint set region."
+    else
+        let tag=get(base)
+        if tag<8388609 || tag>8454142
+            fail "Invalid disjoint set region."
+        else
+            let domain=tag-8388608
+            if base>65536-dset_words(domain)
+                fail "Invalid disjoint set region."
+            else
+                domain
+
+fn dset_checked_count(base,domain)
+    let count=get(base+1)
+    if count<1 || count>domain
+        fail "Invalid disjoint set count."
+    else
+        count
+
+fn dset_count(base)
+    dset_checked_count(base,dset_capacity(base))
+
+fn dset_singletons(base,domain)
+    for key in 0..domain with done=0
+        put(base+2+key,-1)
+
+fn dset_init(base,domain)
+    let words=dset_words(domain)
+    if base<0 || base>65536-words
+        fail "Invalid disjoint set region."
+    else
+        let singleton=dset_singletons(base,domain)
+        let tag=put(base,8388608+domain)
+        let count=put(base+1,domain)
+        base
+
+// Reset an initialized, privately owned region, without reading old links.
+fn dset_reset(base)
+    let domain=dset_capacity(base)
+    let count=dset_checked_count(base,domain)
+    let singleton=dset_singletons(base,domain)
+    let reset=put(base+1,domain)
+    0
+
+// At most floor(log2(65534))=15 edges for any valid union-by-size forest.
+// Local malformed paths are bounded; this does not authenticate all scratch.
+fn dset_trace(base,domain,count,key,remaining)
+    let entry=get(base+2+key)
+    if entry<0
+        if entry<0-(domain-count+1) || (count==1 && entry!=0-domain)
+            fail "Invalid disjoint set link."
+        else
+            key
+    else
+        if entry>=domain || entry==key || remaining==0 || count==domain
+            fail "Invalid disjoint set link."
+        else
+            dset_trace(base,domain,count,entry,remaining-1)
+
+fn dset_checked_root(base,domain,count,key)
+    if key<0 || key>=domain
+        fail "Disjoint set key outside domain."
+    else
+        dset_trace(base,domain,count,key,15)
+
+fn dset_find(base,key)
+    let domain=dset_capacity(base)
+    let count=dset_checked_count(base,domain)
+    dset_checked_root(base,domain,count,key)
+
+fn dset_component_size(base,key)
+    let root=dset_find(base,key)
+    0-get(base+2+root)
+
+fn dset_same(base,left,right)
+    let domain=dset_capacity(base)
+    let count=dset_checked_count(base,domain)
+    let a=dset_checked_root(base,domain,count,left)
+    let b=dset_checked_root(base,domain,count,right)
+    if a==b
+        1
+    else
+        if count==1
+            fail "Invalid disjoint set count."
+        else
+            0
+
+fn dset_join(base,count,a,b,combined)
+    // Inputs are validated distinct roots; combined is a positive size.
+    let size=put(base+2+a,0-combined)
+    let parent=put(base+2+b,a)
+    let next=put(base+1,count-1)
+    1
+
+fn dset_union(base,left,right)
+    let domain=dset_capacity(base)
+    let count=dset_checked_count(base,domain)
+    let a=dset_checked_root(base,domain,count,left)
+    let b=dset_checked_root(base,domain,count,right)
+    if a==b
+        0
+    else
+        let sa=0-get(base+2+a)
+        let sb=0-get(base+2+b)
+        let combined=sa+sb
+        if count<2 || combined>domain-count+2
+            fail "Invalid disjoint set count."
+        else
+            if sa>sb || (sa==sb && a<b)
+                dset_join(base,count,a,b,combined)
+            else
+                dset_join(base,count,b,a,combined)

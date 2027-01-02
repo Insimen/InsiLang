@@ -1,0 +1,75 @@
+// Graph/order/width counts and i64 arrays, two u16 lengths, signed
+// output offset, u16 expected receipt length, catalog/digests/clauses.
+fn pgl_fixture_prefix(out)
+    if out>0
+        write_byte(out-1,90)
+    else
+        0
+
+fn pgl_fixture_guards(out,size)
+    if out>=0 && out<=1048576
+        let before=pgl_fixture_prefix(out)
+        if size<=1048576-out
+            if out+size<1048576
+                write_byte(out+size,89)
+            else
+                0
+        else
+            0
+    else
+        0
+
+fn pgl_fixture_run(catalog: [byte],widths: [int],dependencies: [int],order: [int],clauses: [byte],digests: [byte],out,size)
+    let a=put(0,1234567)
+    let b=put(65535,9876543)
+    let guarded=pgl_fixture_guards(out,size)
+    let end=package_graph_write_selection_receipt(catalog,widths,dependencies,order,clauses,digests,out)
+    if get(0)!=a || get(65535)!=b || end!=out+size
+        fail "Graph receipt state changed."
+    else
+        // main returns the exact visible stdout prefix; expose the
+        // already-written suffix guard unless at the final byte.
+        end+(end<1048576)
+
+fn pgl_fixture_views(data: [byte],offset,dependencies: [int],order: [int],widths: [int])
+    let size=read_u16_le(data,offset)
+    let digest_size=read_u16_le(data,offset+2)
+    let out=read_i64_le(data,offset+4)
+    let expected=read_u16_le(data,offset+12)
+    let left=len(data)-offset-14
+    if size>left || digest_size>left-size
+        fail "Invalid graph receipt fixture."
+    else
+        let catalog=slice(data,offset+14,size)
+        let digests=slice(data,offset+14+size,digest_size)
+        let clauses=slice(data,offset+14+size+digest_size,left-size-digest_size)
+        pgl_fixture_run(catalog,widths,dependencies,order,clauses,digests,out,expected)
+
+fn pgl_fixture(data: [byte],count,orders,width_count,offset)
+    let dependencies=for i in 0..count
+        read_i64_le(data,3+8*i)
+    let order=for i in 0..orders
+        read_i64_le(data,3+8*(count+i))
+    let widths=for i in 0..width_count
+        read_i64_le(data,3+8*(count+orders+i))
+    pgl_fixture_views(data,offset,dependencies,order,widths)
+
+fn main(n)
+    if n<17
+        fail "Invalid graph receipt fixture."
+    else
+        let data=bytes(0,n)
+        let count=at(data,0)
+        let orders=at(data,1)
+        let widths=at(data,2)
+        let offset=3+8*(count+orders+widths)
+        if count>17 || orders>17 || widths>17 || offset>n-14
+            fail "Invalid graph receipt fixture."
+        else
+            if count==0 || orders==0
+                fail "Expected one to sixteen package modules and a complete order."
+            else
+                if widths==0
+                    fail "Invalid package selection plan."
+                else
+                    pgl_fixture(data,count,orders,widths,offset)

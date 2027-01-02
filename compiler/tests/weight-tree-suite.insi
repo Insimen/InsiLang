@@ -1,0 +1,52 @@
+fn wtree_eq(actual,expected)
+    if actual!=expected
+        fail "Weight tree result mismatch."
+    else
+        0
+
+// Independent recursive division model for every admitted positive index.
+fn wtree_ref_lowbit(index,power)
+    if index%2==1
+        power
+    else
+        wtree_ref_lowbit(index/2,power*2)
+
+fn wtree_test_lowbits(dummy)
+    for i in 1..65535 with done=0
+        wtree_eq(wtree_lowbit(i),wtree_ref_lowbit(i,1))
+
+fn wtree_test_adjacent(base)
+    let before=put(base-1,77)
+    let a=wtree_init(base,4)
+    let b=wtree_init(a+wtree_words(4),3)
+    let after=put(b+wtree_words(3),88)
+    let initial=wtree_eq(wtree_words(4),6)+wtree_eq(wtree_total(a),0)+wtree_eq(wtree_prefix(a,0),0)+wtree_eq(wtree_range(a,2,2),0)
+    let first=wtree_eq(wtree_add(a,2,9223372036854775804),1)+wtree_eq(wtree_add(a,0,3),1)+wtree_eq(wtree_total(a),9223372036854775807)
+    let second=wtree_eq(wtree_rank(a,0),0)+wtree_eq(wtree_rank(a,2),0)+wtree_eq(wtree_rank(a,3),2)+wtree_eq(wtree_rank(a,9223372036854775806),2)
+    let third=wtree_eq(wtree_prefix(a,2),3)+wtree_eq(wtree_range(a,1,4),9223372036854775804)+wtree_eq(wtree_point(a,3),0)
+    let other=wtree_eq(wtree_add(b,2,17),1)+wtree_eq(wtree_rank(b,0),2)
+    let snap=for i in 0..wtree_words(4) with done=0
+        put(400+i,get(a+i))
+    let noop=wtree_eq(wtree_add(a,0,0),0)+wtree_eq(wtree_sub(a,2,0),0)+wtree_eq(wtree_rank(a,3),2)+wtree_eq(wtree_prefix(a,4),9223372036854775807)
+    let stable=for i in 0..wtree_words(4) with done=0
+        wtree_eq(get(a+i),get(400+i))
+    let fourth=wtree_eq(wtree_sub(a,2,9223372036854775804),1)+wtree_eq(wtree_total(a),3)+wtree_eq(wtree_rank(a,2),0)
+    let fifth=wtree_eq(wtree_sub(a,0,3),1)+wtree_eq(wtree_total(a),0)+wtree_eq(wtree_clear(a),0)+wtree_eq(wtree_total(b),17)
+    wtree_eq(get(base-1),77)+wtree_eq(get(b+wtree_words(3)),88)
+
+fn wtree_test_capacity(dummy)
+    let before=put(65532,99)
+    let edge=wtree_init(65533,1)
+    let one=wtree_eq(wtree_add(edge,0,1),1)+wtree_eq(wtree_rank(edge,0),0)+wtree_eq(get(65535),1)+wtree_eq(get(65532),99)
+    let s=wtree_init(0,65534)
+    let actual=wtree_eq(wtree_words(65534),65536)+wtree_eq(wtree_capacity(s),65534)+wtree_eq(wtree_total(s),0)+wtree_eq(get(65535),0)
+    let joined=wtree_eq(wtree_add(s,65533,17),1)+wtree_eq(wtree_add(s,0,1),1)+wtree_eq(wtree_prefix(s,65534),18)+wtree_eq(wtree_rank(s,0),0)+wtree_eq(wtree_rank(s,1),65533)+wtree_eq(wtree_rank(s,17),65533)+wtree_eq(get(65535),17)
+    let removed=wtree_eq(wtree_sub(s,65533,17),1)+wtree_eq(wtree_total(s),1)+wtree_eq(get(65535),0)
+    let reset=wtree_eq(wtree_clear(s),0)+wtree_eq(wtree_total(s),0)+wtree_eq(get(2),0)+wtree_eq(get(65535),0)
+    wtree_eq(wtree_prefix(s,65534),0)+wtree_eq(wtree_range(s,65533,65534),0)
+
+fn main(n)
+    let lowbits=wtree_test_lowbits(0)
+    let adjacent=wtree_test_adjacent(100)
+    let capacity=wtree_test_capacity(0)
+    write_lf(write_bytes(0,"Weight tree checks passed"))
