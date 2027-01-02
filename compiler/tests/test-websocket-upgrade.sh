@@ -276,3 +276,26 @@ run "$work/api-json-body-driver" </dev/null > "$work/actual-out" 2> "$work/actua
 [[ $rc == 2 && ! -s $work/actual-out ]]
 cmp "$work/actual-err" <(printf '%s\n' 'Missing JSON response fixture arguments.')
 printf '%s\n' "PASS: $cases exact immutable framed JSON body admission/query cases and one malformed fixture refusal."
+
+# Strict optional/required typed JSON member admission; inert local fixtures.
+cat "$root/stdlib/native/"{io,binary,utf8,utf8_text}.insi \
+    "$root/stdlib/json/"{parse,query,member}.insi "$here/json-member-driver.insi" \
+    | "${compiler[@]}" > "$work/json-member-driver"
+chmod 700 "$work/json-member-driver"
+cases=0
+while IFS='|' read -r index input output extra; do
+    [[ -z $extra && $index == "$((cases+1))" ]]
+    decode_field "$input" > "$work/input"
+    decode_field "$output" > "$work/expected-out"
+    rc=0
+    run "$work/json-member-driver" < "$work/input" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+    [[ $rc == 0 && ! -s $work/actual-err ]]
+    cmp "$work/expected-out" "$work/actual-out"
+    cases=$((cases+1))
+done < "$here/json-member-fixtures.cases"
+[[ $cases == 267 ]]
+rc=0
+run "$work/json-member-driver" </dev/null > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+[[ $rc == 2 && ! -s $work/actual-out ]]
+cmp "$work/actual-err" <(printf '%s\n' 'Missing JSON member fixture arguments.')
+printf '%s\n' "PASS: $cases exact strict JSON member cases and one malformed fixture refusal."

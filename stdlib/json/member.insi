@@ -1,0 +1,57 @@
+// Optional strict typed member queries using live JSON parser handles.
+// Existing json_key remains unchanged and intentionally conflates missing and ambiguous.
+fn json_member_scan(parent,key: [byte],state)
+    let slots=json_after(parent)-state/65536
+    let count=json_batch(slots)
+    let next=for i in 0..count with pair=state
+        json_match_key(parent,key,pair)
+    if next>=65536
+        json_member_scan(parent,key,next)
+    else
+        next
+
+// Positive exact unique value handle, 0 absent, -1 duplicate decoded key,
+// -2 invalid parent/key. Caller supplies a live handle or zero, never a
+// fabricated/stale scratch index. No mutation, copying or output.
+fn json_member_status(parent,key: [byte])
+    if parent<=0 || parent>=65536 || len(key)>65536
+        -2
+    else
+        if json_kind(parent)!=7 || utf8_valid(key)==0
+            -2
+        else
+            let first=json_first(parent)
+            if first==0
+                0
+            else
+                json_member_scan(parent,key,first*65536)
+
+// Kind selectors 1..7 are exact existing json_kind values. Selector 8
+// accepts either Boolean value; selector 9 admits a plain signed64 integer.
+fn json_member_type_matches(node,expected)
+    let kind=json_kind(node)
+    if expected==8
+        (kind==2)+(kind==3)
+    else
+        if expected==9
+            json_is_integer(node)
+        else
+            kind==expected
+
+// 0 means absent OPTIONAL member only. -3 required missing; -4 wrong kind.
+// Duplicates and invalid selectors never become optional missing.
+fn json_member_typed(parent,key: [byte],expected,required)
+    if expected<1 || expected>9 || required<0 || required>1
+        -2
+    else
+        let node=json_member_status(parent,key)
+        if node<0
+            node
+        else
+            if node==0
+                -3*required
+            else
+                if json_member_type_matches(node,expected)
+                    node
+                else
+                    -4
