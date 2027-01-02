@@ -1,0 +1,61 @@
+// Independent literal descriptor and wire transcripts, no transport.
+// Header: policy/authority/target/context/request lengths, count (u16).
+// Case: completion length, prefix/response/suffix lengths (u16), bytes.
+// The prefix/suffix are deliberately outside the actual response view.
+fn aga_fixture_guards(cursor)
+    let g1=put(0,1234567)
+    let g2=put(32768,-9223372036854775808)
+    let g3=put(65535,9876543)
+    let g4=put(7,cursor)
+    for i in 0..256 with out=0
+        write_byte(out,90)
+
+fn aga_fixture_report(index,meta,cursor,next)
+    if get(7)!=cursor || get(0)!=1234567 || get(32768)!=-9223372036854775808 || get(65535)!=9876543
+        fail "GET response admission scratch changed."
+    else
+        let moved=put(7,next)
+        let a=write_byte(write_int(index,meta),124)
+        let b=write_byte(write_int(a,http_api_frame_status(meta)),124)
+        let c=write_byte(write_int(b,http_api_frame_wire(meta)),124)
+        let d=write_byte(write_int(c,http_api_frame_body(meta)),124)
+        write_lf(write_int(d,http_api_frame_length(meta)))
+
+fn aga_fixture_case(data: [byte],policy: [byte],authority: [byte],target: [byte],context: [byte],request: [byte],out)
+    let cursor=get(7)
+    if cursor<0 || cursor>len(data)-8
+        fail "Invalid GET response fixture record."
+    else
+        let observation=read_u16_be(data,cursor)
+        let prefix=read_u16_be(data,cursor+2)
+        let width=read_u16_be(data,cursor+4)
+        let start=cursor+8
+        let size=observation+prefix+width+read_u16_be(data,cursor+6)
+        if size>len(data)-start
+            fail "Invalid GET response fixture record."
+        else
+            let meta=http_api_get_response_admit(policy,authority,target,context,request,slice(data,start,observation),slice(data,start+observation+prefix,width))
+            aga_fixture_report(out,meta,cursor,start+size)
+
+fn aga_fixture_run(data: [byte],p,a,t,c,q,count)
+    let authority=12+p
+    let target=authority+a
+    let context=target+t
+    let request=context+c
+    let first=request+q
+    if count<1 || count>512 || first>len(data)
+        fail "Invalid GET response fixture header."
+    else
+        let result=for i in 0..count with out=aga_fixture_guards(first)
+            aga_fixture_case(data,slice(data,12,p),slice(data,authority,a),slice(data,target,t),slice(data,context,c),slice(data,request,q),out)
+        if get(7)!=len(data)
+            fail "Trailing GET response fixture bytes."
+        else
+            result
+
+fn main(n)
+    if n<12
+        fail "Missing GET response fixture header."
+    else
+        let data=bytes(0,n)
+        aga_fixture_run(data,read_u16_be(data,0),read_u16_be(data,2),read_u16_be(data,4),read_u16_be(data,6),read_u16_be(data,8),read_u16_be(data,10))

@@ -75,3 +75,13 @@ if [[ -n $runner ]]; then
 else
     replay "$here/cooperative-fixtures/cooperative-channel.cases" 2596 4 cooperative-channel "$work/channel-driver"
 fi
+# Wait bridge uses both existing portable modules; retain all prior checks.
+cat "$root/stdlib/native/"{io,binary}.insi "$root/stdlib/compute/"{cooperative,cooperative-channel,cooperative-wait}.insi "$here/cooperative-wait-driver.insi" | "${compiler[@]}" > "$work/wait-driver"
+cat "$root/stdlib/native/io.insi" "$root/stdlib/compute/"{cooperative,cooperative-channel,cooperative-wait}.insi "$here/cooperative-wait-guards.insi" | "${compiler[@]}" > "$work/wait-guards"
+chmod 700 "$work/wait-driver" "$work/wait-guards"
+run "$work/wait-guards" </dev/null | cmp - <(printf A)
+if [[ -n $runner ]]; then
+    replay "$here/cooperative-fixtures/cooperative-wait.cases" 9591 10 cooperative-wait "$runner" "$work/wait-driver"
+else
+    replay "$here/cooperative-fixtures/cooperative-wait.cases" 9591 10 cooperative-wait "$work/wait-driver"
+fi

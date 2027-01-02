@@ -130,3 +130,6 @@ through 51205 hold query and rank state. The file backend uses slots
 can process up to 2,147,483,647 eight-byte records per file query.
 All supported counts, totals and the example's rounded microsecond
 mean fit signed 64-bit arithmetic.
+
+For explicit serial channel park/wake integration (no reservation or threads),
+see [cooperative wait bridge](cooperative-wait.md).

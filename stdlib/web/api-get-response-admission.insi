@@ -1,0 +1,58 @@
+// Offline exact final response admission for the existing fixed GET grant.
+// Include native/io, native/binary, views, api-get-request, api-get-policy,
+// api-get-grant-wire, response-frame and api-response-frame first.
+// A supplied completion observation is NOT authenticated host evidence.
+fn aga_completion_valid(completion: [byte])
+    if len(completion)!=56
+        0
+    else
+        let version=read_i64_be(completion,0)
+        let scope_id=read_i64_be(completion,8)
+        let session=read_i64_be(completion,16)
+        let method=read_i64_be(completion,24)
+        let observed=read_i64_be(completion,32)
+        let received=read_i64_be(completion,40)
+        let terminal=read_i64_be(completion,48)
+        (version==1)*(scope_id>0)*(session>0)*(method==1)*(observed>=0)*(received>=0)*(terminal>=1)*(terminal<=5)
+
+// Use the existing final API framer, but never admit just a prefix.
+// The caller's confirmed clean end is required before this helper runs.
+fn aga_exact_response(response: [byte],cap)
+    if len(response)>cap
+        -10
+    else
+        let meta=http_api_response_frame(response,0,cap,1)
+        if meta==-3
+            -10
+        else
+            if meta<=0
+                -11
+            else
+                if http_api_frame_wire(meta)!=len(response)
+                    -12
+                else
+                    meta
+
+// Inherited GET agreement refusals precede all response observations.
+// Only the positive request result permits policy/context field reads.
+// Compare already validated ticks without arithmetic, in one host epoch.
+// Positive is the existing HTTP final frame metadata, not success or trust.
+fn http_api_get_response_admit(policy: [byte],grant_authority: [byte],grant_target: [byte],context: [byte],request: [byte],completion: [byte],response: [byte])
+    let expected=http_api_get_grant_wire_match(policy,grant_authority,grant_target,context,request)
+    if expected<0
+        expected
+    else
+        if aga_completion_valid(completion)==0
+            -6
+        else
+            if read_i64_be(completion,8)!=read_i64_be(context,8) || read_i64_be(completion,16)!=read_i64_be(context,16) || read_i64_be(completion,40)!=len(response)
+                -7
+            else
+                let observed=read_i64_be(completion,32)
+                if observed<read_i64_be(context,32) || observed>=read_i64_be(policy,40)
+                    -8
+                else
+                    if read_i64_be(completion,48)!=1
+                        -9
+                    else
+                        aga_exact_response(response,read_i64_be(context,48))

@@ -346,3 +346,74 @@ run "$work/api-get-grant-wire-driver" < "$work/trailing-outer" > "$work/actual-o
 [[ $rc == 2 && ! -s $work/actual-out ]]
 cmp "$work/actual-err" <(printf '%s\n' 'Trailing grant-wire fixture bytes.')
 printf '%s\n' "PASS: $observations immutable GET wire-agreement observations in $transcripts transcripts; $mutations single-bit mutations and three malformed fixture refusals; no transport."
+
+# Exact final whole-response admission under the existing GET agreement.
+# All observations and wire bytes are independent synthetic offline literals.
+for test in api-get-response-admission-driver api-get-response-admission-raw; do
+    cat "$root/stdlib/native/"{io,binary}.insi \
+        "$root/stdlib/web/"{views,api-get-request,api-get-policy,api-get-grant-wire,response-frame,api-response-frame,api-get-response-admission}.insi \
+        "$here/$test.insi" | "${compiler[@]}" > "$work/$test"
+    chmod 700 "$work/$test"
+done
+transcripts=0 observations=0 valid=0 prefixes=0 mutations=0 payloads=0 exact=0 grammar=0 limits=0 descriptor=0 timing=0 inherited=0 raw=0
+while IFS='|' read -r index kind count input output extra; do
+    [[ -z $extra && $index == "$((transcripts+1))" && $count =~ ^[1-9][0-9]{0,2}$ && $count -le 512 ]]
+    case $kind in
+        V) valid=$((valid+count));;
+        L) prefixes=$((prefixes+count));;
+        M) mutations=$((mutations+count));;
+        B) payloads=$((payloads+count));;
+        E) exact=$((exact+count));;
+        F) grammar=$((grammar+count));;
+        C) limits=$((limits+count));;
+        D) descriptor=$((descriptor+count));;
+        T) timing=$((timing+count));;
+        I) inherited=$((inherited+count));;
+        R) raw=$((raw+count));;
+        *) exit 1;;
+    esac
+    decode_field "$input" > "$work/input"
+    decode_field "$output" > "$work/expected-out"
+    [[ $(wc -l < "$work/expected-out") -eq $count ]]
+    size=$(wc -c < "$work/input")
+    if [[ $kind == R ]]; then
+        [[ $size -eq 65536 && $count -eq 1 ]]
+        test=api-get-response-admission-raw
+        cp "$work/input" "$work/raw-fixture"
+    else
+        [[ $size -ge 12 && $size -le 65536 ]]
+        test=api-get-response-admission-driver
+        if [[ $transcripts == 0 ]]; then cp "$work/input" "$work/ordinary-fixture"; fi
+    fi
+    rc=0
+    run "$work/$test" < "$work/input" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+    if [[ $rc != 0 || -s $work/actual-err ]] || ! cmp -s "$work/expected-out" "$work/actual-out"; then
+        printf '%s\n' "GET response admission fixture $index ($kind) failed: status $rc." >&2
+        exit 1
+    fi
+    transcripts=$((transcripts+1))
+    observations=$((observations+count))
+done < "$here/api-get-response-admission-fixtures.cases"
+[[ $transcripts == 57 && $observations == 419 && $valid == 17 && $prefixes == 41 && $mutations == 120 && $payloads == 24 && $exact == 14 && $grammar == 31 && $limits == 19 && $descriptor == 101 && $timing == 11 && $inherited == 39 && $raw == 2 ]]
+# Four malformed driver inputs: not frame admission results.
+rc=0
+run "$work/api-get-response-admission-driver" </dev/null > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+[[ $rc == 2 && ! -s $work/actual-out ]]
+cmp "$work/actual-err" <(printf '%s\n' 'Missing GET response fixture header.')
+size=$(wc -c < "$work/ordinary-fixture")
+head -c "$((size-1))" "$work/ordinary-fixture" > "$work/outer-short"
+rc=0
+run "$work/api-get-response-admission-driver" < "$work/outer-short" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+[[ $rc == 2 && ! -s $work/actual-out ]]
+cmp "$work/actual-err" <(printf '%s\n' 'Invalid GET response fixture record.')
+{ cat "$work/ordinary-fixture"; printf X; } > "$work/outer-long"
+rc=0
+run "$work/api-get-response-admission-driver" < "$work/outer-long" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+[[ $rc == 2 && ! -s $work/actual-out ]]
+cmp "$work/actual-err" <(printf '%s\n' 'Trailing GET response fixture bytes.')
+head -c 65535 "$work/raw-fixture" > "$work/raw-short"
+rc=0
+run "$work/api-get-response-admission-raw" < "$work/raw-short" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+[[ $rc == 2 && ! -s $work/actual-out ]]
+cmp "$work/actual-err" <(printf '%s\n' 'Invalid raw GET response fixture size.')
+printf '%s\n' "PASS: $observations exact GET response-admission observations in $transcripts transcripts, $mutations single-bit framing mutations, two full-size views and four malformed driver refusals; no transport."

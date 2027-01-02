@@ -12,7 +12,10 @@ request bytes without transport or credentials. An optional [exact GET policy
 matcher](api-get-policy.md) compares supplied immutable bounds and context;
 the optional [exact wire agreement check](api-get-grant-wire.md) additionally
 compares the complete supplied GET wire with those fields. Neither is
-transport authorization or a grant issuer. The [HTTPS
+transport authorization or a grant issuer. The optional [exact final GET
+response admission](api-get-response-admission.md) binds whole supplied
+response bytes to that request's bounded context and completion
+observation, with no claim of authenticated transport. The [HTTPS
 example](../../examples/service/README.md) combines those helpers with a persistent
 transactional document store.
 
