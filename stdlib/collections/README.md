@@ -12,6 +12,7 @@ Operations allocate no vectors and need no garbage collector.
 | [queue.insi](queue.insi) | FIFO, stack, sliding window | 3 + C | 65,533 |
 | [heap.insi](heap.insi) | Work priorities, top-k selection | 2 + 2C | 32,767 |
 | [indexed_queue.insi](indexed_queue.insi) | Stable dense keys, changing priorities, min/max scheduling | 3 + 3C | 21,844 |
+| [shortest_path.insi](shortest_path.insi) | Directed nonnegative shortest paths (include indexed queue) | 6V + 6 + 2E total | 10,921 vertices (E ≤ 2) |
 | [ordered_set.insi](ordered_set.insi) | Sorted unique keys, rank and index access | 2 + C | 65,534 |
 | [bitset.insi](bitset.insi) | Dense nonnegative membership | 3 + ceil(C/63) | 4,128,579 |
 | [disjoint_set.insi](disjoint_set.insi) | Disjoint components, union/connectivity | 2 + C | 65,534 |
@@ -147,6 +148,95 @@ address reference, 4,096 seeded mixed operations for each mode (8,192
 total), signed extrema, exact maximum region and final slot, full-key
 updates/pop ordering, adjacent canaries, and 36 exact failure cases.
 The same `compiler/tests/test-ordered-set.sh` command below invokes it.
+
+## Nonnegative directed shortest paths
+
+Include `indexed_queue.insi` and then `shortest_path.insi` for a bounded
+single-source shortest path on immutable compressed sparse row (CSR)
+input. Vertices are dense keys 0 through V − 1, edges are directed,
+parallel edges and self loops are legal, and weights are nonnegative
+signed 64-bit integers. Negative weights are rejected even in a component
+unreachable from the source. This is not a signed-weight solver.
+
+The caller places the graph at a base in scratch:
+
+- V + 1 offsets, nondecreasing, beginning at zero and ending at E;
+- exactly E destination keys, each in 0 through V − 1;
+- exactly E weights, each in 0 through 9,223,372,036,854,775,807.
+
+The outgoing edges of vertex v occupy indices [offset[v], offset[v+1]).
+Place the output/work region disjoint from the graph, in either order.
+
+| Operation | Result |
+| --- | --- |
+| `sp_graph_words(V,E)` | Size of CSR input, V + 1 + 2E; checks aggregate capacity. |
+| `sp_work_words(V)` | Result and queue scratch, 5V + 5 words. |
+| `sp_solve(graph,work,V,E,source)` | Validate full input and regions, solve; return work base. Graph is unchanged. |
+| `sp_vertices(work)` | Vertex count of completed result. |
+| `sp_source(work)` | Source of completed result. |
+| `sp_distance(work,key)` | Exact representable nonnegative distance, −1 unreachable, −2 reachable but shortest distance beyond signed64. |
+| `sp_parent(work,key)` | Predecessor key of a representable path; −1 for source, unreachable and overflow-only targets. |
+
+No representable distance is reserved, including INT64_MAX. Addition
+occurs only when the weight fits the remaining signed64 range. An
+overflow candidate never replaces a representable path, and a finite
+alternative can replace an earlier overflow candidate. After the
+representable distances are complete, the same queue propagates remaining
+overflow-only reachability. Because weights are nonnegative, extending
+such a path cannot return to the representable range. Unreachable and
+overflow-only targets are therefore distinct, even through zero-weight
+cycles. A path exceeding signed64 is classified, not returned as a
+wrapped or saturated numeric distance.
+
+The indexed min queue keeps at most one live entry per key; equal queue
+priorities choose the smaller key. Predecessors change only for strictly
+better paths. With the same CSR order and source, the result is
+deterministic; it is not a promise of the lexicographically smallest
+optimal path. For a finite target, follow predecessor keys to the source.
+Each predecessor was already popped when the improvement occurred;
+equal-distance zero-weight cycles cannot make a predecessor cycle.
+
+The graph, distances, parents and queue together need exactly
+`6V + 6 + 2E` scalar words, with V in 1 through 10,921, E in 0 through
+32,762 and aggregate at most 65,536. For example, V = 10,921 and E = 2,
+or V = 1 and E = 32,762, fits the full scratch space (524,288 bytes).
+Read-only CSR validation and initialization are O(V + E); solving,
+including overflow propagation, is O((V + E) log(V + 1)) work. Each
+pass pops at most V vertices and examines each vertex's outgoing edges
+at most once. There is no allocated vector or host helper; the queue's
+movement uses logarithmic stack depth. These are storage-layout and
+algorithmic bounds, not actual process RAM, code size or throughput
+measurements.
+
+Validate every input offset, destination, weight and region (including
+overlap) before the first result/work write. These admission refusals
+are read-only. Use privately owned disjoint scratch, supply the actual
+graph and result bases, and do not modify graph/results during solving or
+querying. Accessors check their local headers, bounds and result links;
+they do not authenticate arbitrary overwritten storage or reconstruct an
+entire corrupt chain. Only a completed solve publishes its result tag.
+An interrupted computation or resource exhaustion is not transactional;
+discard its work region. The graph's representation must remain
+immutable until solving completes.
+
+```insi
+fn main(n)
+    // 0 -> 1 (weight 9), 0 -> 2 (weight 2), 2 -> 1 (weight 3).
+    let offsets=put(0,0)+put(1,2)+put(2,2)+put(3,3)
+    let targets=put(4,1)+put(5,2)+put(6,1)
+    let weights=put(7,9)+put(8,2)+put(9,3)
+    let result=sp_solve(0,sp_graph_words(3,3),3,3,0)
+    write_lf(write_int(0,sp_distance(result,1)))
+```
+
+Add `stdlib/native/io.insi` before the queue and path modules; the example
+prints `5`. The existing native/WASI collection gate includes 32 seeded
+graphs, 352 all-source solves, 3,872 vertex observations against independent
+Floyd-Warshall and Warshall matrices, verified parent-edge chains, exact
+signed64 extrema, overflow-only and unreachable cases, parallel edges,
+zero-weight cycles, both maximum capacity arrangements, immutable inputs,
+canaries and 38 exact negative contract tests. Run the same test adapter
+documented below.
 
 ## Ordered integer set
 

@@ -299,3 +299,50 @@ run "$work/json-member-driver" </dev/null > "$work/actual-out" 2> "$work/actual-
 [[ $rc == 2 && ! -s $work/actual-out ]]
 cmp "$work/actual-err" <(printf '%s\n' 'Missing JSON member fixture arguments.')
 printf '%s\n' "PASS: $cases exact strict JSON member cases and one malformed fixture refusal."
+
+# Immutable actual GET wire agreement against the existing offline policy.
+# Shared descriptor transcripts amortize launch cost; no network or auth.
+cat "$root/stdlib/native/"{io,binary}.insi \
+    "$root/stdlib/web/"{views,api-get-request,api-get-policy,api-get-grant-wire}.insi \
+    "$here/api-get-grant-wire-driver.insi" | "${compiler[@]}" > "$work/api-get-grant-wire-driver"
+chmod 700 "$work/api-get-grant-wire-driver"
+transcripts=0 observations=0 mutations=0 lengths=0 valid_contexts=0 refusals=0
+while IFS='|' read -r index kind count input output extra; do
+    [[ -z $extra && $index == "$((transcripts+1))" && $count =~ ^[1-9][0-9]{0,2}$ && $count -le 512 ]]
+    decode_field "$input" > "$work/input"
+    decode_field "$output" > "$work/expected-out"
+    [[ $(wc -c < "$work/input") -le 65536 ]]
+    rc=0
+    run "$work/api-get-grant-wire-driver" < "$work/input" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+    if [[ $rc != 0 || -s $work/actual-err ]] || ! cmp -s "$work/expected-out" "$work/actual-out"; then
+        printf '%s\n' "GET grant-wire fixture $index ($kind) failed: status $rc." >&2
+        exit 1
+    fi
+    case $kind in
+        M) mutations=$((mutations+count));;
+        L) lengths=$((lengths+count));;
+        V) valid_contexts=$((valid_contexts+count));;
+        R) refusals=$((refusals+count));;
+        *) exit 1;;
+    esac
+    transcripts=$((transcripts+1))
+    observations=$((observations+count))
+done < "$here/api-get-grant-wire-fixtures.cases"
+[[ $transcripts == 90 && $observations == 1148 && $mutations == 912 && $lengths == 121 && $valid_contexts == 15 && $refusals == 100 ]]
+# Driver input corruption, not matching statuses. No result/output on failure.
+rc=0
+run "$work/api-get-grant-wire-driver" </dev/null > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+[[ $rc == 2 && ! -s $work/actual-out ]]
+cmp "$work/actual-err" <(printf '%s\n' 'Missing grant-wire fixture header.')
+size=$(wc -c < "$work/input")
+head -c "$((size-1))" "$work/input" > "$work/truncated-outer"
+rc=0
+run "$work/api-get-grant-wire-driver" < "$work/truncated-outer" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+[[ $rc == 2 && ! -s $work/actual-out ]]
+cmp "$work/actual-err" <(printf '%s\n' 'Invalid grant-wire fixture record.')
+{ cat "$work/input"; printf X; } > "$work/trailing-outer"
+rc=0
+run "$work/api-get-grant-wire-driver" < "$work/trailing-outer" > "$work/actual-out" 2> "$work/actual-err" || rc=$?
+[[ $rc == 2 && ! -s $work/actual-out ]]
+cmp "$work/actual-err" <(printf '%s\n' 'Trailing grant-wire fixture bytes.')
+printf '%s\n' "PASS: $observations immutable GET wire-agreement observations in $transcripts transcripts; $mutations single-bit mutations and three malformed fixture refusals; no transport."

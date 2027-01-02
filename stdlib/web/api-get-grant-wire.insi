@@ -1,0 +1,53 @@
+// Pure immutable wire agreement for the exact fixed GET policy.
+// Include native/io.insi, native/binary.insi, views.insi,
+// api-get-request.insi and api-get-policy.insi. No transport or authority.
+fn agw_segment(data: [byte],start,expected: [byte])
+    if start<0 || start>len(data)-len(expected)
+        0
+    else
+        text_is(slice(data,start,len(expected)),expected)
+
+fn agw_crlf(data: [byte],start)
+    if start<0 || start>len(data)-2
+        0
+    else
+        (at(data,start)==13)*(at(data,start+1)==10)
+
+// All lengths are bounded by the admitted GET request contract. Keep
+// the serializer's exact fixed order and compare the entire original view.
+// No header normalization, parser, builder output, copy, scratch or vector.
+fn agw_exact(data: [byte],authority: [byte],target: [byte])
+    let method_end=len("GET ")
+    let target_end=method_end+len(target)
+    let line_end=target_end+len(" HTTP/1.1")
+    let host_start=line_end+2
+    let host_value=host_start+len("Host: ")
+    let host_end=host_value+len(authority)
+    let accept_start=host_end+2
+    let accept_end=accept_start+len("Accept: application/json")
+    let close_start=accept_end+2
+    let close_end=close_start+len("Connection: close")
+    if len(data)!=close_end+4
+        0
+    else
+        agw_segment(data,0,"GET ")*agw_segment(data,method_end,target)*agw_segment(data,target_end," HTTP/1.1")*agw_crlf(data,line_end)*agw_segment(data,host_start,"Host: ")*agw_segment(data,host_value,authority)*agw_crlf(data,host_end)*agw_segment(data,accept_start,"Accept: application/json")*agw_crlf(data,accept_end)*agw_segment(data,close_start,"Connection: close")*agw_crlf(data,close_end)*agw_crlf(data,close_end+2)
+
+// The existing policy matcher checks the trusted-field *shape*, exact
+// context identities, timing and size first, in its existing order.
+// The host must establish trust independently. Actual wire size is then
+// compared with the validated policy cap, and bytes must exactly agree.
+fn http_api_get_grant_wire_match(policy: [byte],grant_authority: [byte],grant_target: [byte],context: [byte],wire: [byte])
+    let expected=http_api_get_policy_match(policy,grant_authority,grant_target,context,grant_authority,grant_target)
+    if expected<0
+        expected
+    else
+        if len(wire)>read_i64_be(policy,48)
+            -3
+        else
+            if len(wire)!=expected
+                -4
+            else
+                if agw_exact(wire,grant_authority,grant_target)==0
+                    -4
+                else
+                    expected

@@ -1,0 +1,245 @@
+// Single-source nonnegative shortest paths on immutable directed CSR input.
+// Include indexed_queue.insi first. All handles are caller-owned scratch.
+// Input: V+1 offsets, E destinations, E nonnegative signed64 weights.
+// Work/result: tag/source, V distances, V predecessor keys, indexed queue.
+// Distance -1 = unreachable; -2 = reachable only beyond signed64 maximum.
+fn sp_vertex_count(vertices)
+    if vertices<1 || vertices>10921
+        fail "Invalid shortest path vertex count."
+    else
+        vertices
+
+fn sp_work_words(vertices)
+    let checked=sp_vertex_count(vertices)
+    5*checked+5
+
+fn sp_graph_words(vertices,edges)
+    let checked=sp_vertex_count(vertices)
+    if edges<0 || edges>32762
+        fail "Invalid shortest path edge count."
+    else
+        if 6*checked+6+2*edges>65536
+            fail "Shortest path capacity exceeds scratch."
+        else
+            checked+1+2*edges
+
+fn sp_key(vertices,key)
+    if key<0 || key>=vertices
+        fail "Shortest path vertex outside domain."
+    else
+        key
+
+fn sp_destination(graph,vertices,edge)
+    get(graph+vertices+1+edge)
+
+fn sp_weight(graph,vertices,edges,edge)
+    get(graph+vertices+1+edges+edge)
+
+fn sp_check_edge(graph,vertices,edges,edge)
+    let target=sp_destination(graph,vertices,edge)
+    if target<0 || target>=vertices
+        fail "Invalid shortest path destination."
+    else
+        if sp_weight(graph,vertices,edges,edge)<0
+            fail "Negative shortest path weight."
+        else
+            0
+
+fn sp_check_offset(graph,edges,index,previous)
+    let next=get(graph+index)
+    if next<previous || next>edges
+        fail "Invalid shortest path offsets."
+    else
+        next
+
+// Read the entire graph before any result/work writes, including edges
+// in components unreachable from the requested source.
+fn sp_check_graph(graph,vertices,edges)
+    if get(graph)!=0
+        fail "Invalid shortest path offsets."
+    else
+        let final=for vertex in 1..vertices+1 with previous=0
+            sp_check_offset(graph,edges,vertex,previous)
+        if final!=edges
+            fail "Invalid shortest path offsets."
+        else
+            for edge in 0..edges with done=0
+                sp_check_edge(graph,vertices,edges,edge)
+
+fn sp_preflight(graph,work,vertices,edges,source)
+    let input_words=sp_graph_words(vertices,edges)
+    let work_words=sp_work_words(vertices)
+    let key=sp_key(vertices,source)
+    if graph<0 || graph>65536-input_words || work<0 || work>65536-work_words
+        fail "Invalid shortest path region."
+    else
+        if graph<work+work_words && work<graph+input_words
+            fail "Overlapping shortest path regions."
+        else
+            sp_check_graph(graph,vertices,edges)
+
+fn sp_queue(work,vertices)
+    work+2+2*vertices
+
+fn sp_dist_slot(work,key)
+    work+2+key
+
+fn sp_parent_slot(work,vertices,key)
+    work+2+vertices+key
+
+fn sp_reset_node(work,vertices,key)
+    let distance=put(sp_dist_slot(work,key),-1)
+    put(sp_parent_slot(work,vertices,key),-1)
+
+fn sp_seed(work,vertices,source)
+    // Invalidate former result prior to the first scratch mutation.
+    let invalid=put(work,0)
+    let reset=for key in 0..vertices with done=0
+        sp_reset_node(work,vertices,key)
+    let q=ipq_init(sp_queue(work,vertices),vertices,0)
+    let root=put(sp_dist_slot(work,source),0)
+    ipq_set(q,source,0)
+
+// The popped vertex has a final representable distance. No addition
+// can overflow: compare against remaining capacity before summing.
+// An overflow seed never replaces a finite distance; a future finite
+// relaxation can replace an overflow seed.
+fn sp_relax(graph,work,vertices,edges,from,edge)
+    let target=sp_destination(graph,vertices,edge)
+    let weight=sp_weight(graph,vertices,edges,edge)
+    let distance=get(sp_dist_slot(work,from))
+    let previous=get(sp_dist_slot(work,target))
+    if weight>9223372036854775807-distance
+        if previous==-1
+            put(sp_dist_slot(work,target),-2)
+        else
+            0
+    else
+        let candidate=distance+weight
+        if previous<0 || candidate<previous
+            let queued=ipq_set(sp_queue(work,vertices),target,candidate)
+            let changed=put(sp_dist_slot(work,target),candidate)
+            put(sp_parent_slot(work,vertices,target),from)
+        else
+            0
+
+fn sp_finite_step(graph,work,vertices,edges)
+    let q=sp_queue(work,vertices)
+    if ipq_size(q)==0
+        0
+    else
+        let from=ipq_pop(q)
+        let first=get(graph+from)
+        let end=get(graph+from+1)
+        for edge in first..end with done=0
+            sp_relax(graph,work,vertices,edges,from,edge)
+
+// Only after all finite paths are finalized: enqueue the remaining
+// overflow frontier. Since all weights are nonnegative, continuing
+// an overflow-only path cannot return to the representable range.
+fn sp_overflow_seed(work,vertices,key)
+    if get(sp_dist_slot(work,key))==-2
+        ipq_set(sp_queue(work,vertices),key,0)
+    else
+        0
+
+fn sp_overflow_edge(graph,work,vertices,edge)
+    let target=sp_destination(graph,vertices,edge)
+    if get(sp_dist_slot(work,target))==-1
+        let changed=put(sp_dist_slot(work,target),-2)
+        ipq_set(sp_queue(work,vertices),target,0)
+    else
+        0
+
+fn sp_overflow_step(graph,work,vertices)
+    let q=sp_queue(work,vertices)
+    if ipq_size(q)==0
+        0
+    else
+        let from=ipq_pop(q)
+        let first=get(graph+from)
+        let end=get(graph+from+1)
+        for edge in first..end with done=0
+            sp_overflow_edge(graph,work,vertices,edge)
+
+// At most V pops in each pass. Strict improvements only: predecessor
+// is the earlier popped vertex, so zero-weight cycles do not form
+// cycles in the result. No stale duplicate queue entries are allocated.
+fn sp_solve(graph,work,vertices,edges,source)
+    let checked=sp_preflight(graph,work,vertices,edges,source)
+    let seeded=sp_seed(work,vertices,source)
+    let finite=for step in 0..vertices with done=0
+        sp_finite_step(graph,work,vertices,edges)
+    let overflow_seeds=for key in 0..vertices with done=0
+        sp_overflow_seed(work,vertices,key)
+    let overflow=for step in 0..vertices with done=0
+        sp_overflow_step(graph,work,vertices)
+    let root=put(work+1,source)
+    let ready=put(work,134217728+vertices)
+    work
+
+fn sp_vertices(work)
+    if work<0 || work>65526
+        fail "Invalid shortest path result."
+    else
+        let tag=get(work)
+        if tag<134217729 || tag>134228649
+            fail "Invalid shortest path result."
+        else
+            let vertices=tag-134217728
+            if work>65536-sp_work_words(vertices)
+                fail "Invalid shortest path result."
+            else
+                vertices
+
+fn sp_checked_source(work,vertices)
+    let source=get(work+1)
+    if source<0 || source>=vertices
+        fail "Invalid shortest path result."
+    else
+        if get(sp_dist_slot(work,source))!=0 || get(sp_parent_slot(work,vertices,source))!=-1
+            fail "Invalid shortest path result."
+        else
+            source
+
+fn sp_source(work)
+    let vertices=sp_vertices(work)
+    sp_checked_source(work,vertices)
+
+// Local result checks before returning anything. Not a global integrity
+// scan of overwritten storage; graph and results remain owner-private.
+fn sp_observe(work,key,want_parent)
+    let vertices=sp_vertices(work)
+    let source=sp_checked_source(work,vertices)
+    let checked=sp_key(vertices,key)
+    let distance=get(sp_dist_slot(work,checked))
+    let parent=get(sp_parent_slot(work,vertices,checked))
+    if distance<(-2)
+        fail "Invalid shortest path result."
+    else
+        if checked==source || distance<0
+            if parent!=-1
+                fail "Invalid shortest path result."
+            else
+                if want_parent
+                    parent
+                else
+                    distance
+        else
+            if parent<0 || parent>=vertices || parent==checked
+                fail "Invalid shortest path result."
+            else
+                let previous=get(sp_dist_slot(work,parent))
+                if previous<0 || previous>distance
+                    fail "Invalid shortest path result."
+                else
+                    if want_parent
+                        parent
+                    else
+                        distance
+
+fn sp_distance(work,key)
+    sp_observe(work,key,0)
+
+fn sp_parent(work,key)
+    sp_observe(work,key,1)

@@ -1,0 +1,159 @@
+// Every supplied graph is synthetic. Invalid counts, graph/work bounds,
+// offsets, targets and weights are refused during solver preflight.
+fn sp_bad_counts(code)
+    if code==65
+        sp_graph_words(0,0)
+    else
+        if code==66
+            sp_work_words(10922)
+        else
+            if code==67
+                sp_solve(0,100,-9223372036854775808,0,0)
+            else
+                if code==68
+                    sp_graph_words(9223372036854775807,0)
+                else
+                    if code==69
+                        sp_graph_words(1,-1)
+                    else
+                        if code==70
+                            sp_graph_words(1,32763)
+                        else
+                            if code==71
+                                sp_solve(0,100,1,9223372036854775807,0)
+                            else
+                                sp_graph_words(10921,3)
+
+fn sp_bad_regions(code)
+    if code==73
+        sp_solve(-1,100,1,0,0)
+    else
+        if code==74
+            sp_solve(65535,100,1,0,0)
+        else
+            if code==75
+                sp_solve(100,-1,1,0,0)
+            else
+                if code==76
+                    sp_solve(100,65527,1,0,0)
+                else
+                    if code==77
+                        sp_solve(101,100,1,0,0)
+                    else
+                        if code==78
+                            sp_solve(100,101,1,0,0)
+                        else
+                            if code==79
+                                sp_solve(0,100,1,0,-1)
+                            else
+                                if code==80
+                                    sp_solve(0,100,1,0,1)
+                                else
+                                    sp_solve(0,100,1,0,9223372036854775807)
+
+// Base 0, V=3, E=2: offsets [0,1,1,2], destinations [1,2],
+// weights [7,1]. Source 0 can reach vertex 1, not vertex 2.
+fn sp_bad_graph_init(dummy)
+    let offsets=put(0,0)+put(1,1)+put(2,1)+put(3,2)
+    let targets=put(4,1)+put(5,2)
+    put(6,7)+put(7,1)
+
+fn sp_bad_graph(code)
+    let init=sp_bad_graph_init(0)
+    if code==82
+        let bad=put(0,1)
+        sp_solve(0,100,3,2,0)
+    else
+        if code==83
+            let bad=put(2,0)
+            sp_solve(0,100,3,2,0)
+        else
+            if code==84
+                let bad=put(1,9223372036854775807)
+                sp_solve(0,100,3,2,0)
+            else
+                if code==85
+                    let bad=put(3,1)
+                    sp_solve(0,100,3,2,0)
+                else
+                    if code==86
+                        let bad=put(4,-1)
+                        sp_solve(0,100,3,2,0)
+                    else
+                        if code==87
+                            let bad=put(5,3)
+                            sp_solve(0,100,3,2,0)
+                        else
+                            if code==88
+                                let bad=put(4,9223372036854775807)
+                                sp_solve(0,100,3,2,0)
+                            else
+                                if code==89
+                                    let bad=put(6,-1)
+                                    sp_solve(0,100,3,2,0)
+                                else
+                                    let bad=put(7,-9223372036854775808)
+                                    sp_solve(0,100,3,2,0)
+
+// Result region at 100: tag/source, distances 102..104,
+// parent keys at 105..107. Only local checks, not global graph integrity.
+fn sp_bad_result(code)
+    let init=sp_bad_graph_init(0)
+    let work=sp_solve(0,100,3,2,0)
+    if code==97
+        sp_vertices(-1)
+    else
+        if code==98
+            let bad=put(work,0)
+            sp_distance(work,0)
+        else
+            if code==99
+                let bad=put(65526,134217730)
+                sp_vertices(65526)
+            else
+                if code==100
+                    let bad=put(work+1,3)
+                    sp_source(work)
+                else
+                    if code==101
+                        sp_parent(work,-9223372036854775808)
+                    else
+                        if code==102
+                            let bad=put(103,-3)
+                            sp_distance(work,1)
+                        else
+                            if code==103
+                                let bad=put(106,-1)
+                                sp_parent(work,1)
+                            else
+                                if code==104
+                                    let bad=put(106,1)
+                                    sp_distance(work,1)
+                                else
+                                    if code==105
+                                        let first=put(104,8)
+                                        let bad=put(106,2)
+                                        sp_parent(work,1)
+                                    else
+                                        if code==106
+                                            let bad=put(102,1)
+                                            sp_source(work)
+                                        else
+                                            if code==107
+                                                let bad=put(107,1)
+                                                sp_parent(work,2)
+                                            else
+                                                sp_distance(work,3)
+
+fn main(n)
+    let code=read(0)
+    if code<=72
+        sp_bad_counts(code)
+    else
+        if code<=81
+            sp_bad_regions(code)
+        else
+            if code<=90
+                sp_bad_graph(code)
+            else
+                sp_bad_result(code)
