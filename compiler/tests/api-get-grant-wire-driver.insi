@@ -1,0 +1,75 @@
+// Independent immutable byte transcripts. Header: policy, authority,
+// target and context u16 lengths, u16 observation count; shared views.
+// Case records: u16 alias flag, prefix/wire/suffix u16 lengths, bytes.
+// Varied prefix/suffix are outside the supplied wire view, not on the wire.
+fn agw_fixture_result(policy: [byte],authority: [byte],target: [byte],context: [byte],wire: [byte],alias)
+    if alias==0
+        http_api_get_grant_wire_match(policy,authority,target,context,wire)
+    else
+        if alias!=1
+            fail "Invalid grant-wire alias flag."
+        else
+            // Positive synthetic alias exercise only, never derive a real
+            // host grant from request bytes. Verify independent literal
+            // authority/target first; then use borrowed overlapping views.
+            let target_start=4
+            let host_start=21+len(target)
+            if host_start>len(wire)-len(authority) || target_start>len(wire)-len(target)
+                fail "Invalid grant-wire alias fixture."
+            else
+                let from_target=slice(wire,target_start,len(target))
+                let from_host=slice(wire,host_start,len(authority))
+                if text_is(from_target,target)*text_is(from_host,authority)==0
+                    fail "Invalid grant-wire alias fixture."
+                else
+                    http_api_get_grant_wire_match(policy,from_host,from_target,context,wire)
+
+fn agw_fixture_case(data: [byte],policy: [byte],authority: [byte],target: [byte],context: [byte],out)
+    let cursor=get(7)
+    if cursor<0 || cursor>len(data)-8
+        fail "Invalid grant-wire fixture record."
+    else
+        let alias=read_u16_be(data,cursor)
+        let prefix=read_u16_be(data,cursor+2)
+        let width=read_u16_be(data,cursor+4)
+        let suffix=read_u16_be(data,cursor+6)
+        let start=cursor+8
+        let size=prefix+width+suffix
+        if size>len(data)-start
+            fail "Invalid grant-wire fixture record."
+        else
+            let wire=slice(data,start+prefix,width)
+            let result=agw_fixture_result(policy,authority,target,context,wire,alias)
+            if get(7)!=cursor || get(0)!=1234567 || get(32768)!=-9223372036854775808 || get(65535)!=9876543
+                fail "Grant-wire scratch changed."
+            else
+                let moved=put(7,start+size)
+                write_lf(write_int(out,result))
+
+fn agw_fixture_run(data: [byte],p,a,t,c,count)
+    let a_start=10+p
+    let t_start=a_start+a
+    let c_start=t_start+t
+    let first=c_start+c
+    if count<1 || count>512 || first>len(data)
+        fail "Invalid grant-wire fixture header."
+    else
+        let guard=for i in 0..256 with index=0
+            write_byte(index,90)
+        let g1=put(0,1234567)
+        let g2=put(32768,-9223372036854775808)
+        let g3=put(65535,9876543)
+        let cursor=put(7,first)
+        let result=for i in 0..count with out=guard
+            agw_fixture_case(data,slice(data,10,p),slice(data,a_start,a),slice(data,t_start,t),slice(data,c_start,c),out)
+        if get(7)!=len(data)
+            fail "Trailing grant-wire fixture bytes."
+        else
+            result
+
+fn main(n)
+    if n<10
+        fail "Missing grant-wire fixture header."
+    else
+        let data=bytes(0,n)
+        agw_fixture_run(data,read_u16_be(data,0),read_u16_be(data,2),read_u16_be(data,4),read_u16_be(data,6),read_u16_be(data,8))

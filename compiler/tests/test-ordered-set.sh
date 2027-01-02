@@ -194,3 +194,28 @@ for case in {A..Z} {a..j}; do
     printf '%s\n' "$expected" | cmp - "$work/err"
 done
 printf '%s\n' 'PASS: indexed queue min/max, signed extrema, 8192 seeded reference operations, full dense capacity, adjacent guards, stable ties, 36 exact refusals.'
+
+# Independent bounded nonnegative shortest paths, compiled separately.
+cat "$root/stdlib/native/io.insi" "$root/stdlib/collections/indexed_queue.insi" "$root/stdlib/collections/shortest_path.insi" "$root/compiler/tests/shortest-path-suite.insi" | "${compiler[@]}" > "$work/sp-suite"
+cat "$root/stdlib/collections/indexed_queue.insi" "$root/stdlib/collections/shortest_path.insi" "$root/compiler/tests/shortest-path-errors.insi" | "${compiler[@]}" > "$work/sp-errors"
+chmod 700 "$work/sp-suite" "$work/sp-errors"
+run "$work/sp-suite" < /dev/null | cmp - <(printf 'Shortest path checks passed\n')
+for case in {A..Z} {a..l}; do
+    case $case in
+        A|B|C|D) expected='Invalid shortest path vertex count.';;
+        E|F|G) expected='Invalid shortest path edge count.';;
+        H) expected='Shortest path capacity exceeds scratch.';;
+        I|J|K|L) expected='Invalid shortest path region.';;
+        M|N) expected='Overlapping shortest path regions.';;
+        O|P|Q|e|l) expected='Shortest path vertex outside domain.';;
+        R|S|T|U) expected='Invalid shortest path offsets.';;
+        V|W|X) expected='Invalid shortest path destination.';;
+        Y|Z) expected='Negative shortest path weight.';;
+        a|b|c|d|f|g|h|i|j|k) expected='Invalid shortest path result.';;
+    esac
+    rc=0
+    printf '%s' "$case" | run "$work/sp-errors" > "$work/out" 2> "$work/err" || rc=$?
+    [[ $rc == 2 && ! -s $work/out ]]
+    printf '%s\n' "$expected" | cmp - "$work/err"
+done
+printf '%s\n' 'PASS: nonnegative shortest paths, 352 independently seeded all-source solves and 3872 vertex observations, path witnesses, overflow-only reachability, maximum capacity, immutable inputs and 38 exact refusals.'

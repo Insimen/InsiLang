@@ -10,7 +10,9 @@ with bounded explicit-length and no-content response rules. The separate [bounde
 request writer](api-get-request.md) serializes immutable caller-supplied
 request bytes without transport or credentials. An optional [exact GET policy
 matcher](api-get-policy.md) compares supplied immutable bounds and context;
-it is not a transport authorization or grant issuer. The [HTTPS
+the optional [exact wire agreement check](api-get-grant-wire.md) additionally
+compares the complete supplied GET wire with those fields. Neither is
+transport authorization or a grant issuer. The [HTTPS
 example](../../examples/service/README.md) combines those helpers with a persistent
 transactional document store.
 
